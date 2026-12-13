@@ -64,20 +64,28 @@ internal static class LocalFile
         var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         try
         {
-            var handle = stream.SafeFileHandle;
-            if (!GetFileInformationByHandle(handle, out var f)) throw new Win32Exception();
-            if ((f.Attributes & (Skip | FileAttributes.Directory | FileAttributes.Device)) != 0 ||
-                (f.IndexHigh | f.IndexLow) == 0) throw new IOException("无法核对文件身份");
-            var actual = new StringBuilder(path.Length + 8);
-            uint length = GetFinalPathNameByHandle(handle, actual, (uint)actual.Capacity, 0);
-            if (length == 0 || length >= actual.Capacity ||
-                !string.Equals(actual.ToString(), @"\\?\" + path, StringComparison.OrdinalIgnoreCase))
-                throw new IOException("文件路径已更改或经过链接");
-            stamp = new Stamp($"{f.Volume:X8}-{f.IndexHigh:X8}{f.IndexLow:X8}-{f.CreatedHigh:X8}{f.CreatedLow:X8}",
-                ((long)f.SizeHigh << 32) | f.SizeLow, ((long)f.WriteHigh << 32) | f.WriteLow);
+            stamp = Inspect(stream.SafeFileHandle, path);
             return stream;
         }
         catch { stream.Dispose(); throw; }
+    }
+
+    internal static Stamp Inspect(SafeFileHandle handle, string path, bool directory = false, bool writable = false)
+    {
+        if (!GetFileInformationByHandle(handle, out var f)) throw new Win32Exception();
+        if ((f.Attributes & (Skip | FileAttributes.Device)) != 0 ||
+            f.Attributes.HasFlag(FileAttributes.Directory) != directory ||
+            !directory && (f.IndexHigh | f.IndexLow) == 0)
+            throw new IOException("无法核对文件身份");
+        if (writable && f.Attributes.HasFlag(FileAttributes.ReadOnly))
+            throw new IOException("文件只读");
+        var actual = new StringBuilder(path.Length + 8);
+        uint length = GetFinalPathNameByHandle(handle, actual, (uint)actual.Capacity, 0);
+        if (length == 0 || length >= actual.Capacity ||
+            !string.Equals(actual.ToString(), @"\\?\" + path, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("文件路径已更改或经过链接");
+        return new Stamp($"{f.Volume:X8}-{f.IndexHigh:X8}{f.IndexLow:X8}-{f.CreatedHigh:X8}{f.CreatedLow:X8}",
+            ((long)f.SizeHigh << 32) | f.SizeLow, ((long)f.WriteHigh << 32) | f.WriteLow);
     }
 
     public static FileStream Verified(Photo photo)
@@ -200,7 +208,8 @@ internal sealed class Scan
                     {
                         if (File.GetAttributes(path).HasFlag(FileAttributes.Directory))
                         {
-                            if (root.Recursive && !string.Equals(Path.GetFileName(path), "$Recycle.Bin", StringComparison.OrdinalIgnoreCase))
+                            if (root.Recursive && !string.Equals(Path.GetFileName(path), "$Recycle.Bin", StringComparison.OrdinalIgnoreCase)
+                                && !string.Equals(Path.GetFileName(path), Trash.Bin, StringComparison.OrdinalIgnoreCase))
                                 pending.Push(path);
                             continue;
                         }

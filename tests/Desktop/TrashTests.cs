@@ -99,4 +99,119 @@ internal static class TrashTests
         cmd.CommandText = "SELECT count(*) FROM journal WHERE detail IS NULL AND ((op='a' AND state='interrupted') OR (op='b' AND state='recycled'))";
         Check((long)cmd.ExecuteScalar()! == 2, "journal migrated with history intact");
     }
+
+    static string Hash(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+
+    static Photo Sample(string fixture, string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.Copy(fixture, path);
+        using var stream = LocalFile.Open(path, out var stamp);
+        return new(Guid.NewGuid().ToString(), path, stamp, Imaging.ReadInfo(stream, stamp), "v1", 4, true);
+    }
+
+    static void Refused(Action action)
+    {
+        try { action(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { return; }
+        throw new Exception("Unsafe operation succeeded");
+    }
+
+    public static void RoundTrip(string home, string fixture)
+    {
+        var root = new Folder(Path.Combine(home, "旅行"), true);
+        var child = new Folder(Path.Combine(root.Path, "海边"), true);
+        var id = Trash.NewBatch();
+        var folders = new[] { Path.Combine(child.Path, "甲"), Path.Combine(child.Path, "乙"), root.Path };
+        var plans = folders.Select(dir => Trash.Plan(
+            Sample(fixture, Path.Combine(dir, "风景.jpg")), [root, child], id)).ToArray();
+        var expected = Hash(fixture);
+        using (var batch = new Trash.Batch())
+        {
+            foreach (var plan in plans) batch.Execute(plan);
+            Check(Trash.WriteManifest(plans.Select(p => p.After!)).Count == 0, "manifest per root");
+        }
+        var scan = new Scan();
+        scan.Run(root, new Dictionary<string, Photo>(), _ => Task.CompletedTask, default).GetAwaiter().GetResult();
+        Check(scan.FoundCount == 0, "scan excludes trash");
+        using (var catalog = new Catalog(Path.Combine(home, "scan-db")))
+            Refused(() => catalog.Register(new(Path.GetDirectoryName(plans[0].After!.ReadPath)!, true)));
+        var moved = plans[0].After!;
+        Check(moved.TrashRoot == child.Path && Hash(moved.TrashPath!) == expected &&
+            plans[1].After!.TrashPath != moved.TrashPath && !File.Exists(moved.Path), "longest root, Unicode and duplicate names");
+        var json = Path.Combine(child.Path, ".photodesk-trash", id, "manifest.json");
+        using var manifest = JsonDocument.Parse(File.ReadAllText(json));
+        Check(manifest.RootElement.GetProperty("items").GetArrayLength() == 2, "successful child root moves only");
+        Directory.Delete(Path.GetDirectoryName(moved.Path)!);
+        var restore = Trash.PlanRestore(moved);
+        Trash.Execute(restore);
+        var restored = restore.After!;
+        Check(restored.Stars == 4 && restored.Version == moved.Version && !restored.Marked && Hash(restored.Path) == expected,
+            "restore rebuilds parents and retains rating and version");
+        var second = plans[1].After!;
+        var newOriginal = second.Path;
+        File.WriteAllText(newOriginal, "new");
+        var hash = Hash(newOriginal);
+        Refused(() => Trash.Execute(Trash.PlanRestore(second)));
+        Check(Hash(newOriginal) == hash && Hash(second.ReadPath) == expected, "restore conflict preserves both files");
+        Trash.Execute(Trash.PlanPurge(second));
+        Check(File.Exists(newOriginal) && Hash(newOriginal) == hash && !File.Exists(second.ReadPath) &&
+            !Directory.Exists(Path.GetDirectoryName(json)), "purge leaves replacement and cleans empty batch");
+        var third = plans[2].After!;
+        var other = Path.GetDirectoryName(third.ReadPath)!;
+        var sentinel = Path.Combine(other, "unknown.txt");
+        File.WriteAllText(sentinel, "keep");
+        Trash.Execute(Trash.PlanPurge(third));
+        Check(File.ReadAllText(sentinel) == "keep", "unregistered sentinel preserved");
+    }
+
+    public static void RefuseUnsafeTarget(string home, string fixture)
+    {
+        var root = new Folder(Path.Combine(home, "unsafe"), true);
+        var photo = Sample(fixture, Path.Combine(root.Path, "sample.jpg"));
+        TrashPlan Plan() => Trash.Plan(photo, [root], Trash.NewBatch());
+        Refused(() => Trash.Plan(photo, [root], @"..\outside"));
+        Refused(() => Trash.Plan(photo with { Path = Path.Combine(root.Path, "..", "outside.jpg") }, [root], Trash.NewBatch()));
+        var occupied = Plan();
+        Directory.CreateDirectory(Path.GetDirectoryName(occupied.After!.ReadPath)!);
+        Refused(() => Trash.Execute(occupied));
+        Refused(() => Trash.Plan(photo with { Path = photo.Path + ".txt" }, [root], Trash.NewBatch()));
+        var plan = Plan();
+        File.SetAttributes(photo.Path, FileAttributes.ReadOnly);
+        try { Refused(() => Trash.Execute(plan)); }
+        finally { File.SetAttributes(photo.Path, FileAttributes.Normal); }
+        plan = Plan();
+        File.Move(photo.Path, photo.Path + ".old");
+        File.Copy(fixture, photo.Path);
+        Refused(() => Trash.Execute(plan));
+        Check(Hash(photo.Path) == Hash(fixture), "collision, unsupported, readonly and changed source refused");
+        File.Delete(photo.Path);
+        File.Move(photo.Path + ".old", photo.Path);
+        plan = Plan();
+        Trash.Execute(plan);
+        var moved = plan.After!;
+        var manifest = Path.Combine(Path.GetDirectoryName(moved.ReadPath)!, "manifest.json");
+        File.WriteAllText(manifest, "unrelated");
+        Check(Trash.WriteManifest([moved]).Count == 1, "unrelated manifest causes warning");
+        var purge = Trash.PlanPurge(moved);
+        File.Move(moved.ReadPath, moved.ReadPath + ".old");
+        File.Copy(fixture, moved.ReadPath);
+        Refused(() => Trash.Execute(purge));
+        Check(Hash(moved.ReadPath) == Hash(fixture), "changed trash file cannot be purged");
+        File.Delete(moved.ReadPath);
+        File.Move(moved.ReadPath + ".old", moved.ReadPath);
+        var bin = Path.Combine(root.Path, ".photodesk-trash");
+        Directory.Move(bin, bin + "-old");
+        Refused(() => Trash.Execute(Trash.PlanPurge(moved with { TrashPath = moved.ReadPath.Replace(bin, bin + "-old") })));
+        using var link = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+            $"/d /c mklink /J \"{bin}\" \"{bin}-old\"") { UseShellExecute = false })!;
+        link.WaitForExit();
+        Check(link.ExitCode == 0, "create test junction");
+        try { Refused(() => Trash.Execute(purge)); }
+        finally { Directory.Delete(bin); }
+        Directory.Move(bin + "-old", bin);
+        Check(Hash(moved.ReadPath) == Hash(fixture), "fake prefix and junction refused");
+        Trash.Execute(purge);
+        Check(File.ReadAllText(manifest) == "unrelated", "unknown manifest preserved");
+    }
 }

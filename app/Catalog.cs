@@ -89,6 +89,8 @@ internal sealed class Catalog : IDisposable
 
     public void Register(Folder root)
     {
+        if (Path.GetFullPath(root.Path).Split('\\').Contains(Trash.Bin, StringComparer.OrdinalIgnoreCase))
+            throw new IOException("不能导入回收目录");
         LocalFile.CheckPath(root.Path);
         if (!Directory.Exists(root.Path)) throw new DirectoryNotFoundException("目录不存在");
         var index = Folders.FindIndex(f => string.Equals(f.Path, root.Path, StringComparison.OrdinalIgnoreCase));
