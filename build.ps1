@@ -2,7 +2,6 @@
 param(
     [switch]$Test,
     [switch]$Scale,
-    [switch]$RecycleCopy,
     [string]$Dotnet = 'dotnet'
 )
 $ErrorActionPreference = 'Stop'
@@ -20,13 +19,12 @@ try {
     Copy-Item -LiteralPath "$root\design\index.html","$root\design\desk.css" -Destination "$stage\design"
     Push-Location $stage
     try {
-        if ($Test -or $Scale -or $RecycleCopy) {
+        if ($Test -or $Scale) {
             Copy-Item -LiteralPath "$root\tests\Desktop" -Destination "$stage\tests" -Recurse
             Copy-Item -LiteralPath "$root\design\photos" -Destination "$stage\design" -Recurse
             Copy-Item -LiteralPath "$root\design\sidebar.png" -Destination "$stage\design"
             $extra = @()
             if ($Scale) { $extra += '--scale' }
-            if ($RecycleCopy) { $extra += '--recycle-copy' }
             Invoke-PhotoDeskDotnet run --project tests/Desktop -c Release -- design/photos/p00.jpg @extra
             Invoke-PhotoDeskDotnet run --project tests/Desktop -c Release --no-build -- design/photos --ui
         }

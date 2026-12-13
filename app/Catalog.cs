@@ -179,6 +179,16 @@ internal sealed partial class Catalog : IDisposable
         return photo;
     }
 
+    // Previews may be requested for any known record, including trash rows whose
+    // folder was detached. Availability is decided by the decoder, not here.
+    public Photo RequirePreview(Ticket ticket)
+    {
+        if (!byId.TryGetValue(ticket.Id, out var photo) || photo.Version != ticket.Version ||
+            !(photo.Trashed || Active(photo)))
+            throw new InvalidOperationException("照片已变化，请刷新图库后重试");
+        return photo;
+    }
+
     public Photo Edit(Ticket t, int? stars, bool? marked)
     {
         var old = Require(t);
@@ -203,64 +213,6 @@ internal sealed partial class Catalog : IDisposable
             selection.Any(t => !Require(t).Marked))
             throw new InvalidOperationException("待删清单已变化，请重新确认");
         return selection.Select(Require).ToArray();
-    }
-
-    internal string Begin(Photo photo)
-    {
-        var operation = Guid.NewGuid().ToString("N");
-        using var cmd = db.CreateCommand();
-        cmd.CommandText = "INSERT INTO journal(op,photo,state) VALUES ($op,$photo,'pending')";
-        cmd.Parameters.AddWithValue("$op", operation);
-        cmd.Parameters.AddWithValue("$photo", JsonSerializer.Serialize(photo));
-        cmd.ExecuteNonQuery();
-        return operation;
-    }
-
-    public async Task<Issue?> Recycle(Photo photo, Func<Photo, Task> send)
-    {
-        if (!photo.Marked || byId.GetValueOrDefault(photo.Id) != photo || !Active(photo))
-            throw new InvalidOperationException("待删清单已过期");
-        var op = Begin(photo);
-        Issue? failure = null;
-        try
-        {
-            if (photo.Offline) throw new IOException("文件离线，请恢复目录后刷新");
-            using var guard = LocalFile.Verified(photo);
-            await send(photo);
-        }
-        catch (Exception ex)
-        {
-            failure = new(photo.Path, ex.Message);
-            try
-            {
-                using var input = LocalFile.Open(photo.Path, out var now);
-                if (now != photo.Stamp)
-                {
-                    Save([photo with { Offline = true, Marked = false, Version = Guid.NewGuid().ToString("N"),
-                        Stars = now.Identity == photo.Stamp.Identity ? photo.Stars : 0 }]);
-                }
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-            {
-                Save([photo with { Offline = true }]);
-            }
-        }
-        using var tx = db.BeginTransaction();
-        using var cmd = db.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "UPDATE journal SET state=$state WHERE op=$op";
-        cmd.Parameters.AddWithValue("$state", failure?.Reason ?? "recycled");
-        cmd.Parameters.AddWithValue("$op", op);
-        cmd.ExecuteNonQuery();
-        if (failure == null)
-        {
-            cmd.CommandText = "DELETE FROM photos WHERE id=$id";
-            cmd.Parameters.AddWithValue("$id", photo.Id);
-            cmd.ExecuteNonQuery();
-        }
-        tx.Commit();
-        if (failure == null) { byId.Remove(photo.Id); byPath.Remove(photo.Path); }
-        return failure;
     }
 
     public void Dispose() => db.Dispose();

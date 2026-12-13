@@ -93,20 +93,16 @@ using (var catalog = new Catalog(home))
     Check(main.Marked && main.Stars == 5, "persist ratings and marks on restart");
     var ticket = Key(main);
     File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(2));
-    int calls = 0;
-    var changed = await catalog.Recycle(main, _ => { calls++; return Task.CompletedTask; });
     await ScanAll(catalog, root);
     main = catalog.Photos[main.Id];
-    Check(changed != null && calls == 0 && !main.Marked && main.Stars == 5, "changed version cancels recycle and retains rating");
+    Check(!main.Marked && main.Stars == 5, "changed version clears the mark and retains rating");
     try { catalog.Edit(ticket, 1, null); throw new Exception("stale undo"); }
     catch (InvalidOperationException) { }
-    main = catalog.Edit(Key(main), null, true);
     File.Move(path,path+".old");
     File.Copy(fixture,path);
-    var replacement = await catalog.Recycle(main, _ => { calls++; return Task.CompletedTask; });
     await ScanAll(catalog,root);
-    main = catalog.Photos[main.Id];
-    Check(replacement != null && calls == 0 && !main.Marked && main.Stars == 0 && Hash(path)==expected,"same-path replacement");
+    main = catalog.Photos.Values.Single(p => p.Path == path);
+    Check(!main.Marked && main.Stars == 0 && Hash(path)==expected,"same-path replacement");
     main = catalog.Edit(Key(main), 4, null);
     Directory.Move(dir,dir+"-offline");
     await ScanAll(catalog,root);
@@ -114,25 +110,12 @@ using (var catalog = new Catalog(home))
     Directory.Move(dir+"-offline",dir);
     await ScanAll(catalog,root);
     Check(!catalog.Photos[main.Id].Offline && catalog.Photos[main.Id].Stars==4,"reconnect");
-    main = catalog.Edit(Key(main), null, true);
-    catalog.Begin(main);
+    catalog.Edit(Key(main), null, true);
 }
 using (var catalog = new Catalog(home))
 {
-    Check(catalog.Interrupted == 1 && !catalog.Photos.Values.Any(p=>p.Marked) && Hash(path)==expected, "no automatic retry after interruption");
-    await ScanAll(catalog,root);
-    if (args.Contains("--recycle-copy"))
-    {
-        var item = catalog.Photos.Values.First(p => Path.GetDirectoryName(p.Path)==child);
-        item = catalog.Edit(Key(item), null, true);
-        var reviewed = catalog.Review([Key(item)]).Single();
-        var denied = await catalog.Recycle(reviewed, p=>RecycleBin.Send(p, deny:true));
-        Console.WriteLine("Veto: "+denied?.Reason);
-        Check(denied != null && Hash(item.Path)==expected && catalog.Photos[item.Id].Marked,"Shell veto keeps original and mark");
-        var result = await catalog.Recycle(reviewed, p=>RecycleBin.Send(p));
-        Console.WriteLine("Recycle result: "+(result?.Reason ?? "received")+" "+item.Path);
-        Check(result==null && !File.Exists(item.Path) && !catalog.Photos.ContainsKey(item.Id),"Recycle Bin receipt for disposable copy");
-    }
+    var main = catalog.Photos.Values.Single(p => p.Path == path);
+    Check(main.Marked && main.Stars == 4 && Hash(path)==expected, "marks persist across restart without touching files");
 }
 Check(Hash(fixture)==expected && Hash(path)==expected,"intact fixture and primary copy");
 Directory.Delete(home,true); // Only this test's private temporary directory.

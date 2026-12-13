@@ -80,8 +80,8 @@ internal sealed class Assets(Catalog catalog)
             string caching = "no-store";
             if (parts.Length == 3 && parts[0] is "thumb" or "large")
             {
-                var photo = catalog.Require(new Ticket(parts[1], parts[2]));
-                if (photo.Offline) throw new FileNotFoundException();
+                // Offline rows still ask for a preview so a local cache can answer.
+                var photo = catalog.RequirePreview(new Ticket(parts[1], parts[2]));
                 bool small = parts[0] == "thumb";
                 bytes = await Preview(url, photo, small, ct);
                 mime = Path.GetExtension(photo.Path).Equals(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";

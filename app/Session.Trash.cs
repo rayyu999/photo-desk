@@ -108,6 +108,5 @@ internal sealed partial class Session
         }
         Library();
         Post("binResult", new { action, count, issues, token, batch = batchId });
-        if (action == "recycle") Post("recycled", new { count, issues });
     }
 }
