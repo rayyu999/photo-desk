@@ -25,6 +25,7 @@ await TrashTests.ReopenPending(home, fixture);
 await TrashTests.UndoOnce(home, fixture);
 await PreviewCacheTests.RestartAndEvict(home, fixture);
 await PreviewCacheTests.DelayedDecode(home, fixture);
+await PreviewCacheTests.CacheScope(home, fixture);
 var png = Path.Combine(Path.GetDirectoryName(fixture)!, "..", "sidebar.png");
 if (File.Exists(png))
 {

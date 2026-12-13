@@ -116,6 +116,94 @@ internal static class PreviewCacheTests
         finally { Directory.Delete(junction); }
     }
 
+    public static async Task CacheScope(string home, string fixture)
+    {
+        var store = Path.Combine(home, "preview-scope");
+        var folder = Path.Combine(store, "cache");
+        var nested = Directory.CreateDirectory(Path.Combine(folder, "child")).FullName;
+        File.Copy(fixture, Path.Combine(nested, "hidden.jpg"));
+        var user = Directory.CreateDirectory(Path.Combine(store, "photos", "cache")).FullName;
+        var similar = Directory.CreateDirectory(Path.Combine(store, "cache-backup")).FullName;
+        File.Copy(fixture, Path.Combine(user, "user.jpg"));
+        File.Copy(fixture, Path.Combine(similar, "backup.jpg"));
+
+        // Exercise the production Session scan, including its dispatcher batches
+        // and read count. Filtering only at merge time would still report reads.
+        static JsonElement Refresh(Catalog db)
+        {
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            var messages = new List<JsonElement>();
+            var session = new Session(db, dispatcher, () => null,
+                s => messages.Add(JsonSerializer.Deserialize<JsonElement>(s)), default);
+            var frame = new DispatcherFrame();
+            var task = session.Receive("""{"action":"refresh"}""").WaitAsync(TimeSpan.FromSeconds(10));
+            _ = task.ContinueWith(_ => frame.Continue = false, TaskScheduler.Default);
+            Dispatcher.PushFrame(frame);
+            task.GetAwaiter().GetResult();
+            return messages.Single(m => m.GetProperty("type").GetString() == "done").GetProperty("data");
+        }
+
+        var protectedRoots = new[] { new Folder(folder.ToUpperInvariant() + @"\", true), new Folder(nested, false) };
+        Photo hidden;
+        using (var db = new Catalog(store))
+        {
+            var original = Add(db, store, fixture);
+            db.Detach(db.Folders.Single());
+            db.Register(new Folder(user, true));
+            db.Detach(db.Folders.Single());
+            db.Register(new Folder(store, true));
+            var assets = new Assets(db, new PreviewCache(store));
+            await assets.Preview(original, 512);
+            var preview = Directory.GetFiles(folder, "*.jpg").Single();
+            for (int i = 0; i < 2; i++)
+            {
+                var result = Refresh(db);
+                Check(result.GetProperty("read").GetInt32() == 3 && db.Photos.Count == 3 &&
+                      db.Snapshot().ContainsKey(Path.Combine(user, "user.jpg")) &&
+                      db.Snapshot().ContainsKey(Path.Combine(similar, "backup.jpg")),
+                      "recursive refresh excludes only this catalog's preview cache");
+                foreach (var photo in db.Photos.Values) await assets.Preview(photo, 3072);
+            }
+            foreach (var root in protectedRoots)
+            {
+                try { db.Register(root); throw new Exception("cache root was imported"); }
+                catch (IOException ex) when (ex.Message.Contains("预览缓存")) { }
+            }
+            var found = Scan.Read(preview, null);
+            Check(db.Folders.Count == 1 && db.Merge([found]).Count == 0 && db.Photos.Count == 3,
+                "direct import, descendants and late batches cannot add native previews");
+            hidden = new Photo("cached", preview, found.Stamp, found.Info, "v1", Marked: true);
+        }
+
+        using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(store, "photos.db"), Pooling = false }.ToString()))
+        {
+            connection.Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "INSERT INTO photos VALUES ('cached',$body)";
+            cmd.Parameters.AddWithValue("$body", JsonSerializer.Serialize(hidden));
+            cmd.ExecuteNonQuery();
+            foreach (var root in protectedRoots)
+            {
+                cmd.CommandText = "INSERT INTO roots VALUES ($key,$body)";
+                cmd.Parameters.Clear();
+                cmd.Parameters.AddWithValue("$key", root.Path.ToUpperInvariant());
+                cmd.Parameters.AddWithValue("$body", JsonSerializer.Serialize(root));
+                cmd.ExecuteNonQuery();
+            }
+        }
+        using var legacy = new Catalog(store);
+        var done = Refresh(legacy);
+        Check(done.GetProperty("read").GetInt32() == 3 && done.GetProperty("skipped").GetInt32() == 2 &&
+              legacy.Photos[hidden.Id] == hidden && !legacy.Active(hidden),
+              "legacy cache roots are skipped and marked cache rows remain hidden and unchanged");
+        try { legacy.RequirePreview(new(hidden.Id, hidden.Version)); throw new Exception("cached row was previewable"); }
+        catch (InvalidOperationException) { }
+        foreach (var root in protectedRoots) legacy.Detach(root);
+        Check(legacy.Folders.Count == 1 && legacy.Folders.Single().Path == store,
+            "legacy cache roots stay detachable without affecting the parent");
+    }
+
     public static async Task DelayedDecode(string home, string fixture)
     {
         var dir = Path.Combine(home, "late-preview");

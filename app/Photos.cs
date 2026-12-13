@@ -111,7 +111,7 @@ internal static class Imaging
 
 // A bounded queue keeps slow SQLite or UI batches from letting readers run far ahead.
 // Only the consumer touches the scan counters, Seen and the current batch.
-internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? read = null)
+internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? read = null, string? cacheDirectory = null)
 {
     const int NetworkLimit = 4;
     // A synchronous SMB call can outlive the scan that issued it. Its slot
@@ -126,7 +126,7 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
 
     sealed record Entry(string Path, bool Photo = false, Exception? Error = null, Found? Result = null);
 
-    static IEnumerable<Entry> Walk(Folder root, CancellationToken cancel)
+    IEnumerable<Entry> Walk(Folder root, CancellationToken cancel)
     {
         var pending = new Stack<string>();
         pending.Push(root.Path);
@@ -156,7 +156,8 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
                     catch (Exception ex) { failure = ex; break; }
                     // FindFirstFile already returned these attributes. Do not query
                     // every ancestor over SMB for every file in this directory.
-                    if (file is DirectoryInfo && (!root.Recursive || LocalFile.SkipDirectory(file.Name))) continue;
+                    if (file is DirectoryInfo && (!root.Recursive || LocalFile.SkipDirectory(file.Name) ||
+                        LocalFile.InCache(file.FullName, cacheDirectory))) continue;
                     Exception? rejected = null;
                     try { LocalFile.CheckAttributes(file.Attributes); }
                     catch (Exception ex) { rejected = ex; }
@@ -178,7 +179,7 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
 
     // The enumerator can block opening a directory too. Release the slot before
     // yielding so a reader never has to acquire a second slot to process a file.
-    static async IAsyncEnumerable<Entry> Entries(Folder root, bool remote,
+    async IAsyncEnumerable<Entry> Entries(Folder root, bool remote,
         [EnumeratorCancellation] CancellationToken cancel)
     {
         using var files = Walk(root, cancel).GetEnumerator();
@@ -223,10 +224,10 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
     {
         // A root read from a v0.1 library never went through the current picker.
         // Reject protected paths before even looking up the drive.
-        if (LocalFile.Excluded(root.Path))
+        if (LocalFile.Excluded(root.Path, cacheDirectory))
         {
             Skipped++;
-            Issues.Add(new(root.Path, "已跳过系统或回收目录，可从图库移除此目录"));
+            Issues.Add(new(root.Path, "已跳过系统、回收或预览缓存目录，可从图库移除此目录"));
             return;
         }
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);

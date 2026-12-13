@@ -24,10 +24,12 @@ internal sealed class PreviewCache
 
     public PreviewCache(string home, long budget = 1L << 30, IReadOnlySet<string>? liveIds = null)
     {
-        directory = Path.Combine(home, "cache");
+        directory = DirectoryFor(home);
         this.budget = Math.Max(0, budget);
         startup = Task.Run(() => Index(liveIds));
     }
+
+    internal static string DirectoryFor(string home) => Path.Combine(Path.GetFullPath(home), "cache");
 
     internal static string Prefix(string id) => $"pd1.{id}.";
     internal static string Name(Photo p, int edge) =>

@@ -16,8 +16,18 @@ internal static class LocalFile
     static readonly char[] InvalidName = Path.GetInvalidFileNameChars();
 
     public static bool SkipDirectory(string name) => Ignored.Contains(name);
-    internal static bool Excluded(string path) =>
-        path.Split('\\', '/').Any(part => SkipDirectory(part.TrimEnd(' ', '.')));
+    // Preview files are valid images. Only the current application's cache
+    // tree is private, not every user directory with the same name.
+    internal static bool InCache(string path, string? cacheDirectory)
+    {
+        if (cacheDirectory == null) return false;
+        path = path.Replace('/', '\\');
+        return path.StartsWith(cacheDirectory, StringComparison.OrdinalIgnoreCase) &&
+            (path.Length == cacheDirectory.Length || path[cacheDirectory.Length] == '\\');
+    }
+
+    internal static bool Excluded(string path, string? cacheDirectory = null) =>
+        InCache(path, cacheDirectory) || path.Split('\\', '/').Any(part => SkipDirectory(part.TrimEnd(' ', '.')));
     public static bool Supported(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png";
 

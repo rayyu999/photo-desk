@@ -83,7 +83,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             foreach (var root in folders)
             {
                 var known = db.Snapshot();
-                var scan = new Scan();
+                var scan = db.CreateScan();
                 Post("scanning", new { root.Path, imported, folders = db.Folders });
                 await Task.Run(() => scan.Run(root, known, batch => dispatcher.InvokeAsync(() =>
                 {

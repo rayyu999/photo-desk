@@ -8,6 +8,7 @@ internal sealed record Ticket(string Id, string Version);
 internal sealed partial class Catalog : IDisposable
 {
     private readonly SqliteConnection db;
+    private readonly string cacheDirectory;
     private readonly Dictionary<string, Photo> byPath = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Photo> byId = [];
     public IReadOnlyDictionary<string, Photo> Photos => byId;
@@ -18,6 +19,7 @@ internal sealed partial class Catalog : IDisposable
 
     public Catalog(string home)
     {
+        cacheDirectory = PreviewCache.DirectoryFor(home);
         Directory.CreateDirectory(home);
         db = new SqliteConnection(new SqliteConnectionStringBuilder
         {
@@ -88,15 +90,18 @@ internal sealed partial class Catalog : IDisposable
         byId[photo.Id] = photo;
     }
 
+    public Scan CreateScan() => new(cacheDirectory: cacheDirectory);
     public Dictionary<string, Photo> Snapshot() => new(byPath, StringComparer.OrdinalIgnoreCase);
     // Keep legacy rows intact, but never expose protected locations for preview or editing.
-    public bool Active(Photo p) => !p.Trashed && !LocalFile.Excluded(p.Path) && Folders.Any(f => f.Contains(p.Path));
+    public bool Active(Photo p) => !p.Trashed && !LocalFile.Excluded(p.Path, cacheDirectory) && Folders.Any(f => f.Contains(p.Path));
 
     public void Register(Folder root) => RegisterChecked(LocalFile.Prepare(root));
 
     internal void RegisterChecked(Folder root)
     {
         LocalFile.Validate(root.Path, importing: true);
+        if (LocalFile.InCache(root.Path, cacheDirectory))
+            throw new IOException("不能导入选片台的预览缓存目录");
         var index = Folders.FindIndex(f => string.Equals(f.Path, root.Path, StringComparison.OrdinalIgnoreCase));
         if (index >= 0 && !root.Recursive && Folders[index].Recursive &&
             byPath.Values.Any(p => p.Marked && Active(p) && Folders[index].Contains(p.Path) && !root.Contains(p.Path)))
@@ -145,7 +150,7 @@ internal sealed partial class Catalog : IDisposable
         List<Photo> changes = [];
         foreach (var item in batch)
         {
-            if (reserved.Contains(item.Path)) continue;
+            if (reserved.Contains(item.Path) || LocalFile.InCache(item.Path, cacheDirectory)) continue;
             byPath.TryGetValue(item.Path, out var old);
             var same = item.Stamp.SameFile(old?.Stamp, item.Legacy);
             var unchanged = item.Stamp.Matches(old?.Stamp, item.Legacy);
@@ -161,7 +166,7 @@ internal sealed partial class Catalog : IDisposable
     {
         if (scan.Cancelled) return [];
         var missing = byPath.Values.Where(p => !p.Offline && !reserved.Contains(p.Path) && folder.Contains(p.Path) &&
-                !scan.Seen.Contains(p.Path) && !LocalFile.Excluded(p.Path))
+                !scan.Seen.Contains(p.Path) && !LocalFile.Excluded(p.Path, cacheDirectory))
             .Select(p => p with { Offline = true }).ToList();
         Save(missing);
         return missing;
