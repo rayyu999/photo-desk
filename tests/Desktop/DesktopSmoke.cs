@@ -53,12 +53,14 @@ internal static class DesktopSmoke
                     await window.Start();
                     var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     window.Browser.Environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
-                    await Exercise(window.Browser, photos, hashes);
+                    var rated = await Exercise(window, photos, hashes);
                     window.Close();
                     using (var db = new Catalog(home))
                     {
                         if (db.Photos.Count != 116 || db.Photos.Values.Any(p => p.Trashed || p.Marked) ||
-                            !db.Photos.Values.Any(p=>p.Stars==4)) throw new Exception("Incorrect persisted state");
+                            !db.Photos.Values.Any(p=>p.Stars==4) ||
+                            !db.Photos.Values.Any(p => Path.GetFileName(p.Path) == rated && p.Stars == 3))
+                            throw new Exception("Incorrect persisted state");
                     }
                     VerifyFiles(photos, hashes, 116);
                     Console.WriteLine("PASS WebView2 -> SQLite persistence");
@@ -76,8 +78,9 @@ internal static class DesktopSmoke
         return finished.Task;
     }
 
-    static async Task Exercise(CoreWebView2 core, string photos, IReadOnlyDictionary<string,string> hashes)
+    static async Task<string> Exercise(DeskWindow window, string photos, IReadOnlyDictionary<string,string> hashes)
     {
+        var core = window.Browser;
         const string helpers = "const q=s=>document.querySelector(s),hit=s=>q(s).click(),key=(k,ctrlKey=false)=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key:k,ctrlKey,bubbles:true}));";
         Task<string> Eval(string body) => core.ExecuteScriptAsync("(()=>{"+helpers+body+"})()");
         async Task<string> Text(string expression) => JsonSerializer.Deserialize<string>(await Eval("return "+expression))!;
@@ -98,12 +101,26 @@ internal static class DesktopSmoke
             await using var output=File.Create("desktop-"+label+".png");
             await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
         }
+        // Wait for this scan, not the gap between its library and scanning events.
+        async Task Refresh()
+        {
+            await Eval("""
+                window.scanDone=false;
+                chrome.webview.addEventListener('message',function done(e){
+                  if(e.data.type!=='done')return;
+                  chrome.webview.removeEventListener('message',done);
+                  window.scanDone=true;
+                });
+                key('F5');
+                """);
+            await Wait("window.scanDone && document.body.dataset.busy==='false'");
+        }
         // Marks one photo from the far end of the list and returns its file name.
         async Task<string> MarkOne()
         {
             await Eval("hit('[data-view=all]');q('#gridView').scrollTop=1e6");
-            await Wait("document.querySelectorAll('.tile').length>0");
-            await Eval("hit('.tile')");
+            await Wait("Array.from(document.querySelectorAll('.tile')).some(t=>t.offsetTop>=q('#gridView').scrollTop)");
+            await Eval("Array.from(document.querySelectorAll('.tile')).find(t=>t.offsetTop>=q('#gridView').scrollTop).click()");
             var name = await Text("q('#name').textContent");
             await Eval("key('Delete')");
             return name;
@@ -124,9 +141,28 @@ internal static class DesktopSmoke
             if (Directory.GetFiles(photos, Path.GetFileName(path), SearchOption.AllDirectories).Length != 0)
                 throw new Exception(what);
         }
+        // Unknown IDs get a 404 from the local catalog. No path is sent to the file system.
+        void Post(string type, object data) =>
+            core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type, data }));
+        object Row(string id, string path, bool trashed = false, bool offline = false) => new
+        {
+            id, path, version = "v1", stars = 0, marked = false, trashed,
+            trashRoot = trashed ? Path.GetDirectoryName(path) : null,
+            trashPath = trashed ? path : null,
+            trashBatch = trashed ? "synthetic" : null,
+            trashAt = trashed ? "2026-12-13T10:00:00+08:00" : null,
+            binStatus = trashed ? "ok" : null, offline,
+            info = new { width = 1600, height = 1200, orientation = 1, date = "2026.10.16 18:54:00",
+                         camera = (string?)null, lens = (string?)null, fromExif = false },
+            bytes = 1048576L, file = Path.GetFileName(path), directory = Path.GetDirectoryName(path)
+        };
 
         await Wait("q('#startImport')");
         await Shot("empty");
+        await Eval("hit('[data-view=bin]')");
+        await Wait("document.body.dataset.busy==='false' && !q('#empty').hidden && q('#empty strong').textContent==='回收站是空的' && " +
+                   "q('#empty p').textContent.includes('恢复或彻底删除') && !q('#startImport') && !q('#back')");
+        await Eval("hit('[data-view=all]')");
         await Eval("hit('#startImport')");
         await Wait("q('#recursive')?.checked && document.activeElement.id==='cancel'");
         await Eval("hit('#accept')");
@@ -191,18 +227,20 @@ internal static class DesktopSmoke
         await Wait("document.body.dataset.busy==='false' && q('[data-view=bin] .qty').textContent==='0' && q('#empty strong').textContent==='回收站是空的' && q('#toast').innerText.includes('已恢复')");
         ExpectAt(first, "restored photo is not back at its original path");
 
-        // 2. Undo the whole batch from the completion prompt.
+        // 2. Verify both files before and after undoing the batch.
         var secondName = await MarkOne();
+        var thirdName = await MarkOne();
         await Eval("hit('[data-view=trash]');hit('#review')");
-        await Wait("document.activeElement.id==='cancel' && q('.reviewItem b')");
-        var second = await Text("q('.reviewItem small').textContent");
-        if (Path.GetFileName(second) != secondName) throw new Exception("Unexpected review item");
+        await Wait("document.activeElement.id==='cancel' && document.querySelectorAll('.reviewItem').length===2");
+        var batch = JsonSerializer.Deserialize<string[]>(await Eval("return Array.from(document.querySelectorAll('.reviewItem small')).map(n=>n.textContent)"))!;
+        if (secondName == thirdName || !batch.Any(x => Path.GetFileName(x) == secondName) || !batch.Any(x => Path.GetFileName(x) == thirdName))
+            throw new Exception("Unexpected review items");
         await Eval("hit('#accept')");
-        await Wait("document.body.dataset.busy==='false' && q('#undo') && q('#toast').innerText.includes('已移入回收站')");
-        ExpectMoved(second, "moved photo is not in the recycle bin");
+        await Wait("document.body.dataset.busy==='false' && q('#undo') && q('#toast').innerText.includes('已移入回收站 2 张')");
+        foreach (var item in batch) ExpectMoved(item, "moved photo is not in the recycle bin");
         await Eval("hit('#undo')");
-        await Wait("document.body.dataset.busy==='false' && q('#toast').innerText.includes('已撤销')");
-        ExpectAt(second, "undone photo is not back at its original path");
+        await Wait("document.body.dataset.busy==='false' && q('#toast').innerText.includes('已撤销 2 张') && q('[data-view=bin] .qty').textContent==='0'");
+        foreach (var item in batch) ExpectAt(item, "undone photo is not back at its original path");
 
         // 3. Purge one photo. Cancel, Esc and a view switch must never delete.
         await MarkOne();
@@ -282,11 +320,121 @@ internal static class DesktopSmoke
         await Eval("hit('[data-view=bin]')");
         await Wait("document.body.dataset.busy==='false' && q('#amount').innerText.includes('1') && !q('#forget').hidden && q('#mark').disabled && q('#purge').disabled && q('.tile .state')?.textContent==='文件缺失'");
         await Shot("missing");
+        var width = window.Width;
+        window.Width = 560;
+        await Wait("innerWidth<=610 && q('#purge span').getBoundingClientRect().width>0 && q('#purge').innerText.trim()==='彻底删除…' && " +
+                   "q('#forget span').getBoundingClientRect().width>0 && q('#forget').innerText.trim()==='移除记录' && " +
+                   "q('#purge').getBoundingClientRect().left>=0 && q('#forget').getBoundingClientRect().right<=innerWidth");
+        await Shot("narrow");
+        window.Width = width;
+        await Wait("innerWidth>610");
         await Eval("hit('#forget')");
         await Wait("q('#modal').open && document.activeElement.id==='cancel'");
         await Eval("hit('#accept')");
         await Wait("document.body.dataset.busy==='false' && q('[data-view=bin] .qty').textContent==='0'");
         ExpectGone(lost, "removed record left its file behind");
-        await Task.Delay(200);
+
+        // 7. Check the lock synchronously, before WebView2 delivers the library reply.
+        var keptName = await MarkOne();
+        await Eval("hit('[data-view=trash]');hit('#review')");
+        await Wait("document.activeElement.id==='cancel' && q('.reviewItem b')");
+        var kept = await Text("q('.reviewItem small').textContent");
+        if (Path.GetFileName(kept) != keptName) throw new Exception("Unexpected review item");
+        await Eval("hit('#accept')");
+        await Wait("document.body.dataset.busy==='false' && q('#toast').innerText.includes('已移入回收站')");
+        ExpectMoved(kept, "moved photo is not in the recycle bin");
+        var guarded = await Eval("""
+            hit('[data-view=bin]');
+            hit('.manage');
+            key('i', true);
+            return document.body.dataset.busy==='true' && !q('#modal').open && q('#import').disabled &&
+                   q('#demo').disabled && q('#review').disabled && q('#mark').disabled && q('#purge').disabled;
+            """);
+        if (guarded != "true") throw new Exception("Bin verification left a write path open");
+        await Wait("document.body.dataset.busy==='false' && !q('#modal').open && q('#title').textContent==='回收站' && !q('#purge').disabled");
+        await Eval("hit('#demo')");
+        await Wait("document.body.dataset.busy==='false' && q('#stop').hidden && q('#progress').textContent.includes('收录 115 张')");
+
+        // 8. Reject a stale ticket, then use the unlocked footer to restore the real copy.
+        Post("library", new {
+            folders = new[] { new { path = photos, recursive = true } },
+            photos = new[] { Row("ghost", Path.Combine(photos, "ghost.jpg"), trashed: true) } });
+        await Wait("!q('#purge').hidden && !q('#purge').disabled && q('#name').textContent==='ghost.jpg'");
+        await Eval("hit('#purge')");
+        await Wait("q('#modal').open && document.activeElement.id==='cancel' && q('#dialogTitle').textContent.includes('彻底删除')");
+        await Eval("hit('#accept')");
+        await Wait("q('#modal').open && q('#dialogTitle').textContent==='操作未完成' && !q('#layout').inert && document.body.dataset.busy==='false'");
+        await Wait("!q('#purge').disabled && !q('#mark').disabled && q('[data-view=bin] .qty').textContent==='1' && q('#name').textContent!=='ghost.jpg'");
+        await Eval("hit('#accept');hit('#mark')");
+        await Wait("document.body.dataset.busy==='false' && q('[data-view=bin] .qty').textContent==='0' && q('#empty strong').textContent==='回收站是空的'");
+        ExpectAt(kept, "restored photo is not back at its original path");
+
+        // 9. Act on the actual scan notification even if the entire scan fits between polls.
+        await Eval("""
+            hit('[data-view=all]');
+            if(q('#advance').getAttribute('aria-checked')==='true')hit('#advance');
+            for(let i=0;i<12;i++)key('ArrowRight');
+            chrome.webview.addEventListener('message',function onScan(e){
+              if(e.data.type!=='scanning')return;
+              chrome.webview.removeEventListener('message',onScan);
+              const stars=()=>document.querySelectorAll('#rating .lit').length;
+              const active=!q('#stop').hidden && q('#import').disabled && !q('#mark').disabled;
+              hit('#rating [data-rate="5"]');
+              const clicked=stars()===5;
+              key('z',true);
+              const undone=stars()===0;
+              key('3');
+              window.scanEdited=active && clicked && undone && stars()===3;
+            });
+            """);
+        await Wait("!q('#rating .lit') && q('#advance').getAttribute('aria-checked')==='false'");
+        var ratedName = await Text("q('#name').textContent");
+        if (await Eval("""
+            key('F5');
+            key('4');
+            key('Delete');
+            return document.body.dataset.busy==='true' && q('#import').disabled &&
+                   q('#mark').disabled && !q('#rating button:enabled') && !q('#rating .lit') &&
+                   q('[data-view=trash] .qty').textContent==='0';
+            """) != "true") throw new Exception("F5 left a write path open while checking the bin");
+        await Wait("window.scanEdited && document.body.dataset.busy==='false' && q('#stop').hidden && q('#progress').textContent.includes('收录 116 张')");
+
+        // 10. Make a new large preview fail, then recover the same file and version with F5.
+        var pathToRead = Directory.GetFiles(photos, ratedName, SearchOption.AllDirectories).Single();
+        var aside = Path.Combine(Path.GetDirectoryName(photos)!, "aside.jpg");
+        var version = await Text("q('.tile.selected img').src.split('/').at(-1)");
+        File.Move(pathToRead, aside);
+        await Eval("key(' ')");
+        await Wait("!q('#largeError').hidden && q('#largeError').textContent.includes('无法加载照片')");
+        File.Move(aside, pathToRead);
+        await Refresh();
+        await Wait("q('#largeError').hidden && q('#large').src.includes('/large/') && q('#large').naturalWidth>0");
+        if (await Text("q('#large').src.split('/').at(-1)") != version) throw new Exception("Preview version changed during recovery");
+        await Eval("key('Escape')");
+        ExpectAt(pathToRead, "preview recovery changed the sample");
+
+        // 11. Synthetic UNC display and an offline-to-online batch. Count actual WebView
+        // requests without changing the page's image loader or contacting a share.
+        var unc = @"\\synthetic.invalid\demo\a&b<img>";
+        object Offline(bool offline) => Row("ghost-offline", Path.Combine(unc, "offline.jpg"), offline: offline);
+        int requests = 0;
+        core.WebResourceRequested += (_, e) =>
+        {
+            if (e.Request.Uri.EndsWith("/large/ghost-offline/v1", StringComparison.Ordinal)) requests++;
+        };
+        Post("library", new { folders = new[] { new { path = unc, recursive = true } }, photos = new[] { Offline(true) } });
+        await Wait("q('#folderList .nas')?.textContent==='NAS' && q('#folderList .nas').closest('button').title.includes('a&b<img>') && !q('#folderList img')");
+        await Wait("q('.tile .state')?.textContent==='文件离线' && document.querySelectorAll('#rating button:disabled').length===5 && q('#mark').disabled");
+        await Wait("q('.tile .missing') && !q('.tile .missing').hidden && q('.tile .missing').textContent==='无法读取，请刷新'");
+        await Eval("key(' ')");
+        await Wait("!q('#largeError').hidden && q('#largeError').textContent.includes('文件离线')");
+        Post("batch", new { photos = new[] { Offline(true) } });
+        Post("batch", new { photos = new[] { Offline(false) } });
+        await Wait("!q('#largeError').hidden && q('#largeError').textContent.includes('无法加载照片')");
+        if (requests != 2) throw new Exception($"Expected one offline attempt and one retry after reconnect, saw {requests}");
+        await Eval("key('Escape')");
+        await Refresh();
+        await Wait("q('#amount').textContent==='116 张' && Array.from(document.querySelectorAll('.tile img')).every(im=>im.naturalWidth>0)");
+        return ratedName;
     }
 }

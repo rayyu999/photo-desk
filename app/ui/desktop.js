@@ -25,7 +25,10 @@ let sequence=0, detailsKey='', focusedKey='', infoVisible=false, undoToken=null,
 const inTrash = () => album==='trash';
 const inBin = () => album==='bin';
 const current = () => photos.get(selected);
-const busy = () => scanning||recycling||refreshing;
+// Session accepts edits and their undo during a scan, but no other writes.
+const locked = () => recycling||refreshing;
+const busy = () => scanning||locked();
+const galleryPhotos = () => Array.from(photos.values()).filter(p=>!p.trashed);
 const narrow = () => matchMedia('(max-width:820px)').matches;
 const folder = () => folders.find(f=>f.path===album);
 const belongs = (p,f) => p.directory.toUpperCase()===f.path.toUpperCase() ||
@@ -49,7 +52,8 @@ document.querySelector('.canvas').insertAdjacentHTML('beforeend','<span id="larg
 $('notice').insertAdjacentHTML('beforebegin','<div id="scan" hidden><span id="progress"></span><button id="resort" hidden></button><button id="details" hidden>查看跳过项</button><button id="stop">停止扫描</button><button id="hideScan" aria-label="收起提示">'+icon('close')+'</button></div>');
 $('sortBy').closest('.picker').id='sortBox';
 document.querySelector('.action').insertAdjacentHTML('beforeend',
-  '<button id="purge" class="danger" hidden><span>彻底删除…</span></button><button id="forget" class="secondary" hidden><span>移除记录</span></button>');
+  '<button id="purge" class="danger" hidden title="彻底删除…" aria-label="彻底删除"><span>彻底删除…</span></button>'+
+  '<button id="forget" class="secondary" hidden title="移除记录" aria-label="移除记录"><span>移除记录</span></button>');
 $('small').onerror=()=>$('small').removeAttribute('src');
 
 function message(text, undoable=false, token=null) {
@@ -88,9 +92,9 @@ function setFolders(data) {
   if(!albums[album]&&!folder()) {album='all';filter=-1}
 }
 function navigation() {
-  const all=Array.from(photos.values()), gallery=all.filter(p=>!p.trashed);
+  const gallery=galleryPhotos();
   const active=gallery.filter(p=>!p.marked);
-  const counts={all:active.length,trash:gallery.length-active.length,none:0,good:0,bin:all.length-gallery.length};
+  const counts={all:active.length,trash:gallery.length-active.length,none:0,good:0,bin:photos.size-gallery.length};
   for(const p of active) { if(!p.stars)counts.none++; if(p.stars>=4)counts.good++ }
   const nav=(a,label,count,lead,idx)=>'<button data-view="'+(idx==null?a:'d'+idx)+'" title="'+esc(a===label?label:albums[a]||a)+'" '+
     (a===album?'aria-current="page" ':'')+'class="'+(idx!=null?'dir ':'')+(a===album?'active':'')+'">'+
@@ -132,7 +136,8 @@ function header() {
   $('showFocus').setAttribute('aria-pressed',big);
   $('showFocus').disabled=$('infoButton').disabled=!rows.length;
   $('demo').disabled=busy();
-  $('import').disabled=scanning||recycling;
+  $('import').disabled=busy();
+  if($('startImport'))$('startImport').disabled=busy();
   document.body.dataset.busy=String(busy());
 }
 function results() {
@@ -159,19 +164,20 @@ function draw(reset=false,follow=true) {
   if(importing&&!pinned)selected=rows[0]?.id;
   else if(!rows.some(p=>p.id===selected))selected=rows[Math.max(0,Math.min(previous,rows.length-1))]?.id;
   if(!rows.length){big=false;infoVisible=false}
-  navigation();header();
   $('controls').hidden=!rows.length;
   $('gridView').hidden=big||!rows.length;
   $('bigView').hidden=!big||!rows.length;
   $('empty').hidden=!!rows.length;
   if(!rows.length){
     const fresh=!folders.length, pendingView=inTrash(), bin=inBin();
-    const title=scanning?'正在查找照片…':fresh?'导入第一个照片目录':bin?'回收站是空的':pendingView?'没有待删除的照片':'没有符合条件的照片';
-    const note=scanning?'发现照片后就可以开始选片。':fresh?'支持本机与 NAS 目录中的 JPEG 和 PNG。照片保留在原目录，评分只存到本机图库。':
-      bin?'移入回收站的照片可在这里恢复或彻底删除。':pendingView?'按 Delete 标记后，可以在这里逐张复核。':'试试其他评分条件，或导入新的目录。';
-    $('empty').innerHTML='<span class="glyph">'+icon(fresh?'addAlbum':bin?'bin':pendingView?'trash':'photo')+'</span><strong>'+title+'</strong><p>'+note+'</p>'+
+    const title=bin?'回收站是空的':scanning?'正在查找照片…':fresh?'导入第一个照片目录':pendingView?'没有待删除的照片':'没有符合条件的照片';
+    const note=bin?'移入回收站的照片可在这里恢复或彻底删除。':scanning?'发现照片后就可以开始选片。':
+      fresh?'支持本机与 NAS 目录中的 JPEG 和 PNG。照片保留在原目录，评分只存到本机图库。':
+      pendingView?'按 Delete 标记后，可以在这里逐张复核。':'试试其他评分条件，或导入新的目录。';
+    $('empty').innerHTML='<span class="glyph">'+icon(bin?'bin':fresh?'addAlbum':pendingView?'trash':'photo')+'</span><strong>'+title+'</strong><p>'+note+'</p>'+
       (scanning||bin?'':fresh||album==='all'&&filter<0?'<button class="primary" id="startImport">'+icon('folder')+'导入目录</button>':'<button class="secondary" id="back">返回全部照片</button>');
   }
+  navigation();header();
   if(reset)$('gridView').scrollTop=0;
   $('resort').hidden=!pending;
   $('resort').textContent='新增 '+pending+' 张，重新排序';
@@ -181,13 +187,15 @@ function go(a) {
   album=a;filter=-1;big=false;infoVisible=false;selected=undefined;rows=[];pinned=false;pending=0;
   $('layout').classList.remove('open');$('toast').hidden=true;
   draw(true);
-  if(a==='bin')refreshBin();
+  if(a==='bin')refresh(true);
 }
-function refreshBin() {
-  if(recycling||refreshing)return;
-  if(scanning)return message('扫描进行中，稍后核对回收站');
-  refreshing=true;message('正在核对回收站…');header();
-  send('refreshBin');
+function refresh(binOnly=false) {
+  if(locked())return;
+  if(scanning)return message(binOnly?'扫描进行中，稍后核对回收站':'扫描进行中，稍后刷新');
+  refreshing=true;
+  message(binOnly?'正在核对回收站…':'正在核对并刷新图库…');
+  header();update(false);
+  send(binOnly?'refreshBin':'refresh');
 }
 
 // Virtualize both axes independently. Only visible items and a small margin
@@ -282,7 +290,10 @@ function lightbox(p) {
   problem.hidden=true;
   const load=q=>{
     if(!preloaded.has(q.version)){
-      const im=new Image();im.src=src(q,true);preloaded.set(q.version,im);
+      const im=new Image();
+      // A late failure must not evict a replacement request for the same version.
+      im.onerror=()=>{if(preloaded.get(q.version)===im)preloaded.delete(q.version)};
+      im.src=src(q,true);preloaded.set(q.version,im);
     }
     return preloaded.get(q.version);
   };
@@ -296,6 +307,7 @@ function lightbox(p) {
     large.src=full.src;
     adjacent.forEach(load);
   }).catch(()=>{
+    if(preloaded.get(p.version)===full)preloaded.delete(p.version);
     if(request===sequence&&focusedKey===tag){
       problem.hidden=false;
       problem.textContent=p.offline?'文件离线，暂无预览。请检查目录后刷新。':'无法加载照片，请刷新图库。';
@@ -320,11 +332,11 @@ function update(follow=true) {
   $('advance').hidden=$('rating').hidden=back;
   $('advance').setAttribute('aria-checked',auto);
   $('rating').innerHTML=[1,2,3,4,5].map(n=>'<button class="'+(n<=p.stars?'lit':'')+'" data-rate="'+n+'" '+
-    (bin||p.offline?'disabled':'')+' title="'+(n===p.stars?'清空评分':n+' 星')+'">'+icon('star')+'</button>').join('')+(bin?'':'<kbd>1 – 5</kbd>');
+    (bin||p.offline||locked()?'disabled':'')+' title="'+(n===p.stars?'清空评分':n+' 星')+'">'+icon('star')+'</button>').join('')+(bin?'':'<kbd>1 – 5</kbd>');
   $('mark').classList.toggle('restore',back);
   $('mark').innerHTML=back?icon('restore')+'<span>恢复照片</span>':icon('trash')+'<span>标为待删除</span><kbd>Delete</kbd>';
   $('mark').title=back?'恢复照片':'标为待删除';
-  $('mark').disabled=busy()||(bin?!usable(p):p.offline);
+  $('mark').disabled=bin?busy()||!usable(p):locked()||p.offline;
   $('purge').hidden=!bin;$('purge').disabled=busy()||!usable(p);
   $('forget').hidden=!(bin&&p.binStatus==='missing');$('forget').disabled=busy();
   if(infoVisible && detailsKey!==stamp(p)){
@@ -351,7 +363,8 @@ function step(n) {
 }
 function edit(field,value) {
   const p=current();
-  if(!p||busy()||p.trashed)return;
+  if(!p||p.trashed)return;
+  if(locked())return message('正在核对回收站，请稍后');
   if(p.offline&&value!==false)return;
   if(p[field]===value){if(field==='stars'&&auto)step(1);return}
   lockOrder();
@@ -366,7 +379,7 @@ function edit(field,value) {
   else if(auto||p.id!==selected)message(p.file+(value?' 已评 '+value+' 星':' 已清空评分'),true);
 }
 function undo() {
-  if(busy())return;
+  if(locked())return message('正在核对回收站，请稍后');
   const h=history.pop();
   if(!h)return message('没有可撤销的操作');
   const p=photos.get(h.id);
@@ -388,7 +401,7 @@ function sidebar(open) {
   render(true);
 }
 function addFolder() {
-  if(scanning||recycling)return message('请等待当前任务完成');
+  if(busy())return message('请等待当前任务完成');
   if(narrow())sidebar(false);
   send('choose');
 }
@@ -400,7 +413,7 @@ function importFolder(path) {
     '导入目录',()=>send('import',{recursive:$('recursive').checked}));
 }
 function manage(root){
-  if(scanning)return message('请先停止扫描或等待扫描完成');
+  if(busy())return message(scanning?'请先停止扫描或等待扫描完成':'请等待当前任务完成');
   dialog('从图库移除目录？','<p class="path">'+esc(root.path)+'</p><p class="note">只解除目录关联，保留本机评分、回收站记录和磁盘原图。其他目录中的照片仍可查看。</p>',
     '移除目录',()=>send('detach',{path:root.path}));
 }
@@ -470,7 +483,11 @@ chrome.webview.addEventListener('message',({data:{type,data}})=>{
     case 'library':
       photos.clear();history.length=0;
       setFolders(data.folders);data.photos.forEach(p=>photos.set(p.id,p));
-      if(refreshing){refreshing=false;$('toast').hidden=true}
+      if(refreshing){
+        refreshing=false;$('toast').hidden=true;
+        // A reconnect can leave the version unchanged. Retry once on explicit refresh.
+        if(!$('largeError').hidden)focusedKey='';
+      }
       draw();break;
     case 'chosen': importFolder(data);break;
     case 'scanning':
@@ -490,11 +507,11 @@ chrome.webview.addEventListener('message',({data:{type,data}})=>{
     case 'done':
       scanning=false;importing=false;issues=data.issues;
       $('stop').hidden=true;$('hideScan').hidden=false;$('details').hidden=!issues.length;
-      $('progress').textContent=(data.cancelled?'已停止扫描':'扫描完成')+' · 收录 '+photos.size+' 张 · 不支持 '+data.unsupported+' 项 · 异常 '+data.skipped+' 项'+
+      $('progress').textContent=(data.cancelled?'已停止扫描':'扫描完成')+' · 收录 '+galleryPhotos().length+' 张 · 不支持 '+data.unsupported+' 项 · 异常 '+data.skipped+' 项'+
         (data.invalidated?' · 文件变化，已撤销 '+data.invalidated+' 个待删标记':'');
       draw(false,false);
       if(!issues.length&&!pending&&!data.invalidated)setTimeout(()=>{if(!scanning&&!issues.length&&!pending)$('scan').hidden=true},3500);
-      if(inBin())refreshBin();
+      if(inBin())refresh(true);
       break;
     case 'binResult': {
       unlock();$('toast').hidden=true;undoToken=null;draw();
@@ -509,7 +526,8 @@ chrome.webview.addEventListener('message',({data:{type,data}})=>{
       break;
     }
     case 'error':
-      unlock();$('toast').hidden=true;header();
+      // The library snapshot preceding an error was rendered with disabled controls.
+      unlock();$('toast').hidden=true;draw();
       dialog('操作未完成','<p class="path">'+esc(data)+'</p><p>请检查目录并刷新图库。</p>');
       break;
     case 'message': message(data);break;
@@ -525,7 +543,7 @@ $('nav').onclick=e=>{
 $('folderList').oncontextmenu=e=>{e.preventDefault();if($('modal').open||recycling)return;const btn=e.target.closest('button');if(btn)manage(folders[+btn.dataset.view.slice(1)])};
 $('import').onclick=addFolder;
 $('keys').onclick=help;
-$('demo').onclick=()=>{if(!busy())send('refresh')};
+$('demo').onclick=()=>refresh();
 $('menu').onclick=()=>sidebar(true);
 $('fold').onclick=$('veil').onclick=()=>sidebar(false);
 $('showGrid').onclick=()=>view(false);
@@ -573,7 +591,7 @@ window.addEventListener('keydown',e=>{
     return;
   }
   if(e.ctrlKey&&e.key.toLowerCase()==='i'){e.preventDefault();if(!e.repeat)addFolder();return}
-  if(e.key==='F5'){e.preventDefault();if(!busy()&&!e.repeat)send('refresh');return}
+  if(e.key==='F5'){e.preventDefault();if(!e.repeat)refresh();return}
   if(e.altKey||e.metaKey||e.target.closest('select,input,summary')||narrow()&&$('layout').classList.contains('open'))return;
   if(e.ctrlKey){if(e.key.toLowerCase()==='z'&&!e.shiftKey){e.preventDefault();undo()}return}
   if(e.key==='?'){help();return}
@@ -587,6 +605,7 @@ window.addEventListener('keydown',e=>{
 });
 new ResizeObserver(()=>render()).observe($('work'));
 window.addEventListener('resize',()=>{if(!narrow())$('layout').classList.remove('open');render()});
+refreshing=true;header();
 send('ready');
 
 
