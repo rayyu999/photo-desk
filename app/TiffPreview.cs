@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.IO;
@@ -14,7 +13,7 @@ internal static class TiffPreview
     // A single network request should fetch a whole directory block. Values
     // and preview headers are served from this cache rather than per field.
     const int BlockSize = 64 * 1024;
-    const int ProbeBytes = 64 * 1024;
+    const int MaxHeaderBytes = 1024 * 1024;
     const int MaxIfds = 64;
     const int MaxDepth = 4;
     const int MaxIfdEntries = 4096;
@@ -27,6 +26,7 @@ internal static class TiffPreview
     const ushort TagImageWidth = 0x0100;
     const ushort TagImageLength = 0x0101;
     const ushort TagCompression = 0x0103;
+    const ushort TagPhotometric = 0x0106;
     const ushort TagMake = 0x010F;
     const ushort TagModel = 0x0110;
     const ushort TagOrientation = 0x0112;
@@ -43,23 +43,25 @@ internal static class TiffPreview
     const ushort TagDateTimeDigitized = 0x9004;
     const ushort TagLensModel = 0xA434;
 
-    public static RawJpeg? Find(Stream input)
+    public static RawJpeg? Find(Stream input) => FindAll(input).FirstOrDefault();
+
+    public static IReadOnlyList<RawJpeg> FindAll(Stream input)
     {
-        if (input is null || !input.CanRead || !input.CanSeek) return null;
+        if (input is null || !input.CanRead || !input.CanSeek) return [];
 
         long origin;
         try { origin = input.Position; }
-        catch (Exception ex) when (IsStreamFailure(ex)) { return null; }
+        catch (Exception ex) when (IsStreamFailure(ex)) { return []; }
 
         try
         {
             long length = input.Length;
-            if (length < 8) return null;
+            if (length < 8) return [];
             return new Parser(input, length).Read();
         }
         catch (Exception ex) when (IsStreamFailure(ex))
         {
-            return null;
+            return [];
         }
         finally
         {
@@ -165,22 +167,22 @@ internal static class TiffPreview
             reader = new BlockReader(input, length);
         }
 
-        public RawJpeg? Read()
+        public IReadOnlyList<RawJpeg> Read()
         {
             Span<byte> header = stackalloc byte[8];
-            if (!reader.Read(0, header)) return null;
+            if (!reader.Read(0, header)) return [];
             if (header[0] == (byte)'I' && header[1] == (byte)'I') little = true;
             else if (header[0] == (byte)'M' && header[1] == (byte)'M') little = false;
-            else return null;
+            else return [];
 
             // 42 is classic TIFF; 0x4F52/0x5352 are Olympus ORF ("OR"/"SR"),
             // and 0x0055 is Panasonic RW2 ("IIU\0"). All keep TIFF directory
             // offsets relative to the start of the file.
             ushort magic = ReadU16(header, 2, little);
-            if (magic is not (42 or 0x4F52 or 0x5352 or 0x0055)) return null;
+            if (magic is not (42 or 0x4F52 or 0x5352 or 0x0055)) return [];
 
             long first = ReadU32(header, 4, little);
-            if (first < 8 || first > length - 6) return null;
+            if (first < 8 || first > length - 6) return [];
             ifd0 = first;
 
             pending.Enqueue(new(first, 0, false));
@@ -258,7 +260,11 @@ internal static class TiffPreview
 
                 // Old-style (6) and new-style (7) JPEG strips. Only a single
                 // strip is a complete JPEG; multi-strip data cannot be sliced.
-                if (map.TryGetValue(TagCompression, out var compression) &&
+                // A DNG sensor strip can itself be a baseline JPEG. Neither
+                // CFA nor LinearRaw samples are a displayable photo.
+                bool sensor = map.TryGetValue(TagPhotometric, out var photo) &&
+                              TryScalar(photo, out long encoding) && encoding is 32803 or 34892;
+                if (!sensor && map.TryGetValue(TagCompression, out var compression) &&
                     TryScalar(compression, out long kind) && kind is 6 or 7 &&
                     map.TryGetValue(TagStripOffsets, out var strips) && strips.Count == 1 &&
                     map.TryGetValue(TagStripByteCounts, out var counts) && counts.Count == 1 &&
@@ -300,52 +306,26 @@ internal static class TiffPreview
             candidates.Add(new(offset, (int)size, declared, orientation));
         }
 
-        RawJpeg? Select()
+        IReadOnlyList<RawJpeg> Select()
         {
-            if (candidates.Count == 0) return null;
-
-            byte[] probe = ArrayPool<byte>.Shared.Rent(ProbeBytes);
-            try
+            var valid = new List<(Candidate Image, long Area)>();
+            foreach (var candidate in candidates)
             {
-                Candidate? best = null;
-                long bestArea = 0, bestDeclared = 0;
-                int bestLength = 0;
-
-                foreach (var candidate in candidates)
-                {
-                    int want = Math.Min(candidate.Length, ProbeBytes);
-                    if (!reader.Read(candidate.Offset, probe.AsSpan(0, want))) continue;
-                    if (!TryReadJpeg(probe.AsSpan(0, want), out int width, out int height)) continue;
-
-                    long area = (long)width * height;
-                    if (area <= 0 || area > MaxPixels) continue;
-                    bool better = best is null ||
-                                  area > bestArea ||
-                                  (area == bestArea && candidate.DeclaredArea > bestDeclared) ||
-                                  (area == bestArea && candidate.DeclaredArea == bestDeclared &&
-                                   candidate.Length > bestLength);
-                    if (!better) continue;
-
-                    best = candidate;
-                    bestArea = area;
-                    bestDeclared = candidate.DeclaredArea;
-                    bestLength = candidate.Length;
-                }
-
-                if (best is null) return null;
-                var chosen = best.Value;
-                int orientation = meta.Ifd0Orientation != 0 ? meta.Ifd0Orientation
-                    : chosen.Orientation != 0 ? chosen.Orientation
-                    : meta.FirstOrientation;
-                string? date = FormatDate(meta.DateOriginal) ?? FormatDate(meta.DateDigitized) ??
-                               FormatDate(meta.DateGeneric);
-                return new RawJpeg(chosen.Offset, chosen.Length, orientation,
-                                   meta.Model ?? meta.Make, meta.Lens, date);
+                if (!TryReadJpeg(reader, candidate, out long area) || area > MaxPixels) continue;
+                valid.Add((candidate, area));
             }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(probe);
-            }
+            if (valid.Count == 0) return [];
+
+            string? date = FormatDate(meta.DateOriginal) ?? FormatDate(meta.DateDigitized) ??
+                           FormatDate(meta.DateGeneric);
+            return valid.OrderByDescending(x => x.Area)
+                .ThenByDescending(x => x.Image.DeclaredArea)
+                .ThenByDescending(x => x.Image.Length)
+                .Select(x => new RawJpeg(x.Image.Offset, x.Image.Length,
+                    meta.Ifd0Orientation != 0 ? meta.Ifd0Orientation :
+                    x.Image.Orientation != 0 ? x.Image.Orientation : meta.FirstOrientation,
+                    meta.Model ?? meta.Make, meta.Lens, date))
+                .ToArray();
         }
 
         long DeclaredArea(Dictionary<ushort, Entry> map)
@@ -460,39 +440,39 @@ internal static class TiffPreview
     // Accepts only the JPEG coding processes that produce a normal preview.
     // SOF3/5/6/7/11/13/14/15 are lossless or differential (CR2/NEF sensor
     // data), so they must never be offered as a preview.
-    static bool TryReadJpeg(ReadOnlySpan<byte> data, out int width, out int height)
+    static bool TryReadJpeg(BlockReader reader, Candidate image, out long area)
     {
-        width = height = 0;
-        if (data.Length < 4 || data[0] != 0xFF || data[1] != 0xD8) return false;
+        area = 0;
+        int limit = Math.Min(MaxHeaderBytes, image.Length);
+        Span<byte> field = stackalloc byte[6];
+        if (!reader.Read(image.Offset, field[..2]) || field[0] != 0xff || field[1] != 0xd8) return false;
 
+        // Jump over large APP/EXIF segments without reading their payloads.
+        // Even a malicious marker sequence is bounded by bytes and iterations.
         int i = 2;
-        while (i + 1 < data.Length)
+        for (int n = 0; n < 256 && i + 2 <= limit; n++)
         {
-            if (data[i] != 0xFF) return false;
-            while (i < data.Length && data[i] == 0xFF) i++;
-            if (i >= data.Length) return false;
-            byte marker = data[i++];
-            if (marker == 0x00) return false;
-            if (marker == 0xD8) continue;
-            if (marker is 0xD9 or 0xDA) return false;
-            if (marker == 0x01 || marker is >= 0xD0 and <= 0xD7) continue;
-
-            if (i + 2 > data.Length) return false;
-            int segment = data[i] << 8 | data[i + 1];
-            if (segment < 2 || segment > data.Length - i) return false;
-
-            if (marker is 0xC0 or 0xC1 or 0xC2 or 0xC9 or 0xCA)
+            if (!reader.Read(image.Offset + i, field[..2]) || field[0] != 0xff) return false;
+            byte marker = field[1];
+            if (marker == 0xff) { i++; continue; }
+            i += 2;
+            if (marker is 0x00 or 0xd8 or 0xd9 or 0xda) return false;
+            if (marker == 0x01 || marker is >= 0xd0 and <= 0xd7) continue;
+            if (i + 2 > limit || !reader.Read(image.Offset + i, field[..2])) return false;
+            int segment = BinaryPrimitives.ReadUInt16BigEndian(field);
+            if (segment < 2 || segment > limit - i) return false;
+            if (marker is 0xc0 or 0xc1 or 0xc2 or 0xc9 or 0xca)
             {
-                if (segment < 8) return false;
-                int precision = data[i + 2];
-                int h = data[i + 3] << 8 | data[i + 4];
-                int w = data[i + 5] << 8 | data[i + 6];
-                int components = data[i + 7];
-                if (precision != 8 || w <= 0 || h <= 0 || components is < 1 or > 4) return false;
-                width = w;
-                height = h;
+                if (segment < 8 || !reader.Read(image.Offset + i + 2, field)) return false;
+                int height = BinaryPrimitives.ReadUInt16BigEndian(field[1..]);
+                int width = BinaryPrimitives.ReadUInt16BigEndian(field[3..]);
+                int components = field[5];
+                if (field[0] != 8 || width == 0 || height == 0 || components is < 1 or > 4 ||
+                    segment != 8 + 3 * components) return false;
+                area = (long)width * height;
                 return true;
             }
+            if (marker is 0xc3 or 0xc5 or 0xc6 or 0xc7 or 0xcb or 0xcd or 0xce or 0xcf) return false;
             i += segment;
         }
         return false;

@@ -84,11 +84,27 @@ internal static class Imaging
     public static byte[] Decode(Photo photo, int edge)
     {
         using var input = LocalFile.Verified(photo);
-        var info = photo.Info;
+        try { return Decode(input, photo.Info, photo.Path, edge); }
+        catch (Exception ex) when (photo.Info.Preview != null && RawImage.CodecError(ex))
+        {
+            // A valid frame header does not guarantee that the pixels decode.
+            // Stay on the same verified handle when trying other previews/WIC.
+            foreach (var alternate in RawImage.Sources(input, photo.Stamp, photo.Path, photo.Info.Preview))
+            {
+                try { return Decode(input, alternate, photo.Path, edge); }
+                catch (Exception failure) when (RawImage.CodecError(failure)) { }
+            }
+            throw;
+        }
+    }
+
+    static byte[] Decode(Stream input, Details info, string path, int edge)
+    {
+        input.Position = 0;
         using var preview = info.Preview?.Open(input);
         var source = new BitmapImage();
         source.BeginInit();
-        source.StreamSource = preview ?? (Stream)input;
+        source.StreamSource = preview ?? input;
         source.CacheOption = BitmapCacheOption.OnLoad;
         if (Math.Max(info.Width, info.Height) > edge)
         {
@@ -111,7 +127,7 @@ internal static class Imaging
             };
             bitmap = new TransformedBitmap(source, new MatrixTransform(matrix));
         }
-        BitmapEncoder encoder = Path.GetExtension(photo.Path).Equals(".png", StringComparison.OrdinalIgnoreCase)
+        BitmapEncoder encoder = Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase)
             ? new PngBitmapEncoder() : new JpegBitmapEncoder { QualityLevel = edge > 512 ? 94 : 86 };
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var output = new MemoryStream();

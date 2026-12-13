@@ -44,6 +44,14 @@ internal static class RawPhotoTests
         var jpg = Path.ChangeExtension(raw, ".jpg");
         var xmp = Path.ChangeExtension(raw, ".xmp");
         var jpeg = File.ReadAllBytes(fixture);
+        var damaged = Path.Combine(home, "damaged-preview.dng");
+        File.WriteAllBytes(damaged, TiffPreviewTests.WithDamagedPreview(jpeg));
+        var recovered = Scan.Read(damaged, null);
+        Check(recovered.Info is { Width: 1200, Height: 800, Preview: not null },
+              "RAW scan skips an unreadable first JPEG and retains a second preview");
+        var stale = recovered.Info with { Preview = new PreviewRegion(8, 17) };
+        Check(Size(Imaging.Decode(new Photo("raw", damaged, recovered.Stamp, stale, "version"), 512)).Width == 512,
+              "a failed pixel decode retries a working preview on the verified RAW stream");
         var raf = PortraitRaf(jpeg);
         File.WriteAllBytes(raw, raf);
         File.WriteAllBytes(jpg, jpeg);

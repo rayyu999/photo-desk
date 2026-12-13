@@ -255,12 +255,52 @@ internal static class TiffPreviewTests
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
+    public static byte[] WithDamagedPreview(byte[] jpeg)
+    {
+        var b = new TiffBuilder(true);
+        // A frame header is enough to rank this candidate first, but it has
+        // no scan data and cannot produce any pixels.
+        byte[] broken = [0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0x0f, 0xa0, 0x17, 0x70, 1, 1, 0x11, 0, 0xff, 0xd9];
+        var first = b.AddBlob(broken);
+        var good = b.AddBlob(jpeg);
+        var next = b.AddIfd([b.Num(0x0201, Long, good), b.Num(0x0202, Long, (uint)jpeg.Length)]);
+        return b.Finish(b.AddIfd([b.Num(0x0201, Long, first), b.Num(0x0202, Long, (uint)broken.Length)], next));
+    }
+
     public static void Run(string fixture)
     {
         var jpeg = File.ReadAllBytes(fixture);
         Check(jpeg.Length > 100 && jpeg[0] == 0xFF && jpeg[1] == 0xD8 &&
               jpeg[^2] == 0xFF && jpeg[^1] == 0xD9, "fixture is a complete JPEG");
         var small = Resize(jpeg, 400, 300);
+
+        foreach (uint photometric in new uint[] { 32803, 34892, 2, 6 })
+        {
+            var b = new TiffBuilder(true);
+            uint main = b.AddBlob(jpeg), preview = b.AddBlob(small);
+            uint sub = b.AddIfd([b.Num(0x0103, Short, 7), b.Num(0x0106, Short, photometric),
+                b.Num(0x0111, Long, main), b.Num(0x0117, Long, (uint)jpeg.Length)]);
+            uint first = b.AddIfd([b.Num(0x014a, Long, sub), b.Num(0x0201, Long, preview),
+                                   b.Num(0x0202, Long, (uint)small.Length)]);
+            var found = TiffPreview.Find(new MemoryStream(b.Finish(first)));
+            Check(found?.Offset == (photometric is 2 or 6 ? main : preview),
+                  $"JPEG strips respect photometric interpretation {photometric}");
+        }
+        {
+            var b = new TiffBuilder(true);
+            using var extended = new MemoryStream();
+            extended.Write(jpeg.AsSpan(0, 2));
+            for (int i = 0; i < 2; i++)
+            {
+                extended.Write([0xff, 0xe1, 0xa0, 2]);
+                extended.Write(new byte[0xa000]);
+            }
+            extended.Write(jpeg.AsSpan(2));
+            var offset = b.AddBlob(extended.ToArray());
+            var first = b.AddIfd([b.Num(0x0201, Long, offset), b.Num(0x0202, Long, (uint)extended.Length)]);
+            Check(TiffPreview.Find(new MemoryStream(b.Finish(first)))?.Offset == offset,
+                  "JPEG frame after multiple large APP segments is located");
+        }
 
         // Little-endian IFD0 with JPEGInterchangeFormat and an Exif sub-directory.
         {
