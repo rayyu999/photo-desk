@@ -7,7 +7,7 @@ namespace PhotoDesk;
 // Only the native picker can supply a new path. All other commands refer to
 // known library records, never to arbitrary filesystem paths from HTML.
 internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<string?> picker,
-                              Action<string> send, CancellationToken lifetime)
+                              Action<string> send, CancellationToken lifetime, Assets? assets = null)
 {
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     CancellationTokenSource? scanning;
@@ -18,11 +18,13 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
     Task lastWrite = Task.CompletedTask;
     public bool Recycling { get; private set; }
 
+    Task PendingRemovals => assets?.PendingRemovals ?? Task.CompletedTask;
+
     public Task StopAndDrain()
     {
         closing = true;
         scanning?.Cancel();
-        return lastWrite;
+        return Task.WhenAll(lastWrite, PendingRemovals);
     }
 
     object Show(Photo p) => new

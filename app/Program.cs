@@ -50,7 +50,7 @@ internal sealed class DeskWindow : Window
         this.home = home;
         this.picker = picker ?? PickFolder;
         catalog = new Catalog(home);
-        assets = new Assets(catalog);
+        assets = new Assets(catalog, new PreviewCache(home, liveIds: catalog.Photos.Keys.ToHashSet()));
         Title = "Photo Desk  ·  选片台";
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Width = Math.Min(1440, SystemParameters.WorkArea.Width);
@@ -91,6 +91,10 @@ internal sealed class DeskWindow : Window
         var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(home, "WebView"));
         await web.EnsureCoreWebView2Async(env);
         var core = Browser;
+        // v0.1 allowed week-long thumbnail caching in this app's dedicated profile.
+        try { await core.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache); }
+        catch (Exception ex) when (ex is NotImplementedException or System.Runtime.InteropServices.COMException)
+        { /* Older runtimes may lack this API. All responses still specify no-store. */ }
         core.Settings.AreDefaultContextMenusEnabled = false;
         core.Settings.AreDevToolsEnabled = false;
         core.Settings.AreBrowserAcceleratorKeysEnabled = false;
@@ -105,7 +109,7 @@ internal sealed class DeskWindow : Window
         core.DownloadStarting += (_, e) => e.Cancel = true;
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += (_, e) => assets.Handle(env, e, lifetime.Token);
-        session = new Session(catalog, Dispatcher, picker, core.PostWebMessageAsJson, lifetime.Token);
+        session = new Session(catalog, Dispatcher, picker, core.PostWebMessageAsJson, lifetime.Token, assets);
         core.WebMessageReceived += async (_, e) =>
         {
             if (e.Source == Assets.Origin) await session.Receive(e.WebMessageAsJson);

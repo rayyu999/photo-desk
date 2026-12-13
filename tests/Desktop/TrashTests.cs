@@ -258,7 +258,7 @@ internal static class TrashTests
     static extern bool DeviceIoControl(SafeFileHandle file, uint code, byte[] input, int size,
         nint output, int outSize, out int returned, nint overlapped);
 
-    static void Junction(string path, string target)
+    internal static void Junction(string path, string target)
     {
         // FSCTL_SET_REPARSE_POINT turns an existing empty directory into a mount point in place.
         using var file = CreateFile(path, 0x40000000, FileShare.ReadWrite | FileShare.Delete, 0, FileMode.Open, 0x02200000, 0);

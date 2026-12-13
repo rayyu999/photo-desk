@@ -11,6 +11,15 @@ internal sealed partial class Catalog
     readonly HashSet<string> reserved = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, string> availability = [];
 
+    // Notify cache owners only after SQLite has committed the removal.
+    public event Action<string>? Removed;
+
+    void RemoveRecord(string id)
+    {
+        byId.Remove(id);
+        Removed?.Invoke(id);
+    }
+
     void LoadOperations()
     {
         using var cmd = db.CreateCommand();
@@ -89,13 +98,13 @@ internal sealed partial class Catalog
             cmd.ExecuteNonQuery();
         }
         tx.Commit();
-        if (stale != null && stale.Id != id) byId.Remove(stale.Id);
+        if (stale != null && stale.Id != id) RemoveRecord(stale.Id);
         if (!unresolved)
         {
             operations.Remove(op);
             reserved.Remove(plan.Before.Path);
         }
-        if (result == null) byId.Remove(id);
+        if (result == null) RemoveRecord(id);
         else Remember(result);
         availability.Remove(id);
     }
@@ -185,7 +194,7 @@ internal sealed partial class Catalog
         cmd.CommandText = "DELETE FROM photos WHERE id=$id";
         cmd.Parameters.AddWithValue("$id", p.Id);
         cmd.ExecuteNonQuery();
-        byId.Remove(p.Id);
+        RemoveRecord(p.Id);
         availability.Remove(p.Id);
     }
 

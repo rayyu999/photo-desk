@@ -23,6 +23,8 @@ TrashTests.RoundTrip(home, fixture);
 TrashTests.RefuseUnsafeTarget(home, fixture);
 await TrashTests.ReopenPending(home, fixture);
 await TrashTests.UndoOnce(home, fixture);
+await PreviewCacheTests.RestartAndEvict(home, fixture);
+await PreviewCacheTests.DelayedDecode(home, fixture);
 var png = Path.Combine(Path.GetDirectoryName(fixture)!, "..", "sidebar.png");
 if (File.Exists(png))
 {

@@ -4,8 +4,21 @@ using Microsoft.Web.WebView2.Core;
 
 namespace PhotoDesk;
 
-internal sealed class Assets(Catalog catalog)
+internal sealed class Assets
 {
+    readonly Catalog catalog;
+    readonly PreviewCache disk;
+    readonly Func<Photo, int, byte[]> decode;
+    internal Task PendingRemovals { get; private set; } = Task.CompletedTask;
+
+    public Assets(Catalog catalog, PreviewCache disk, Func<Photo, int, byte[]>? decode = null)
+    {
+        this.catalog = catalog;
+        this.disk = disk;
+        this.decode = decode ?? Imaging.Decode;
+        catalog.Removed += Remove;
+    }
+
     public const string Origin = "https://photodesk.invalid/";
     readonly SemaphoreSlim thumbs = new(2);
     readonly SemaphoreSlim full = new(1);
@@ -13,7 +26,7 @@ internal sealed class Assets(Catalog catalog)
     // Keep encoded previews only. The UI dispatcher owns both dictionaries.
     readonly Dictionary<string, Task<byte[]>> loading = [];
     readonly Dictionary<string, byte[]> cache = [];
-    readonly Queue<string> order = [];
+    readonly LinkedList<string> order = [];
     const int Budget = 48 * 1024 * 1024;
     int cached;
     readonly Dictionary<string, (string Type, byte[] Bytes)> embedded = new();
@@ -35,36 +48,63 @@ internal sealed class Assets(Catalog catalog)
         return embedded[name] = (mime + "; charset=utf-8", Encoding.UTF8.GetBytes(text));
     }
 
-    async Task<byte[]> Preview(string url, Photo photo, bool small, CancellationToken ct)
+    void Evict(string key)
     {
-        if (cache.TryGetValue(url, out var hit)) return hit;
-        if (loading.TryGetValue(url, out var pending)) return await pending;
-        async Task<byte[]> Decode()
+        cached -= cache[key].Length;
+        cache.Remove(key);
+        order.Remove(key);
+    }
+
+    void Remove(string id)
+    {
+        var prefix = PreviewCache.Prefix(id);
+        foreach (var key in cache.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+            Evict(key);
+        var removal = disk.RemoveAsync(id);
+        PendingRemovals = PendingRemovals.IsCompleted ? removal : Task.WhenAll(PendingRemovals, removal);
+    }
+
+    internal async Task<byte[]> Preview(Photo photo, int edge, CancellationToken ct = default)
+    {
+        var key = PreviewCache.Name(photo, edge);
+        void Check()
         {
-            var gate = small ? thumbs : full;
-            await gate.WaitAsync(ct);
-            try { return await Task.Run(() => Imaging.Decode(photo, small ? 512 : 3072), ct); }
-            finally { gate.Release(); }
+            ct.ThrowIfCancellationRequested();
+            if (disk.IsRemoved(photo.Id)) throw new FileNotFoundException();
         }
-        try
+        Check();
+        if (cache.TryGetValue(key, out var hit)) return hit;
+        if (loading.TryGetValue(key, out var pending)) return await pending;
+
+        async Task<byte[]> Load()
         {
-            var task = loading[url] = Decode();
-            var bytes = await task;
+            var bytes = await disk.ReadAsync(photo, edge);
+            if (bytes == null)
+            {
+                var gate = edge == 512 ? thumbs : full;
+                await gate.WaitAsync(ct);
+                try
+                {
+                    Check();
+                    bytes = await Task.Run(() => decode(photo, edge), ct);
+                }
+                finally { gate.Release(); }
+                Check();
+                await disk.WriteAsync(photo, edge, bytes);
+            }
+            Check();
             if (bytes.Length <= Budget)
             {
-                while (cached + bytes.Length > Budget)
-                {
-                    var oldest = order.Dequeue();
-                    cached -= cache[oldest].Length;
-                    cache.Remove(oldest);
-                }
-                order.Enqueue(url);
-                cache[url] = bytes;
+                while (cached + bytes.Length > Budget) Evict(order.First!.Value);
+                order.AddLast(key);
+                cache[key] = bytes;
                 cached += bytes.Length;
             }
             return bytes;
         }
-        finally { loading.Remove(url); }
+
+        try { return await (loading[key] = Load()); }
+        finally { loading.Remove(key); }
     }
 
     public async void Handle(CoreWebView2Environment env, CoreWebView2WebResourceRequestedEventArgs e, CancellationToken ct)
@@ -77,20 +117,17 @@ internal sealed class Assets(Catalog catalog)
             var parts = url.Split('/');
             string mime;
             byte[] bytes;
-            string caching = "no-store";
             if (parts.Length == 3 && parts[0] is "thumb" or "large")
             {
                 // Offline rows still ask for a preview so a local cache can answer.
                 var photo = catalog.RequirePreview(new Ticket(parts[1], parts[2]));
-                bool small = parts[0] == "thumb";
-                bytes = await Preview(url, photo, small, ct);
+                bytes = await Preview(photo, parts[0] == "thumb" ? 512 : 3072, ct);
                 mime = Path.GetExtension(photo.Path).Equals(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
-                if (small) caching = "private, max-age=604800, immutable";
             }
             else (mime, bytes) = Static(url == "" ? "index.html" : url);
             if (!ct.IsCancellationRequested)
                 e.Response = env.CreateWebResourceResponse(new MemoryStream(bytes, false), 200, "OK",
-                    $"Content-Type: {mime}\r\nCache-Control: {caching}\r\n{Policy}");
+                    $"Content-Type: {mime}\r\nCache-Control: no-store\r\n{Policy}");
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {

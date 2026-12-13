@@ -159,7 +159,7 @@ internal static class Trash
         }
     }
 
-    const uint DeleteAccess = 0x10000, Read = 0x80000000, Write = 0x40000000;
+    internal const uint DeleteAccess = 0x10000, Read = 0x80000000, Write = 0x40000000;
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, nint security,
         FileMode mode, uint flags, nint template);
@@ -168,7 +168,7 @@ internal static class Trash
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, byte[] data, int size);
 
-    static SafeFileHandle Open(string path, uint access, FileMode mode = FileMode.Open, FileShare share = FileShare.Read)
+    internal static SafeFileHandle Open(string path, uint access, FileMode mode = FileMode.Open, FileShare share = FileShare.Read)
     {
         // OPEN_REPARSE_POINT and BACKUP_SEMANTICS. File handles deny writes and renames by default.
         var file = CreateFile(path, access, share, 0, mode, 0x02200000, 0);
@@ -184,7 +184,7 @@ internal static class Trash
         catch { handle.Dispose(); throw; }
     }
 
-    sealed class Parents : IDisposable
+    internal sealed class Parents : IDisposable
     {
         readonly Dictionary<string, SafeFileHandle> handles = new(StringComparer.OrdinalIgnoreCase);
 
@@ -216,7 +216,7 @@ internal static class Trash
     [StructLayout(LayoutKind.Sequential)]
     struct IoStatus { public nint Status, Information; }
 
-    static void Rename(SafeFileHandle handle, SafeFileHandle parent, string destination, Action? beforeRename = null)
+    internal static void Rename(SafeFileHandle handle, SafeFileHandle parent, string destination, Action? beforeRename = null)
     {
         // Native FileRenameInformation accepts a directory handle plus a single leaf name.
         // Never resolve the destination through the full path again or replace another file.
@@ -239,7 +239,7 @@ internal static class Trash
         finally { if (added) parent.DangerousRelease(); }
     }
 
-    static void Delete(SafeFileHandle handle)
+    internal static void Delete(SafeFileHandle handle)
     {
         if (!SetFileInformationByHandle(handle, 4, [1], 1)) throw new Win32Exception();
     }

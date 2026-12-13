@@ -14,6 +14,7 @@ internal sealed partial class Session
         try
         {
             await db.ReconcileAsync(lifetime);
+            await PendingRemovals;
             if (inspectAll) await db.RefreshTrashAsync(lifetime);
             Library();
         }
@@ -106,6 +107,7 @@ internal sealed partial class Session
             token = Guid.NewGuid().ToString("N");
             undo[token] = (batchId!, moved.Select(p => new Ticket(p.Id, p.Version)).ToArray());
         }
+        await PendingRemovals;
         Library();
         Post("binResult", new { action, count, issues, token, batch = batchId });
     }

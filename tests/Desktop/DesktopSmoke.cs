@@ -58,6 +58,7 @@ internal static class DesktopSmoke
                     window.Closed += (_, _) => closed.TrySetResult();
                     window.Close();
                     await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    Photo cached;
                     using (var db = new Catalog(home))
                     {
                         if (db.Photos.Count != 116 || db.Photos.Values.Any(p => p.Trashed || p.Marked) ||
@@ -65,10 +66,13 @@ internal static class DesktopSmoke
                             !db.Photos.Values.Any(p => Path.GetFileName(p.Path) == rated && p.Stars == 3) ||
                             !db.Photos.Values.Any(p => Path.GetFileName(p.Path) == lastEdit && p.Stars == 2))
                             throw new Exception("Incorrect persisted state");
+                        cached = db.Photos.Values.Single(p => Path.GetFileName(p.Path) == rated);
                     }
                     VerifyFiles(photos, hashes, 116);
                     Console.WriteLine("PASS WebView2 -> SQLite persistence");
                     await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await OfflineRestart(home, photos, cached);
+                    VerifyFiles(photos, hashes, 116);
                     Directory.Delete(testDir, true);
                     finished.TrySetResult();
                 }
@@ -82,23 +86,75 @@ internal static class DesktopSmoke
         return finished.Task;
     }
 
+    static Task<string> Evaluate(CoreWebView2 core, string body)
+    {
+        const string helpers = "const q=s=>document.querySelector(s),hit=s=>q(s).click(),key=(k,ctrlKey=false)=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key:k,ctrlKey,bubbles:true}));";
+        return core.ExecuteScriptAsync("(()=>{"+helpers+body+"})()");
+    }
+
+    static async Task WaitFor(CoreWebView2 core, string expression)
+    {
+        var until=Stopwatch.StartNew();
+        while(await Evaluate(core, "return !!("+expression+")")!="true")
+        {
+            if(until.ElapsedMilliseconds>10000)
+                throw new Exception(expression+" failed. URL "+core.Source+" "+await Evaluate(core, "return document.body?.innerText.slice(0,750)"));
+            await Task.Delay(40);
+        }
+        Console.WriteLine("PASS "+expression);
+    }
+
+    // Start a new catalog, Assets instance and browser process while the entire
+    // sample root is unavailable. No previous in-memory image can satisfy a hit.
+    static async Task OfflineRestart(string home, string photos, Photo cached)
+    {
+        Directory.Move(photos, photos + ".away");
+        var window = new DeskWindow(home)
+        {
+            ShowActivated = false, ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -2400, Top = -2000
+        };
+        try
+        {
+            window.Show();
+            await window.Start();
+            var core = window.Browser;
+            var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            core.Environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
+            var responses = new HashSet<string>();
+            core.WebResourceResponseReceived += (_, e) =>
+            {
+                if (e.Request.Uri.EndsWith($"/{cached.Id}/{cached.Version}", StringComparison.Ordinal) &&
+                    e.Response.StatusCode == 200 && e.Response.Headers.GetHeader("Cache-Control") == "no-store")
+                    responses.Add(new Uri(e.Request.Uri).Segments[1]);
+            };
+            await WaitFor(core, "document.body.dataset.busy==='false' && q('.tile .state')?.textContent==='文件离线'");
+            await Evaluate(core, "q('#ratingFilter').value='3';q('#ratingFilter').dispatchEvent(new Event('change',{bubbles:true}))");
+            var tile = $".tile[data-id='{cached.Id}']";
+            await WaitFor(core, $"q(\"{tile} .state\")?.textContent==='文件离线' && q(\"{tile} img\")?.naturalWidth>0");
+            await Evaluate(core, $"hit(\"{tile}\");key(' ')");
+            await WaitFor(core, $"q('#large').currentSrc.endsWith('/large/{cached.Id}/{cached.Version}') && " +
+                "q('#large').naturalWidth>0 && q('#largeError').hidden && q('#folderName').textContent==='文件离线' && " +
+                "document.querySelectorAll('#rating .lit:disabled').length===3 && q('#mark').disabled");
+            if (!responses.SetEquals(["thumb/", "large/"]))
+                throw new Exception("Expected offline previews with no-store headers, got " + string.Join(", ", responses));
+            Console.WriteLine("PASS offline WebView2 restart loads thumbnail and full preview from native disk cache");
+            window.Close();
+            await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            if (window.IsVisible) window.Close();
+            Directory.Move(photos + ".away", photos);
+        }
+    }
+
     static async Task<(string, string)> Exercise(DeskWindow window, string photos, IReadOnlyDictionary<string,string> hashes)
     {
         var core = window.Browser;
-        const string helpers = "const q=s=>document.querySelector(s),hit=s=>q(s).click(),key=(k,ctrlKey=false)=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key:k,ctrlKey,bubbles:true}));";
-        Task<string> Eval(string body) => core.ExecuteScriptAsync("(()=>{"+helpers+body+"})()");
+        Task<string> Eval(string body) => Evaluate(core, body);
+        Task Wait(string expression) => WaitFor(core, expression);
         async Task<string> Text(string expression) => JsonSerializer.Deserialize<string>(await Eval("return "+expression))!;
-        async Task Wait(string expression)
-        {
-            var until=Stopwatch.StartNew();
-            while(await Eval("return !!("+expression+")")!="true")
-            {
-                if(until.ElapsedMilliseconds>10000)
-                    throw new Exception(expression+" failed. URL "+core.Source+" "+await Eval("return document.body?.innerText.slice(0,750)"));
-                await Task.Delay(40);
-            }
-            Console.WriteLine("PASS "+expression);
-        }
         async Task Shot(string label)
         {
             await Task.Delay(250);
