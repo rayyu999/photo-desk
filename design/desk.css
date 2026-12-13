@@ -146,9 +146,11 @@ option{color:var(--text);background:var(--surface)}
 .check{position:absolute;top:10px;left:10px;border-radius:50%;background:var(--accent);border:2px solid #fff;color:white;width:24px;height:24px;display:none;align-items:center;justify-content:center;box-shadow:0 1px 6px #00000038}
 .check svg{stroke-width:2.7;width:15px;height:15px}
 .selected .check{display:flex}
+.tile:not(.selected):hover .check[title]{display:flex;background:#0007}
+.tile:not(.selected) .check:not(:hover) svg{visibility:hidden}
 .caption{display:flex;justify-content:space-between;align-items:center;gap:6px;height:36px;padding:0 2px;color:#4a4a4a;font-size:12.5px;font-weight:500;letter-spacing:.1px}
 .caption>span:first-child{overflow:hidden;text-overflow:ellipsis;min-width:0}
-.selected .caption{color:var(--pressed);font-weight:600}
+.current .caption{color:var(--pressed);font-weight:600}
 .mini{display:flex;align-items:center;gap:1px;flex:none}
 .mini svg.ico{width:13px;height:13px;stroke-width:1.3}
 .mini .on{fill:var(--star);color:var(--star)}
@@ -176,6 +178,10 @@ footer{border-top:1px solid var(--hair);background:var(--surface);height:var(--b
 #takenAt::before{content:" · "}
 #rating{gap:1px}
 #rating::before{content:"评分";color:var(--faint);margin-right:10px;font-size:13px}
+#rating.mixed::before{content:"混合"}
+#cancelSelection{gap:4px;height:32px;color:var(--sub);font-size:13px;padding:0 8px}
+#cancelSelection svg{width:15px;height:15px}
+#selectionCount{white-space:nowrap}
 #rating button{height:38px;width:32px;color:var(--muted-icon)}
 #rating button svg{width:23px;height:23px;stroke-width:1.5}
 #rating button.lit,#rating button:hover,#rating button:has(~ button:hover){color:var(--star)}
@@ -324,6 +330,9 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
   #hint{display:none}
 }
 @media(max-width:610px){
+  #selectionInfo{gap:4px}
+  #cancelSelection{padding:0 3px}
+  #cancelSelection span{display:none}
   :root{--pad:14px;--bar:66px;--stage-x:12px}
   .heading{gap:6px;height:62px}h1{font-size:19px}
   #amount{font-size:12px;padding:2px 7px}
@@ -344,6 +353,10 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
   .canvas{inset:14px var(--stage-x) 40px}
 }
 @media(max-width:490px){
+  #selectionSize{display:none}
+  #selectionInfo{flex:none}
+  #selectionCount{font-size:12px}
+  #controls:has(#selectionInfo:not([hidden])) .action{flex:none}
   #mark span{display:none}
   .file strong,.metadata{font-size:11px}
   footer{gap:6px}#rating button{width:26px}
@@ -361,6 +374,7 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
   .reviewItem .size{grid-column:1;font-size:11px;text-align:center}
 }
 @media(max-width:370px){
+  #controls:has(#selectionInfo:not([hidden])) #rating button{width:23px}
   #advance,#amount{display:none}
   .heading{gap:3px}h1{font-size:17px}
   #mark{padding:0 7px}

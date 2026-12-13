@@ -70,6 +70,52 @@ try{
 
  await click('#tiles .selected');console.log('Page',await p.title(),await count('.tile'));
  assert.equal(await count('.tile'),24);
+ const filter=value=>p.selectOption('#ratingFilter',value);
+ assert.equal(await count('#ratingFilter option[value="only3"]'),1);
+ await filter('only3');
+ assert.equal(await count('.tile'),5);
+ assert.ok(await p.locator('.tile').evaluateAll(tiles=>tiles.every(t=>t.querySelectorAll('.mini .on').length===3)));
+ await key('Space');await filter('4');assert.ok(await p.locator('#bigView').isVisible());
+ assert.equal(await count('.tile'),10);
+ await key('Escape');await filter('1');assert.equal(await count('.tile'),16);
+ await filter('-1');
+ const choose=(n,modifiers=[])=>p.locator('#tiles .tile').nth(n).click({modifiers});
+ await choose(0);await choose(2,['Control']);assert.equal(await count('.tile.selected'),2);
+ assert.equal(await count('#rating .lit'),0);
+ await click('#rating [data-rate="4"]');assert.equal(await count('.selected .mini .on'),8);
+ await key('Control+z');assert.equal(await count('.selected .mini .on'),4);
+ await choose(0);await choose(3,['Shift']);assert.equal(await count('.tile.selected'),4);
+ await key('Delete');assert.equal(await count('.tile'),20);
+ await key('Control+z');assert.equal(await count('.tile.selected'),4);
+ for(const width of [1440,1061,820,560,390,320]){
+   await p.setViewportSize({width,height:820});
+   assert.ok(await p.evaluate(()=>{
+     const visible=selector=>{
+       const el=document.querySelector(selector),r=el.getBoundingClientRect();
+       return r.width>0&&r.left>=0&&r.right<=innerWidth+1&&el.scrollWidth<=el.clientWidth+1;
+     };
+     return ['#selectionCount','#cancelSelection','#controls','#ratingFilter','#mark'].every(visible);
+   }), '多选控件被裁剪 '+width);
+ }
+ await p.setViewportSize({width:1440,height:930});
+ await key('Escape');assert.equal(await count('.tile.selected'),1);
+ await choose(0);await choose(1,['Control']);await choose(0,['Control']);
+ assert.equal(await count('.tile.selected'),1);
+ assert.equal(await txt('#name'),'DSC_8423.JPG');
+ await key('Shift+ArrowRight');assert.equal(await count('.tile.selected'),2);
+ await click('#cancelSelection');assert.equal(await count('.tile.selected'),1);
+ await p.locator('.tile').nth(0).hover();
+ await p.locator('.tile').nth(0).locator('.check').click();
+ assert.equal(await count('.tile.selected'),2);
+ await key('Space');assert.equal(await count('#strip .selected'),2);
+ await p.locator('#strip button').nth(2).click({modifiers:['Control']});
+ assert.equal(await count('#strip .selected'),1);
+ await key('Escape');
+ await click('[data-view="d1"]');await filter('only1');await click('#clearFilter');
+ assert.equal(await txt('#title'),'海岸线');assert.equal(await count('.tile'),4);
+ await filter('1');await key('Control+a');await key('0');
+ assert.equal(await count('.tile'),0);await key('Control+z');assert.equal(await count('.tile'),3);
+ await click('[data-view="all"]');
  assert.equal(await p.locator('#tiles img').evaluateAll(img=>img.filter(im=>im.naturalWidth>0).length),24);
  await key('5');assert.equal(await count('#rating .lit'),5);
  assert.equal(await count('#tiles .selected .mini .on'),5);

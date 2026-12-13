@@ -43,8 +43,22 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
 
     async Task Edit(JsonElement message)
     {
-        var key = message.Deserialize<Ticket>(Json)!;
         long editId = message.TryGetProperty("editId", out var id) ? id.GetInt64() : 0;
+        if (message.TryGetProperty("items", out var items))
+        {
+            var edits = items.Deserialize<PhotoEdit[]>(Json)!;
+            try { await db.EditBatchAsync(edits, lifetime); }
+            catch (Exception ex)
+            {
+                var photos = edits.Select(e => db.Photos.GetValueOrDefault(e.Id))
+                    .OfType<Photo>().Where(db.Active).Select(Show);
+                Post("editResult", new { editId, error = ex.Message, photos });
+                return;
+            }
+            Post("editResult", new { editId });
+            return;
+        }
+        var key = message.Deserialize<Ticket>(Json)!;
         try
         {
             await db.EditAsync(key, message.TryGetProperty("stars", out var stars) ? stars.GetInt32() : null,

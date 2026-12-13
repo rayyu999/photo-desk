@@ -241,7 +241,49 @@ internal static class DesktopSmoke
                    "q('#infoPanel').textContent.includes('内嵌预览') && q('#infoPanel').textContent.includes('X-T5')");
         await Eval("hit('#infoButton');key('Escape');key('ArrowLeft');key('ArrowLeft')");
         await Wait("q('#name').textContent==='DSC_8426.JPG' && !q('#gridView').hidden");
+        await Eval("""
+            window.selectRating=value=>{
+              const select=q('#ratingFilter');select.value=value;
+              select.dispatchEvent(new Event('change',{bubbles:true}));
+            };
+            window.pickTile=(n,mod={})=>Array.from(document.querySelectorAll('.tile'))
+              .sort((a,b)=>a.offsetTop-b.offsetTop||a.offsetLeft-b.offsetLeft)[n]
+              .dispatchEvent(new MouseEvent('click',{bubbles:true,...mod}));
+            key('3');key('ArrowRight');key('5');pickTile(0);pickTile(2,{ctrlKey:true});
+            """);
+        await Wait("q('#selectionCount')?.textContent==='已选 2 张' && document.querySelectorAll('.tile.selected').length===2 && !q('#rating .lit')");
+        await Eval("hit('[data-rate=\"4\"]')");
+        await Wait("document.querySelectorAll('.tile[data-stars=\"4\"]').length===2 && q('#advance').hidden");
+        await Refresh();
+        await Eval("selectRating('only4')");
+        await Wait("q('#amount').textContent==='2 张' && !q('.tile[data-stars=\"5\"]')");
+        await Eval("key(' ');selectRating('4')");
+        await Wait("!q('#bigView').hidden && q('#ratingFilter').offsetWidth>0 && q('#amount').textContent==='3 张'");
+        await Eval("key('a',true);key('Delete')");
+        await Wait("q('[data-view=trash] .qty').textContent==='3' && q('#clearFilter') && !q('#empty').hidden");
+        await Eval("key('z',true)");
+        await Wait("q('#selectionCount').textContent==='已选 3 张' && q('#ratingFilter').value==='4' && !q('#bigView').hidden");
+        await Eval("key('Escape');key('Escape');key('z',true)");
+        await Wait("q('#amount').textContent==='120 张' && q('.tile[data-stars=\"3\"]') && q('.tile[data-stars=\"5\"]') && !q('.tile[data-stars=\"4\"]')");
+        await Eval("key('z',true);key('z',true);pickTile(0);pickTile(3,{shiftKey:true})");
+        await Wait("document.querySelectorAll('.tile.selected').length===4 && q('#left').textContent==='未评 120'");
+        await Eval("key('a',true);key('2')");
+        await Wait("q('#selectionCount').textContent==='已选 120 张' && q('#left').textContent==='未评 0'");
+        await Refresh();
+        await Eval("selectRating('only2')");
+        await Wait("q('#amount').textContent==='120 张'");
+        await Eval("key('z',true);key('Escape');pickTile(0)");
+        await Refresh();
+        await Wait("q('#left').textContent==='未评 120' && q('#name').textContent==='DSC_8426.JPG' && !q('#modal').open");
         var unavailable = Path.Combine(photos, "DSC_8426.JPG");
+        File.Move(unavailable, unavailable + ".aside");
+        try
+        {
+            await Eval("pickTile(1,{ctrlKey:true});key('4')");
+            await Wait("q('#modal').open && q('#modal').textContent.includes('这批更改均未保存') && q('#left').textContent==='未评 120'");
+        }
+        finally { File.Move(unavailable + ".aside", unavailable); }
+        await Eval("hit('#accept');pickTile(0)");
         // Undo unmark fails while disconnected, but undo mark succeeds. A later
         // Ctrl-Z must not replay the failed re-mark after the photo returns.
         await Eval("""
@@ -432,6 +474,23 @@ internal static class DesktopSmoke
         foreach (var item in batch) ExpectAt(item, "undone photo is not back at its original path");
         await Eval("key('z',true)");
         await Wait("q('#toast').textContent==='没有可撤销的操作' && q('[data-view=trash] .qty').textContent==='0'");
+
+        // Three pending photos, but only the two explicitly reviewed may move.
+        await Eval("hit('[data-view=all]');pickTile(0);pickTile(2,{shiftKey:true});key('Delete');hit('[data-view=trash]')");
+        await Wait("q('#amount').textContent==='3 张' && document.querySelectorAll('.tile').length===3");
+        await Eval("pickTile(0);pickTile(2,{ctrlKey:true});hit('#review')");
+        await Wait("document.activeElement.id==='cancel' && document.querySelectorAll('.reviewItem').length===2");
+        var subset = JsonSerializer.Deserialize<string[]>(await Eval("return Array.from(document.querySelectorAll('.reviewItem small'),n=>n.textContent)"))!;
+        var untouched = await Text("q('.tile:not(.selected)').title");
+        await Eval("hit('#accept')");
+        await Wait("document.body.dataset.busy==='false' && q('#undo') && q('[data-view=trash] .qty').textContent==='1' && q('[data-view=bin] .qty').textContent==='2'");
+        foreach (var item in subset) ExpectMoved(item, "selected pending photo was not moved");
+        ExpectAt(untouched, "unselected pending photo moved");
+        await Eval("hit('#undo')");
+        await Wait("document.body.dataset.busy==='false' && q('[data-view=bin] .qty').textContent==='0'");
+        foreach (var item in subset) ExpectAt(item, "selected pending photo was not restored");
+        await Eval("hit('#mark')");
+        await Wait("q('[data-view=trash] .qty').textContent==='0'");
 
         // 3. Purge one photo. Cancel, Esc and a view switch must never delete.
         await MarkOne();

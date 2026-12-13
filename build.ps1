@@ -39,7 +39,7 @@ New-Item -ItemType Directory -Path $stage, "$stage\design", "$stage\tests", $dis
 try {
     # Use a native Windows directory for MSBuild even when the sources are under WSL.
     Copy-Item -LiteralPath "$root\app" -Destination $stage -Recurse
-    Copy-Item -LiteralPath "$root\design\index.html","$root\design\desk.css" -Destination "$stage\design"
+    Copy-Item -LiteralPath "$root\design\index.html","$root\design\desk.css","$root\design\selection.js" -Destination "$stage\design"
     Push-Location $stage
     try {
         if ($Test -or $Scale) {

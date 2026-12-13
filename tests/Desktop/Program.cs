@@ -109,6 +109,23 @@ using (var catalog = new Catalog(home))
     catalog.Detach(secondary);
     Check(catalog.Photos.Count == copies+1,"overlapping roots");
     var main = catalog.Photos.Values.Single(p => p.Path == path);
+    var other = catalog.Photos.Values.First(p => p.Id != main.Id);
+    var batch = new PhotoEdit[] { new(main.Id, main.Version, 2), new(other.Id, other.Version, 4) };
+    File.Move(other.Path, other.Path + ".away");
+    try
+    {
+        try { await catalog.EditBatchAsync(batch, default); throw new Exception("edited missing batch member"); }
+        catch (IOException) { }
+        Check(catalog.Require(Key(main)).Stars == main.Stars, "batch verification failure leaves earlier ratings intact");
+    }
+    finally { File.Move(other.Path + ".away", other.Path); }
+    await catalog.EditBatchAsync(batch, default);
+    using (var reading = new Catalog(home))
+        Check(reading.Require(Key(main)).Stars == 2 && reading.Require(Key(other)).Stars == 4,
+              "different scores in one batch persist together");
+    try { await catalog.EditBatchAsync([batch[0],batch[0]], default); throw new Exception("accepted duplicate batch member"); }
+    catch (InvalidOperationException) { }
+    await catalog.EditBatchAsync([batch[0] with { Stars = main.Stars }, batch[1] with { Stars = other.Stars }], default);
     catalog.Edit(Key(main), 5, null);
     catalog.Edit(Key(main), null, true);
     Check(Hash(path) == expected, "bytes unchanged on rating and marking");

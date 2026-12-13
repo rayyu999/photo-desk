@@ -17,11 +17,12 @@ const src = (p, large=false) => '/'+(large?'large':'thumb')+'/'+p.id+'/'+p.versi
 const image = (p, extra='') => '<img alt="" '+extra+' src="'+src(p)+'">';
 const photos = new Map(), preloaded = new Map();
 const pendingEdits = new Map();
+const selection = new PhotoSelection(p=>p.id);
 let history=[], editSequence=0;
 const albums = {all:'全部照片',none:'未评分',good:'四星及以上',trash:'待删除',bin:'回收站'};
 const icons = {all:'library',none:'unrated',good:'star',trash:'trash',bin:'bin'};
 const states = {ok:'回收站',missing:'文件缺失',offline:'离线',changed:'文件已变化',unverified:'无法核实'};
-let folders=[], rows=[], album='all', filter=-1, sort='new', selected, big=false, auto=false;
+let folders=[], rows=[], album='all', filter='-1', sort='new', selected, big=false, auto=false;
 let scanning=false, recycling=false, refreshing=false, importing=false, pinned=false, pending=0, showHint=true, timer, issues=[];
 let sequence=0, detailsKey='', focusedKey='', infoVisible=false, undoToken=null, restoreName='';
 const inTrash = () => album==='trash';
@@ -92,7 +93,7 @@ function lock(text) {
 function unlock() { recycling=false;refreshing=false;$('layout').inert=false; }
 function setFolders(data) {
   folders=data.map(f=>({...f,prefix:f.path.toUpperCase().replace(/\\?$/,'\\')}));
-  if(!albums[album]&&!folder()) {album='all';filter=-1}
+  if(!albums[album]&&!folder()) {album='all';filter='-1';selection.clear()}
 }
 function navigation() {
   const gallery=galleryPhotos();
@@ -123,14 +124,13 @@ function header() {
   $('spread').innerHTML=sizes.map((n,s)=>n?'<i class="s'+s+'" style="flex:'+n+'"></i>':'').join('');
   $('spread').title=sizes.map((n,s)=>(s?s+' 星':'未评分')+' '+n+' 张').join('，');
   $('spread').setAttribute('aria-label',$('spread').title);
-  $('tools').hidden=big&&!pendingView&&!bin;
-  $('filterBox').hidden=pendingView||bin||album==='none'||album==='good';
-  $('ratingFilter').value=filter;
+  $('filterBox').hidden=pendingView||bin;
+  $('ratingFilter').value=album==='none'?'0':album==='good'?'4':filter;
   $('sortBox').hidden=bin;
   $('sizeBox').hidden=big||pendingView||bin;
   $('review').hidden=!(pendingView||bin);
   $('review').disabled=!rows.length||busy();
-  $('review').textContent=pendingView?'移入回收站 ('+rows.length+')':'清空回收站';
+  if(bin)$('review').textContent='清空回收站';
   $('notice').hidden=!(pendingView||bin)||!rows.length;
   $('noticeText').textContent=pendingView?
     '共 '+rows.length+' 张，合计 '+mb(total)+'。请确认原图路径，误选的照片可在下方恢复。':
@@ -150,7 +150,7 @@ function results() {
     if(p.trashed)return false;
     if(inTrash())return p.marked;
     if(p.marked||album==='none'&&p.stars||album==='good'&&p.stars<4||dir&&!belongs(p,dir))return false;
-    return filter<0||(filter===0?!p.stars:p.stars>=filter);
+    return PhotoSelection.matches(p.stars,filter);
   });
   if(inBin())return matches.sort((a,b)=>(b.trashAt||'').localeCompare(a.trashAt||'')||byName.compare(a.file,b.file));
   if(pinned){
@@ -166,6 +166,7 @@ function draw(reset=false,follow=true) {
   rows=results();
   if(importing&&!pinned)selected=rows[0]?.id;
   else if(!rows.some(p=>p.id===selected))selected=rows[Math.max(0,Math.min(previous,rows.length-1))]?.id;
+  selected=selection.reconcile(rows,selected);
   if(!rows.length){big=false;infoVisible=false}
   $('controls').hidden=!rows.length;
   $('gridView').hidden=big||!rows.length;
@@ -178,7 +179,7 @@ function draw(reset=false,follow=true) {
       fresh?'支持本机与 NAS 目录中的 JPEG、PNG 和相机 RAW（含富士 RAF）。评分只存到本机图库。':
       pendingView?'按 Delete 标记后，可以在这里逐张复核。':'试试其他评分条件，或导入新的目录。';
     $('empty').innerHTML='<span class="glyph">'+icon(bin?'bin':fresh?'addAlbum':pendingView?'trash':'photo')+'</span><strong>'+title+'</strong><p>'+note+'</p>'+
-      (scanning||bin?'':fresh||album==='all'&&filter<0?'<button class="primary" id="startImport">'+icon('folder')+'导入目录</button>':'<button class="secondary" id="back">返回全部照片</button>');
+      (scanning||bin?'':filter!=='-1'?'<button class="secondary" id="clearFilter">清除评分筛选</button>':fresh||album==='all'?'<button class="primary" id="startImport">'+icon('folder')+'导入目录</button>':'<button class="secondary" id="back">返回全部照片</button>');
   }
   navigation();header();
   if(reset)$('gridView').scrollTop=0;
@@ -187,7 +188,8 @@ function draw(reset=false,follow=true) {
   update(follow);
 }
 function go(a) {
-  album=a;filter=-1;big=false;infoVisible=false;selected=undefined;rows=[];pinned=false;pending=0;
+  selection.clear();
+  album=a;filter='-1';big=false;infoVisible=false;selected=undefined;rows=[];pinned=false;pending=0;
   $('layout').classList.remove('open');$('toast').hidden=true;
   draw(true);
   if(a==='bin')refresh(true);
@@ -222,7 +224,8 @@ function build(p,film) {
   }else{
     el.className='tile';
     el.innerHTML='<span class="frame">'+image(p)+'<span class="missing" hidden></span>'+
-      (state?'<span class="state">'+esc(state)+'</span>':'')+'<span class="check">'+icon('check')+'</span></span>'+
+      (state?'<span class="state">'+esc(state)+'</span>':'')+
+      '<span class="check"'+(p.trashed?'':' title="点击增减选择 · Shift 连选"')+'>'+icon('check')+'</span></span>'+
       '<span class="caption"><span>'+esc(p.file)+'</span>'+stars(p.stars)+'</span>';
   }
   const img=el.querySelector('img');
@@ -266,7 +269,7 @@ function render(follow=false) {
     }
     node.style.left=(big?i*step+4:(i%cols)*(width+gap))+'px';
     if(!big){node.style.top=Math.floor(i/cols)*step+'px';node.style.width=width+'px'}
-    node.classList.toggle('selected',p.id===selected);node.setAttribute('aria-pressed',p.id===selected);
+    selection.paint(node,p.id,selected);
     old.delete(p.id);
   }
   old.forEach(node=>node.remove());
@@ -285,7 +288,7 @@ function info(p){
 function lightbox(p) {
   const at=rows.findIndex(q=>q.id===p.id);
   $('prev').disabled=at===0;$('nextBtn').disabled=at===rows.length-1;
-  $('pos').textContent=(at+1)+' / '+rows.length;$('hint').hidden=!showHint;
+  $('pos').textContent=(at+1)+' / '+rows.length+(selection.many?' · 已选 '+selection.ids.size:'');$('hint').hidden=!showHint;
   const tag=stamp(p);
   if(focusedKey===tag)return;
   focusedKey=tag;
@@ -321,7 +324,9 @@ function lightbox(p) {
 function update(follow=true) {
   $('infoPanel').hidden=!infoVisible;$('infoButton').setAttribute('aria-pressed',infoVisible);
   $('size').style.setProperty('--fill',$('size').value+'%');
-  const p=current();
+  const p=current(), items=selection.items(rows,p);
+  const rating=selection.footer(items);
+  if(inTrash())$('review').textContent=(selection.many?'回收所选':'全部移入回收站')+' ('+(selection.many?items.length:rows.length)+')';
   if(!big||!p){sequence++;focusedKey='';preloaded.clear();$('large').removeAttribute('src')}
   if(!p){$('strip').replaceChildren();$('tiles').replaceChildren();return}
   if($('small').getAttribute('src')!==src(p)){
@@ -332,14 +337,18 @@ function update(follow=true) {
   $('name').textContent=p.file;$('name').title=p.path;
   $('folderName').textContent=bin?(state||'回收站'):(p.offline?'文件离线':folderName(p.directory));
   $('takenAt').textContent=bin?fmtTime(p.trashAt):p.info.date.slice(0,16);
-  $('advance').hidden=$('rating').hidden=back;
+  $('advance').hidden=back||selection.many;
+  $('rating').hidden=back;
+  const offline=items.some(item=>item.offline);
   $('advance').setAttribute('aria-checked',auto);
-  $('rating').innerHTML=[1,2,3,4,5].map(n=>'<button class="'+(n<=p.stars?'lit':'')+'" data-rate="'+n+'" '+
-    (bin||p.offline||locked()?'disabled':'')+' title="'+(n===p.stars?'清空评分':n+' 星')+'">'+icon('star')+'</button>').join('')+(bin?'':'<kbd>1 – 5</kbd>');
+  $('rating').innerHTML=[1,2,3,4,5].map(n=>'<button class="'+(n<=rating?'lit':'')+'" data-rate="'+n+'" '+
+    (bin||offline||locked()?'disabled':'')+' title="'+(n===rating?'清空评分':n+' 星')+'">'+icon('star')+'</button>').join('')+(bin?'':'<kbd>1 – 5</kbd>');
   $('mark').classList.toggle('restore',back);
   $('mark').innerHTML=back?icon('restore')+'<span>恢复照片</span>':icon('trash')+'<span>标为待删除</span><kbd>Delete</kbd>';
   $('mark').title=back?'恢复照片':'标为待删除';
-  $('mark').disabled=bin?busy()||!usable(p):locked()||!canEdit(p,'marked',!inTrash());
+  $('mark').disabled=bin?busy()||!usable(p):locked()||offline&&!inTrash();
+  if(selection.many&&offline&&!inTrash())$('mark').title=$('rating').title='选区中有离线照片，请先取消选中或重新连接';
+  else $('rating').removeAttribute('title');
   $('purge').hidden=!bin;$('purge').disabled=busy()||!usable(p);
   $('forget').hidden=!(bin&&p.binStatus==='missing');$('forget').disabled=busy();
   if(infoVisible && detailsKey!==stamp(p)){
@@ -356,85 +365,104 @@ function view(next) {
   $('gridView').hidden=big;$('bigView').hidden=!big;
   header();update();
 }
-function choose(id) {
-  if(!photos.has(id))return;
-  lockOrder();selected=id;if(big)showHint=false;update();
+function choose(id,modifiers) {
+  if(!rows.some(p=>p.id===id))return;
+  lockOrder();
+  selected=selection.pick(rows,selected,id,inBin()?undefined:modifiers);
+  if(big)showHint=false;
+  update();
 }
-function step(n) {
+function cancelSelection() {selection.clear();update()}
+function step(n,modifiers) {
   const next=rows[rows.findIndex(p=>p.id===selected)+n];
-  if(next)choose(next.id);
+  if(next)choose(next.id,modifiers);
 }
-function submitEdit(p,field,value,undoEntry) {
+function submitEdit(items,field,value,undoEntry) {
   const editId=++editSequence;
-  const entry=undoEntry||{...key(p),field,value:p[field],album,filter,big,editId};
+  const entry=undoEntry||{field,album,filter,big,selected,editId,
+    before:new Map(items.map(p=>[p.id,{...key(p),value:p[field]}]))};
   if(!undoEntry)history.push(entry);
-  pendingEdits.set(editId,{entry,value,undo:!!undoEntry});
-  send('edit',{...key(p),[field]:value,editId});
-  p[field]=value;
+  const changes=items.map(p=>({...key(p),[field]:undoEntry?entry.before.get(p.id).value:value}));
+  pendingEdits.set(editId,{entry,changes:new Map(changes.map(c=>[c.id,c])),undo:!!undoEntry});
+  send('edit',changes.length===1?{...changes[0],editId}:{items:changes,editId});
+  for(const change of changes)photos.get(change.id)[field]=change[field];
 }
 function mergePhoto(p) {
-  // A scan batch or a failed edit may arrive while newer edits are queued.
-  // Replay them in order and keep their undo values relative to the corrected row.
-  for(const {entry,value,undo} of pendingEdits.values()) {
-    if(entry.id!==p.id||entry.version!==p.version)continue;
-    if(!undo)entry.value=p[entry.field];
-    p[entry.field]=value;
+  // Reapply queued edits after a scan or failed write, rebasing each undo
+  // value independently so a mixed selection restores its original ratings.
+  for(const {entry,changes,undo} of pendingEdits.values()) {
+    const change=changes.get(p.id);
+    if(!change||change.version!==p.version)continue;
+    if(!undo)entry.before.get(p.id).value=p[entry.field];
+    p[entry.field]=change[entry.field];
   }
   photos.set(p.id,p);
 }
-function pruneHistory() {
-  history=history.filter(h=>{
-    const p=photos.get(h.id);
-    return p&&!p.trashed&&p.version===h.version;
-  });
+function validEntry(entry) {
+  for(const saved of entry.before.values()){
+    const p=photos.get(saved.id);
+    if(!p||p.trashed||p.version!==saved.version)return false;
+  }
+  return true;
 }
-function editResult({editId,error,photo}) {
+function pruneHistory() {history=history.filter(validEntry)}
+function editResult({editId,error,photo,photos:corrections}) {
   const command=pendingEdits.get(editId);
   pendingEdits.delete(editId);
   if(!command||!error)return;
   const {entry,undo}=command;
+  const restored=corrections||(photo?[photo]:[]);
+  for(const id of entry.before.keys())photos.delete(id);
+  restored.forEach(mergePhoto);
   if(!undo) {
     entry.failed=true;
     const index=history.indexOf(entry);
     if(index>=0)history.splice(index,1);
-  } else if(!entry.failed&&photo?.version===entry.version&&
-            ![...pendingEdits.values()].some(({entry:e})=>
-              e.id===entry.id&&e.version===entry.version&&e.field===entry.field)) {
-    // A queued change to the same field supersedes this undo, even if it
-    // is itself an undo of an older edit. Keep unrelated history intact.
+  } else if(!entry.failed&&validEntry(entry)&&
+            ![...pendingEdits.values()].some(({entry:e})=>e.field===entry.field&&
+              [...entry.before.values()].some(p=>e.before.get(p.id)?.version===p.version))) {
     history.push(entry);
     history.sort((a,b)=>a.editId-b.editId);
   }
-  if(photo)mergePhoto(photo);else photos.delete(entry.id);
   pruneHistory();
+  $('toast').hidden=true;
   draw(false,false);
-  dialog('操作未完成','<p class="path">'+esc(error)+'</p><p>请检查目录并刷新图库。</p>');
+  dialog('操作未完成','<p class="path">'+esc(error)+'</p><p>'+
+    (entry.before.size>1?'这批更改均未保存。':'')+'请检查目录并刷新图库。</p>');
 }
 function edit(field,value) {
-  const p=current();
-  if(!p||!canEdit(p,field,value))return;
+  const p=current(), items=selection.items(rows,p), many=selection.many;
+  if(!p)return;
   if(locked())return message('正在核对回收站，请稍后');
-  if(p[field]===value){if(field==='stars'&&auto)step(1);return}
+  if(!items.every(q=>canEdit(q,field,value))){
+    if(many)message('选区中有离线照片，请先取消选中或重新连接');
+    return;
+  }
+  if(items.every(q=>q[field]===value)){if(!many&&field==='stars'&&auto)step(1);return}
   lockOrder();
   const next=rows[rows.findIndex(q=>q.id===selected)+1];
-  submitEdit(p,field,value);
-  if(field==='stars'&&auto&&next)selected=next.id;
+  submitEdit(items,field,value);
+  if(!many&&field==='stars'&&auto&&next)selected=next.id;
   if(big)showHint=false;
   draw();
-  if(field==='marked')message(value?'已标为待删除，原图未改动':'已恢复到图库',true);
+  if(many)message(items.length+' 张照片'+(field==='marked'?(value?'已标为待删除':'已恢复到图库'):
+    value?'已评 '+value+' 星':'已清空评分'),true);
+  else if(field==='marked')message(value?'已标为待删除，原图未改动':'已恢复到图库',true);
   else if(auto||p.id!==selected)message(p.file+(value?' 已评 '+value+' 星':' 已清空评分'),true);
 }
 function undo() {
   if(locked())return message('正在核对回收站，请稍后');
   const h=history.pop();
   if(!h)return message('没有可撤销的操作');
-  const p=photos.get(h.id);
-  if(!p||p.version!==h.version||!canEdit(p,h.field,h.value))return message('照片已变化或离线，无法撤销');
-  submitEdit(p,h.field,h.value,h);
-  album=h.album;filter=h.filter;big=h.big;selected=p.id;
+  const items=[...h.before.keys()].map(id=>photos.get(id));
+  if(!validEntry(h)||!items.every(p=>canEdit(p,h.field,h.before.get(p.id).value)))
+    return message('照片已变化或离线，无法撤销');
+  submitEdit(items,h.field,null,h);
+  album=h.album;filter=h.filter;big=h.big;selected=h.selected;
+  selection.clear();selection.replace(items);
   const root=folder();
-  if(!albums[album]&&(!root||!belongs(p,root)))album='all';
-  draw();message('已撤销 · '+p.file);
+  if(!albums[album]&&(!root||items.some(p=>!belongs(p,root))))album='all';
+  draw();message('已撤销 · '+(items.length>1?items.length+' 张照片':items[0].file));
 }
 function undoBatch() {
   const token=undoToken;
@@ -466,15 +494,17 @@ function manage(root){
 }
 function review(){
   if(!inTrash()||!rows.length||busy())return;
-  const target=rows.map(key);
-  const dirs=new Set(rows.map(p=>p.directory.toUpperCase())).size;
-  const total=rows.reduce((sum,p)=>sum+p.bytes,0);
-  dialog('移入回收站？','<div class="stats"><div><b>'+rows.length+'</b><span>张照片</span></div><div><b>'+mb(total).split(' ')[0]+
+  const target=selection.many?selection.items(rows,current()):rows;
+  const request={items:rows.map(key)};
+  if(selection.many)request.selected=target.map(p=>p.id);
+  const dirs=new Set(target.map(p=>p.directory.toUpperCase())).size;
+  const total=target.reduce((sum,p)=>sum+p.bytes,0);
+  dialog(selection.many?'将选中的照片移入回收站？':'移入回收站？','<div class="stats"><div><b>'+target.length+'</b><span>张照片</span></div><div><b>'+mb(total).split(' ')[0]+
     '</b><span>MB 合计</span></div><div><b>'+dirs+'</b><span>个文件夹</span></div></div>'+
     '<p>请核对原图路径。确认后这些文件会移到各自导入根目录下的 <span class="mono">.photodesk-trash</span>，原文件夹不再保留它们。</p><div class="reviewList">'+
-    rows.map(p=>'<div class="reviewItem">'+image(p,'loading="lazy"')+'<div><b>'+esc(p.file)+'</b><small>'+esc(p.path)+'</small></div><span class="size">'+(p.offline?'离线，跳过':mb(p.bytes))+'</span></div>').join('')+
+    target.map(p=>'<div class="reviewItem">'+image(p,'loading="lazy"')+'<div><b>'+esc(p.file)+'</b><small>'+esc(p.path)+'</small></div><span class="size">'+(p.offline?'离线，跳过':mb(p.bytes))+'</span></div>').join('')+
     '</div><p class="note">'+icon('info')+'本机与 NAS 照片都会移到导入根下的 .photodesk-trash，可随时在回收站恢复或彻底删除。文件已变化或离线时会跳过并说明原因。</p>',
-    '移入回收站 ('+rows.length+')',()=>{lock('正在逐张核对并移入回收站…');send('recycle',{items:target});},true);
+    '移入回收站 ('+target.length+')',()=>{lock('正在逐张核对并移入回收站…');send('recycle',request);},true);
   wireImages($('modal'));
 }
 function restore(){
@@ -517,9 +547,9 @@ function forgetDialog(){
     '移除记录',()=>{lock('正在移除记录…');send('forgetMissing',{item:key(p)});});
 }
 function help(){
-  const keys=[['导入目录','Ctrl + I'],['上一张 / 下一张','← →'],['网格 / 大图','空格'],['评分 / 清空','1 – 5 / 0'],['标为待删除','Delete'],['撤销','Ctrl + Z'],['照片信息','I'],['刷新图库','F5'],['关闭 / 返回','Esc']];
+  const keys=[['导入目录','Ctrl + I'],['增减选择','Ctrl + 单击'],['连续选择','Shift + 单击 / ← →'],['全选当前结果','Ctrl + A'],['上一张 / 下一张','← →'],['网格 / 大图','空格'],['评分 / 清空','1 – 5 / 0'],['标为待删除','Delete'],['撤销','Ctrl + Z'],['照片信息','I'],['刷新图库','F5'],['关闭 / 返回','Esc']];
   dialog('选片快捷键','<div class="keyList">'+keys.map(([name,k])=>'<div><span>'+name+'</span><kbd>'+k+'</kbd></div>').join('')+
-    '</div><p class="note">再次点击已选星级可以清空评分。打开「评分后前进」可连续选片。回收站内评分、标记和 Delete 都不生效。右键点击目录可移除关联。</p>');
+    '</div><p class="note">多选后可批量评分、标记或撤销，Esc 取消多选。再次点击已选星级可以清空评分。打开「评分后前进」可连续选片。回收站内评分、标记和 Delete 都不生效。右键点击目录可移除关联。</p>');
 }
 function reorder(){
   pinned=false;pending=0;
@@ -609,26 +639,32 @@ $('prev').onclick=()=>step(-1);
 $('nextBtn').onclick=()=>step(1);
 $('infoButton').onclick=()=>{infoVisible=!infoVisible;update()};
 $('infoPanel').onclick=e=>{if(e.target.closest('#closeInfo'))$('infoButton').click()};
-$('filterBox').onchange=e=>{filter=+e.target.value;selected=undefined;e.target.blur();reorder()};
+function filterByRating(value){
+  if(album==='none'||album==='good')album='all';
+  selection.clear();filter=value;selected=undefined;reorder();
+}
+$('ratingFilter').onchange=e=>{filterByRating(e.target.value);e.target.blur()};
+$('cancelSelection').onclick=cancelSelection;
+$('gridView').onclick=e=>{if(selection.many&&!e.target.closest('[data-id]'))cancelSelection()};
 $('sortBy').onchange=e=>{sort=e.target.value;e.target.blur();reorder()};
 $('size').oninput=()=>{$('size').style.setProperty('--fill',$('size').value+'%');render(true)};
 $('size').onchange=e=>e.target.blur();
 $('tiles').onclick=$('strip').onclick=e=>{
   const b=e.target.closest('[data-id]');if(!b)return;
-  choose(b.dataset.id);if(e.detail===2&&!big)view(true);
+  choose(b.dataset.id,e);if(e.detail===2&&!e.target.closest('.check')&&!big&&!e.ctrlKey&&!e.shiftKey)view(true);
 };
 $('strip').onwheel=e=>{if(e.deltaY&&!e.shiftKey){e.preventDefault();$('strip').scrollLeft+=e.deltaY}};
 $('gridView').onscroll=$('strip').onscroll=e=>{if(!e.target.hidden){lockOrder();render()}};
 $('rating').onclick=e=>{
   const b=e.target.closest('[data-rate]');if(!b||b.disabled||!current())return;
-  const n=+b.dataset.rate;edit('stars',n===current().stars?0:n);
+  const n=+b.dataset.rate;edit('stars',selection.items(rows,current()).every(p=>p.stars===n)?0:n);
 };
 $('advance').onclick=()=>{auto=!auto;update();message(auto?'评分后自动前进':'评分后停留在当前照片')};
 $('mark').onclick=()=>{if(inBin())restore();else edit('marked',!inTrash())};
 $('purge').onclick=purgeDialog;
 $('forget').onclick=forgetDialog;
 $('review').onclick=()=>{if(inBin())emptyDialog();else review()};
-$('empty').onclick=e=>{if(e.target.closest('#startImport'))addFolder();else if(e.target.closest('#back'))go('all')};
+$('empty').onclick=e=>{if(e.target.closest('#startImport'))addFolder();else if(e.target.closest('#clearFilter'))filterByRating('-1');else if(e.target.closest('#back'))go('all')};
 $('toast').onclick=e=>{if(e.target.id==='undo'){undoToken?undoBatch():undo()}};
 $('stop').onclick=()=>send('stop');
 $('resort').onclick=reorder;
@@ -643,16 +679,21 @@ window.addEventListener('keydown',e=>{
   if(recycling)return;
   if(e.key==='Escape'){
     if($('layout').classList.contains('open'))sidebar(false);
+    else if(selection.many)cancelSelection();
     else if(infoVisible)$('infoButton').click();else if(big)view(false);
     return;
   }
   if(e.ctrlKey&&e.key.toLowerCase()==='i'){e.preventDefault();if(!e.repeat)addFolder();return}
   if(e.key==='F5'){e.preventDefault();if(!e.repeat)refresh();return}
   if(e.altKey||e.metaKey||e.target.closest('select,input,summary')||narrow()&&$('layout').classList.contains('open'))return;
+  if(e.ctrlKey&&e.key.toLowerCase()==='a'&&!e.shiftKey&&!inBin()&&rows.length){
+    if(e.target.closest('#infoPanel')&&!window.getSelection().isCollapsed)return;
+    e.preventDefault();lockOrder();selection.all(rows,selected);update(false);return;
+  }
   if(e.ctrlKey){if(e.key.toLowerCase()==='z'&&!e.shiftKey){e.preventDefault();undo()}return}
   if(e.key==='?'){help();return}
   if(!current()||e.target.closest('button'))return;
-  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();step(e.key==='ArrowRight'?1:-1);return}
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();step(e.key==='ArrowRight'?1:-1,e);return}
   if(e.repeat)return;
   if(e.key===' '){e.preventDefault();view(!big)}
   else if(e.key.toLowerCase()==='i')$('infoButton').click();

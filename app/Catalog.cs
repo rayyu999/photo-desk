@@ -5,6 +5,7 @@ using Microsoft.Data.Sqlite;
 namespace PhotoDesk;
 
 internal sealed record Ticket(string Id, string Version);
+internal sealed record PhotoEdit(string Id, string Version, int? Stars = null, bool? Marked = null);
 internal sealed partial class Catalog : IDisposable
 {
     private readonly SqliteConnection db;
@@ -234,9 +235,35 @@ internal sealed partial class Catalog : IDisposable
         return SaveEdit(old, stars, marked);
     }
 
+    public async Task EditBatchAsync(PhotoEdit[] edits, CancellationToken cancel)
+    {
+        if (edits.Length == 0 || edits.Select(e => e.Id).Distinct().Count() != edits.Length ||
+            edits.Any(e => e.Marked != edits[0].Marked))
+            throw new InvalidOperationException("无效的批量操作");
+
+        Photo Check(PhotoEdit e) => CheckEdit(new Ticket(e.Id, e.Version), e.Stars, e.Marked);
+        var originals = edits.Select(Check).ToArray();
+        // Only file verification runs off the dispatcher. Keep the catalog and
+        // SQLite transaction on their owner thread, including after a rescan.
+        if (edits[0].Marked != false)
+        {
+            var options = new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancel };
+            await Parallel.ForEachAsync(originals, options, (photo, _) =>
+            {
+                VerifyEdit(photo);
+                return ValueTask.CompletedTask;
+            });
+        }
+        cancel.ThrowIfCancellationRequested();
+        Save(edits.Select(e => ApplyEdit(Check(e), e.Stars, e.Marked)).ToList());
+    }
+
+    static Photo ApplyEdit(Photo old, int? stars, bool? marked) =>
+        old with { Stars = stars ?? old.Stars, Marked = marked ?? old.Marked };
+
     Photo SaveEdit(Photo old, int? stars, bool? marked)
     {
-        var changed = old with { Stars = stars ?? old.Stars, Marked = marked ?? old.Marked };
+        var changed = ApplyEdit(old, stars, marked);
         Save([changed]);
         return changed;
     }

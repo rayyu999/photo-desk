@@ -76,7 +76,15 @@
     </div>
     <div class="tools" id="tools">
       <label class="picker" id="filterBox"><svg class="ico"><use href="#filter"/></svg>
-        <select id="ratingFilter" aria-label="星级筛选"><option value="-1">全部星级</option><option value="0">未评分</option><option value="1">一星及以上</option><option value="2">二星及以上</option><option value="3">三星及以上</option><option value="4">四星及以上</option><option value="5">仅五星</option></select>
+        <select id="ratingFilter" aria-label="按评分筛选" title="按评分筛选">
+          <option value="-1">全部星级</option><option value="1">已评分</option><option value="0">未评分</option>
+          <optgroup label="指定星级">
+            <option value="only1">仅一星</option><option value="only2">仅二星</option><option value="only3">仅三星</option><option value="only4">仅四星</option><option value="5">仅五星</option>
+          </optgroup>
+          <optgroup label="最低星级">
+            <option value="2">二星及以上</option><option value="3">三星及以上</option><option value="4">四星及以上</option>
+          </optgroup>
+        </select>
         <svg class="ico drop"><use href="#down"/></svg>
       </label>
       <label class="picker"><svg class="ico"><use href="#sort"/></svg>
@@ -107,7 +115,11 @@
     <section id="infoPanel" aria-label="照片信息" hidden></section>
   </div>
   <footer id="controls">
-    <div class="file"><img id="small" alt=""><div><strong id="name"></strong><div class="metadata"><span id="folderName"></span><span id="takenAt"></span></div></div></div>
+    <div class="file" id="fileInfo"><img id="small" alt=""><div><strong id="name"></strong><div class="metadata"><span id="folderName"></span><span id="takenAt"></span></div></div></div>
+    <div class="file" id="selectionInfo" hidden>
+      <div><strong id="selectionCount" aria-live="polite"></strong><div class="metadata" id="selectionSize"></div></div>
+      <button id="cancelSelection" title="取消多选 · Esc" aria-label="取消多选"><svg class="ico"><use href="#close"/></svg><span>取消</span></button>
+    </div>
     <div id="rating" role="group" aria-label="为当前照片评分"></div>
     <div class="action"><button role="switch" aria-checked="false" id="advance" title="评分后自动前进" aria-label="评分后自动前进"><i></i><span>评分后前进</span></button><button id="mark"></button></div>
   </footer>
@@ -115,6 +127,7 @@
 </div>
 <dialog id="modal" aria-labelledby="dialogTitle"></dialog>
 <div id="toast" role="status" hidden></div>
+<script src="selection.js"></script>
 <script src="desk.js"></script>
 </body>
 </html>

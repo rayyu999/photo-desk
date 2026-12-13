@@ -1,6 +1,6 @@
 # Photo Desk 工作区交接
 
-**2026-12-13 · v0.3.0 Windows 桌面试用版源码**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
+**2026-12-13 · v0.4.0 Windows 桌面试用版源码**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
 
 桌面版支持真实目录导入、评分持久化、待删复核和软件回收站。**确认移入回收站会移动原文件。再次确认彻底删除或清空回收站会永久删除文件，不经过 Windows 回收站。** 测试继续使用独立临时图库和一次性副本。浏览器设计稿只操作离线样片，刷新后重置。v0.1.0 发布版保持不变，新版本另行发布。
 
@@ -12,6 +12,8 @@
 - 桌面试用版沿用确认后的网格、灯箱、评分分布和复核弹窗。原始反馈和私人参考图仅在本地保留。
 
 ## 桌面版进度
+
+- [评分筛选与多选](README.md#评分筛选与多选)在网格、大图和文件夹内可用。[选区逻辑](design/selection.js)由离线原型和桌面共用。选区按当前结果记录 ID 与版本，缩略图滚动回收不影响选区，切换筛选或目录退出多选。批量评分、清空和待删标记复用文件校验和 SQLite 事务，Ctrl+Z 恢复选区与每张原评分。回收前先核对完整待删清单，再限于明确复核的子集。回收站内沿用单项操作和清空确认。
 
 - [原生工程](app/PhotoDesk.csproj)采用 .NET 10、WPF 和 WebView2，复用设计稿的 HTML 与基础样式，桌面交互见 [desktop.js](app/ui/desktop.js)。界面资源内嵌，运行不启动本地服务器。独立发布包需要本机已有 WebView2。
 - [图库](app/Catalog.cs)与[读图模块](app/Photos.cs)负责路径去重、版本校验、分批扫描、WIC 解码和 SQLite 落盘。文件夹选择、评分、待删标记和恢复均已接入。按 F5 重新扫描。用户数据目录为 `%LOCALAPPDATA%\PhotoDesk`。
@@ -36,6 +38,8 @@
 - **删除保护**　逐项核对身份和版本，文件被替换或修改后，重扫会清除旧标记。只允许从软件回收站二次确认永久删除。离线、权限不足或无法核实的文件保留并说明原因。
 
 ## 已验证与待验证
+
+v0.4.0 在 Windows 11 x64 使用 .NET SDK 10.0.405 运行 `build.ps1 -Test`，输出 442 条 PASS，包含实际单文件包启动。120 张副本测试覆盖全选未显示的照片、按星精确筛选、刷新后评分保留、混合星级撤销、离线整批回滚，以及 3 张待删中只移动 2 张并核对恢复后的文件。Chrome 额外验证了 320 到 1440 像素的六档多选底栏、网格勾选与胶片条。未在真实 NAS 上测试批量编辑。Windows 单文件包 SHA-256 为 `f37ac329813c9154dfd62c18d1f48e02171d120a4eb6c9b1fdfadd2400de4cc1`。
 
 本机用 Chrome 检查了 320 到 1540 像素之间的 13 种窗口宽度，黑白控件、侧栏、筛选、自动前进、评分、撤销、模拟导入、复核和重置均通过。新版增加了导入后直接按键评分、网格与胶片条星级同步、提示避让和复核目录计数的回归检查。复跑 [浏览器检查](tests/preview.cjs) 需要 Node.js 能加载 Playwright，并能启动本机 Chrome。在项目根目录运行 `node tests/preview.cjs`，截图写入系统临时目录。仅查看原型无需安装依赖。
 
