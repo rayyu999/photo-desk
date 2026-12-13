@@ -278,4 +278,199 @@ internal static class TrashTests
         if (!DeviceIoControl(file, 0x900A4, data.ToArray(), (int)data.Length, 0, 0, out _, 0))
             throw new System.ComponentModel.Win32Exception();
     }
+
+    static Ticket Key(Photo p) => new(p.Id, p.Version);
+
+    static Photo AddMarked(Catalog db, Folder root, string fixture, string name)
+    {
+        var sample = Sample(fixture, Path.Combine(root.Path, name + ".jpg"));
+        db.Register(root);
+        var photo = db.Merge([new(sample.Path, sample.Stamp, sample.Info)]).Single();
+        db.Edit(Key(photo), 4, null);
+        return db.Edit(Key(photo), null, true);
+    }
+
+    static string State(string dir, string op)
+    {
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(dir, "photos.db"), Pooling = false }.ToString());
+        db.Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT state FROM journal WHERE op=$op";
+        cmd.Parameters.AddWithValue("$op", op);
+        return (string)cmd.ExecuteScalar()!;
+    }
+
+    public static async Task ReopenPending(string home, string fixture)
+    {
+        var dir = Path.Combine(home, "journal");
+        var root = new Folder(Path.Combine(dir, "photos"), true);
+        async Task Resume(TrashPlan plan, bool execute, string expected, Action? interrupt = null)
+        {
+            string op;
+            using (var db = new Catalog(dir))
+            {
+                op = db.Begin(plan);
+                Check(State(dir, op) == "pending", "pending committed before " + plan.Action);
+                if (execute) Trash.Execute(plan);
+                interrupt?.Invoke();
+            }
+            using var reopened = new Catalog(dir);
+            await reopened.ReconcileAsync(default);
+            Check(State(dir, op) == expected, plan.Action + " reconciled as " + expected);
+        }
+
+        Photo photo;
+        using (var db = new Catalog(dir)) photo = AddMarked(db, root, fixture, "pending");
+        var move = Trash.Plan(photo, [root], Trash.NewBatch());
+        var stored = move.After!;
+        await Resume(move, false, "cancelled");
+        Check(File.Exists(photo.Path) && !File.Exists(stored.ReadPath), "unexecuted move never replayed");
+        await Resume(move, true, "trashed");
+        var restore = Trash.PlanRestore(stored);
+        await Resume(restore, false, "cancelled", () => File.Copy(fixture, photo.Path));
+        Check(File.Exists(stored.ReadPath) && File.Exists(photo.Path), "restore conflict leaves both paths untouched");
+        File.Delete(photo.Path);
+        await Resume(restore, true, "restored");
+        using (var db = new Catalog(dir)) Check(db.Photos[photo.Id] == restore.After, "restore preserves photo");
+        using (var db = new Catalog(dir)) db.Edit(Key(photo), null, true);
+        await Resume(move, true, "trashed");
+        var purge = Trash.PlanPurge(stored);
+        await Resume(purge, false, "interrupted");
+        Check(File.Exists(stored.ReadPath), "pending purge never replayed");
+        await Resume(purge, false, "interrupted", () => Directory.Move(root.Path, root.Path + ".away"));
+        using (var db = new Catalog(dir)) Check(db.Photos[photo.Id].Offline, "inaccessible root retains purge record");
+        Directory.Move(root.Path + ".away", root.Path);
+        using (var db = new Catalog(dir)) await db.ReconcileAsync(default);
+        await Resume(purge, true, "purged");
+        using (var db = new Catalog(dir)) Check(!db.Photos.ContainsKey(photo.Id), "confirmed absent purge removed");
+
+        using (var db = new Catalog(dir)) photo = AddMarked(db, root, fixture, "lost-result");
+        move = Trash.Plan(photo, [root], Trash.NewBatch());
+        using (var db = new Catalog(dir))
+        {
+            var op = db.Begin(move);
+            Trash.Execute(move);
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = Path.Combine(dir, "photos.db"), Pooling = false }.ToString());
+            connection.Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "CREATE TRIGGER fail BEFORE UPDATE ON photos BEGIN SELECT RAISE(ABORT,'test'); END";
+            cmd.ExecuteNonQuery();
+            try { db.Complete(op, move.After, "trashed"); throw new Exception("Expected commit failure"); }
+            catch (SqliteException) { }
+            Check(State(dir, op) == "pending" && db.Photos[photo.Id] == photo,
+                "failed results transaction rolls back journal and keeps memory unchanged");
+            cmd.CommandText = "DROP TRIGGER fail";
+            cmd.ExecuteNonQuery();
+            Directory.Move(root.Path, root.Path + ".away");
+            await db.ReconcileAsync(default);
+            Check(State(dir, op) == "interrupted" && db.Photos[photo.Id].Offline, "offline move remains unresolved");
+        }
+        Directory.Move(root.Path + ".away", root.Path);
+        using (var db = new Catalog(dir))
+        {
+            await db.ReconcileAsync(default);
+            Check(db.Photos[photo.Id] == move.After && File.Exists(move.After!.ReadPath), "reconnected move verified without replay");
+            var replacement = AddMarked(db, root, fixture, "lost-result");
+            db.Edit(Key(replacement), null, false);
+            db.Edit(Key(replacement), 2, null);
+            var conflict = Trash.PlanRestore(db.Photos[photo.Id]);
+            var op = db.Begin(conflict);
+            Refused(() => Trash.Execute(conflict));
+            await db.ReconcileAsync(default);
+            Check(State(dir, op) == "cancelled" && db.Photos[replacement.Id].Stars == 2 &&
+                db.Photos[photo.Id].Stars == 4, "occupied original preserves both ratings");
+            File.Move(photo.Path, photo.Path + ".away");
+            db.Finish(root, new Scan());
+            Check(db.Photos[replacement.Id].Offline, "replacement went offline");
+            var restorePlan = Trash.PlanRestore(db.Photos[photo.Id]);
+            op = db.Begin(restorePlan);
+            Trash.Execute(restorePlan);
+            db.Complete(op, restorePlan.After, "restored");
+        }
+        using (var db = new Catalog(dir))
+        {
+            Check(db.Photos.Values.Single(p => !p.Trashed && p.Path == photo.Path).Id == photo.Id &&
+                db.Snapshot()[photo.Path].Stars == 4 && Hash(photo.Path + ".away") == Hash(fixture),
+                "restored ID owns vacated path after reopening without touching displaced file");
+        }
+    }
+
+    public static async Task UndoOnce(string home, string fixture)
+    {
+        var dir = Path.Combine(home, "session");
+        var root = new Folder(Path.Combine(dir, "photos"), true);
+        var messages = new List<JsonElement>();
+        Session Start(Catalog db) => new(db, System.Windows.Threading.Dispatcher.CurrentDispatcher, () => null,
+            s => messages.Add(JsonSerializer.Deserialize<JsonElement>(s)), default);
+        async Task<JsonElement> Send(Session session, object request, string expected = "binResult")
+        {
+            messages.Clear();
+            await session.Receive(JsonSerializer.Serialize(request));
+            Check(!session.Recycling && messages.Any(m => m.GetProperty("type").GetString() == expected),
+                "session unlocked and sent " + expected);
+            return messages.Single(m => m.GetProperty("type").GetString() == expected).GetProperty("data");
+        }
+        Photo first, second;
+        string batch;
+        object undo;
+        using (var db = new Catalog(dir))
+        {
+            first = AddMarked(db, root, fixture, "one");
+            second = AddMarked(db, root, fixture, "two");
+            var failed = AddMarked(db, root, fixture, "three");
+            var session = Start(db);
+            File.SetAttributes(failed.Path, FileAttributes.ReadOnly);
+            JsonElement result;
+            try { result = await Send(session, new { action = "recycle", items = new[] { Key(first), Key(second), Key(failed) } }); }
+            finally { File.SetAttributes(failed.Path, FileAttributes.Normal); }
+            Check(result.GetProperty("count").GetInt32() == 2 && result.GetProperty("issues").GetArrayLength() == 1 &&
+                db.Photos[failed.Id].Marked, "partial recycle retains failed mark");
+            undo = new { action = "undoBatch", token = result.GetProperty("token").GetString() };
+            db.Edit(Key(failed), null, false);
+            await Send(session, new { action = "emptyBin", items = new[] { Key(first), Key(first) } }, "error");
+            await Send(session, new { action = "restore", item = Key(first) });
+            db.Edit(Key(first), null, true);
+            await Send(session, new { action = "recycle", items = new[] { Key(first) } });
+            batch = Path.GetDirectoryName(db.Photos[first.Id].ReadPath)!;
+            db.Detach(root);
+            var undone = await Send(session, undo);
+            Check(undone.GetProperty("count").GetInt32() == 1 && db.Photos[first.Id].Trashed &&
+                File.Exists(second.Path) && db.Photos[second.Id].Stars == 4, "undo skips later batch and restores detached item");
+            await Send(session, undo, "error");
+        }
+        using (var db = new Catalog(dir))
+        {
+            var session = Start(db);
+            await Send(session, undo, "error");
+            Check(File.Exists(Path.Combine(batch, "manifest.json")), "manifest exists across restart");
+            var stored = db.Photos[first.Id];
+            File.Move(stored.ReadPath, stored.ReadPath + ".aside");
+            await Send(session, new { action = "refreshBin" }, "library");
+            Check(db.BinStatus(stored) == "missing", "accessible root distinguishes missing file");
+            File.Copy(fixture, stored.ReadPath);
+            var forget = new { action = "forgetMissing", item = Key(first) };
+            await Send(session, forget);
+            Check(db.Photos.ContainsKey(first.Id) && db.BinStatus(stored) == "changed", "forget rechecks the file");
+            await Send(session, new { action = "emptyBin", items = new[] { Key(first) } });
+            Check(File.Exists(stored.ReadPath) && db.Photos.ContainsKey(first.Id), "empty cannot remove replacement");
+            File.Delete(stored.ReadPath);
+            File.Move(stored.ReadPath + ".aside", stored.ReadPath);
+            Directory.Move(root.Path, root.Path + ".away");
+            await Send(session, new { action = "refreshBin" }, "library");
+            await Send(session, forget);
+            Check(db.Photos.ContainsKey(first.Id) && db.BinStatus(stored) == "offline", "inaccessible root cannot forget record");
+            Directory.Move(root.Path + ".away", root.Path);
+            await Send(session, new { action = "purge", item = Key(first) });
+            Check(!Directory.Exists(batch) && !db.Photos.ContainsKey(first.Id), "saved receipt cleans empty batch after reopen");
+            var missing = AddMarked(db, root, fixture, "missing");
+            await Send(session, new { action = "recycle", items = new[] { Key(missing) } });
+            var path = db.Photos[missing.Id].ReadPath;
+            File.Move(path, path + ".aside");
+            await Send(session, new { action = "refreshBin" }, "library");
+            await Send(session, new { action = "forgetMissing", item = Key(missing) });
+            Check(!db.Photos.ContainsKey(missing.Id) && File.Exists(path + ".aside"), "forget removes only missing record");
+        }
+    }
 }

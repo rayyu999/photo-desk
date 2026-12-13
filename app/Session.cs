@@ -6,7 +6,7 @@ namespace PhotoDesk;
 
 // Only the native picker can supply a new path. All other commands refer to
 // known library records, never to arbitrary filesystem paths from HTML.
-internal sealed class Session(Catalog db, Dispatcher dispatcher, Func<string?> picker,
+internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<string?> picker,
                               Action<string> send, CancellationToken lifetime)
 {
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -15,9 +15,10 @@ internal sealed class Session(Catalog db, Dispatcher dispatcher, Func<string?> p
     bool choosing;
     public bool Recycling { get; private set; }
 
-    static object Show(Photo p) => new
+    object Show(Photo p) => new
     {
-        p.Id, p.Path, p.Version, p.Stars, p.Marked, p.Offline, p.Info, p.Stamp.Bytes,
+        p.Id, p.Path, p.Version, p.Stars, p.Marked, p.Trashed, p.TrashRoot, p.TrashPath, p.TrashBatch, p.TrashAt,
+        binStatus = db.BinStatus(p), offline = p.Trashed ? db.BinStatus(p) != "ok" : p.Offline, p.Info, p.Stamp.Bytes,
         file = Path.GetFileName(p.Path), directory = Path.GetDirectoryName(p.Path)
     };
 
@@ -26,7 +27,7 @@ internal sealed class Session(Catalog db, Dispatcher dispatcher, Func<string?> p
         if (!lifetime.IsCancellationRequested) send(JsonSerializer.Serialize(new { type, data }, Json));
     }
 
-    void Library() => Post("library", new { folders = db.Folders, photos = db.Photos.Values.Where(db.Active).Select(Show) });
+    void Library() => Post("library", new { folders = db.Folders, photos = db.Photos.Values.Where(p => p.Trashed || db.Active(p)).Select(Show) });
 
     async Task ScanFolders(Folder[] folders, bool imported)
     {
@@ -75,11 +76,12 @@ internal sealed class Session(Catalog db, Dispatcher dispatcher, Func<string?> p
             var m = JsonSerializer.Deserialize<JsonElement>(payload);
             var action = m.GetProperty("action").GetString();
             if (Recycling || lifetime.IsCancellationRequested) return;
+            if (refreshing) throw new InvalidOperationException("正在核对回收记录，请稍后重试");
             if (scanning != null && action is not ("stop" or "edit")) throw new InvalidOperationException("请先等待扫描完成或停止扫描");
             switch (action)
             {
                 case "ready":
-                    Library();
+                    await RefreshBin(inspectAll: false);
                     if (db.Interrupted != 0) Post("message", "上次回收中断，已停止操作，请重新核对文件。");
                     await ScanFolders(db.Folders.ToArray(), false);
                     break;
@@ -99,7 +101,11 @@ internal sealed class Session(Catalog db, Dispatcher dispatcher, Func<string?> p
                     Library();
                     await ScanFolders([root], true);
                     break;
-                case "refresh": await ScanFolders(db.Folders.ToArray(), false); break;
+                case "refreshBin": await RefreshBin(); break;
+                case "refresh":
+                    await RefreshBin();
+                    await ScanFolders(db.Folders.ToArray(), false);
+                    break;
                 case "stop": scanning?.Cancel(); break;
                 case "detach":
                     db.Detach(db.Folders.Single(f => f.Path == m.GetProperty("path").GetString()));
@@ -110,21 +116,10 @@ internal sealed class Session(Catalog db, Dispatcher dispatcher, Func<string?> p
                     db.Edit(key, m.TryGetProperty("stars", out var s) ? s.GetInt32() : null,
                         m.TryGetProperty("marked", out var mark) ? mark.GetBoolean() : null);
                     break;
-                case "recycle":
-                    var snapshot = db.Review(m.GetProperty("items").Deserialize<Ticket[]>(Json)!);
+                case "recycle" or "restore" or "undoBatch" or "purge" or "emptyBin" or "forgetMissing":
                     Recycling = true;
-                    var errors = new List<Issue>();
-                    try
-                    {
-                        foreach (var p in snapshot)
-                        {
-                            var error = await db.Recycle(p, photo => RecycleBin.Send(photo));
-                            if (error != null) errors.Add(error);
-                        }
-                    }
+                    try { await BinCommand(action, m); }
                     finally { Recycling = false; }
-                    Library();
-                    Post("recycled", new { count = snapshot.Length - errors.Count, issues = errors });
                     break;
             }
         }

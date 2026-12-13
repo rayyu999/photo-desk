@@ -80,6 +80,22 @@ internal static class Trash
         return new("purge", photo, null);
     }
 
+    internal static Photo ValidatePlan(TrashPlan plan)
+    {
+        var (action, before, after) = plan;
+        var stored = action == "trash" ? after ?? throw new IOException("缺少回收目标") : before;
+        Validate(stored);
+        var expected = action switch
+        {
+            "trash" => Move(before, stored.TrashRoot!, stored.TrashBatch!, stored.TrashAt!.Value),
+            "restore" => PlanRestore(before),
+            "purge" => PlanPurge(before),
+            _ => throw new IOException("未知回收操作")
+        };
+        if (plan != expected) throw new IOException("回收计划与记录不符");
+        return stored;
+    }
+
     public static void Execute(TrashPlan plan, ManifestReceipt? receipt = null)
     {
         using var batch = new Batch();
@@ -95,17 +111,7 @@ internal static class Trash
         public void Execute(TrashPlan plan, ManifestReceipt? receipt = null)
         {
             var (action, before, after) = plan;
-            var stored = action == "trash" ? after ?? throw new IOException("缺少回收目标") : before;
-            Validate(stored);
-            var expected = action switch
-            {
-                "trash" => Move(before, stored.TrashRoot!, stored.TrashBatch!, stored.TrashAt!.Value),
-                "restore" => PlanRestore(before),
-                "purge" => PlanPurge(before),
-                _ => throw new IOException("未知回收操作")
-            };
-            if (plan != expected) throw new IOException("回收计划与记录不符");
-
+            var stored = ValidatePlan(plan);
             var root = stored.TrashRoot!;
             LocalFile.CheckPath(root);
             using (var dirs = new Parents())

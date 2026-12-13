@@ -5,14 +5,14 @@ using Microsoft.Data.Sqlite;
 namespace PhotoDesk;
 
 internal sealed record Ticket(string Id, string Version);
-internal sealed class Catalog : IDisposable
+internal sealed partial class Catalog : IDisposable
 {
     private readonly SqliteConnection db;
     private readonly Dictionary<string, Photo> byPath = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Photo> byId = [];
     public IReadOnlyDictionary<string, Photo> Photos => byId;
     public List<Folder> Folders { get; } = [];
-    public int Interrupted { get; }
+    public int Interrupted { get; private set; }
 
     static Catalog() => SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_winsqlite3());
 
@@ -30,6 +30,9 @@ internal sealed class Catalog : IDisposable
             PRAGMA synchronous=FULL;
             CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS roots (key TEXT PRIMARY KEY, body TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS receipts (
+                root TEXT NOT NULL, batch TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(root,batch));
+            CREATE TABLE IF NOT EXISTS unresolved (op TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS journal (
                 op TEXT PRIMARY KEY, photo TEXT NOT NULL, state TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP, detail TEXT);
             """;
@@ -67,6 +70,7 @@ internal sealed class Catalog : IDisposable
         Save(suspended);
         command.CommandText = "UPDATE journal SET state='interrupted' WHERE state='pending' AND detail IS NULL";
         command.ExecuteNonQuery();
+        LoadOperations();
     }
 
     private IEnumerable<T> Load<T>(string table)
@@ -141,6 +145,7 @@ internal sealed class Catalog : IDisposable
         List<Photo> changes = [];
         foreach (var item in batch)
         {
+            if (reserved.Contains(item.Path)) continue;
             byPath.TryGetValue(item.Path, out var old);
             var same = old?.Stamp.Identity == item.Stamp.Identity;
             var unchanged = old?.Stamp == item.Stamp;
@@ -154,7 +159,7 @@ internal sealed class Catalog : IDisposable
 
     public List<Photo> Finish(Folder folder, Scan scan)
     {
-        var missing = byPath.Values.Where(p => !p.Offline && folder.Contains(p.Path) && !scan.Seen.Contains(p.Path))
+        var missing = byPath.Values.Where(p => !p.Offline && !reserved.Contains(p.Path) && folder.Contains(p.Path) && !scan.Seen.Contains(p.Path))
             .Select(p => p with { Offline = true }).ToList();
         Save(missing);
         return missing;
@@ -177,6 +182,7 @@ internal sealed class Catalog : IDisposable
     public Photo Edit(Ticket t, int? stars, bool? marked)
     {
         var old = Require(t);
+        if (reserved.Contains(old.Path)) throw new InvalidOperationException("上次操作尚未核实，请刷新图库");
         if ((stars == null) == (marked == null) || stars is < 0 or > 5 || stars != null && old.Marked)
             throw new InvalidOperationException("无效的评分或待删操作");
         if (marked != false)

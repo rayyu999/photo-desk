@@ -18,6 +18,8 @@ var home = Directory.CreateTempSubdirectory("PhotoDesk-test-").FullName;
 TrashTests.LegacyCatalog(home, fixture);
 TrashTests.RoundTrip(home, fixture);
 TrashTests.RefuseUnsafeTarget(home, fixture);
+await TrashTests.ReopenPending(home, fixture);
+await TrashTests.UndoOnce(home, fixture);
 var png = Path.Combine(Path.GetDirectoryName(fixture)!, "..", "sidebar.png");
 if (File.Exists(png))
 {
