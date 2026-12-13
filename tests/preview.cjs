@@ -32,6 +32,28 @@ try{
   console.log(width,layout);assert.deepEqual(layout.clipped,[]);
   if ([1061,1280,615,390].includes(width))await snap('studio-'+width);
  }
+ const zoom=async value=>p.locator('#size').evaluate((slider,value)=>{
+   slider.value=value;
+   slider.dispatchEvent(new Event('input',{bubbles:true}));
+   return getComputedStyle(document.querySelector('#tiles')).gridTemplateColumns.split(' ').length;
+ },value);
+ assert.equal(await zoom(43),4);
+ assert.equal(await zoom(100),3);
+ assert.equal(await zoom(125),2,'新增双列缩略图');
+ assert.equal(await zoom(150),1,'最大档每行一张');
+ assert.equal(await p.locator('#size').evaluate(el=>el.style.getPropertyValue('--fill')),'100%');
+ for(const width of [750,1280,1920,2560,1440]){
+   await p.setViewportSize({width,height:930});
+   const columns=await p.evaluate(()=>{
+     const slider=document.querySelector('#size'),tiles=document.querySelector('#tiles');
+     return Array.from({length:31},(_,i)=>{
+       slider.value=i*5;slider.dispatchEvent(new Event('input'));
+       return getComputedStyle(tiles).gridTemplateColumns.split(' ').length;
+     });
+   });
+   assert.ok(columns.every((n,i)=>i===0||n<=columns[i-1])&&columns.at(-1)===1,'缩略图逐档放大 '+width);
+ }
+ await zoom(43);
  const theme=await p.evaluate(()=>{
   const rgb=(q,k)=>getComputedStyle(document.querySelector(q))[k];
   const lum=c=>c.match(/\d+/g).slice(0,3).map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4).reduce((s,n,i)=>s+n*[.2126,.7152,.0722][i],0);

@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <AssemblyTitle>Photo Desk</AssemblyTitle>
     <Product>Photo Desk</Product>
     <ApplicationIcon>PhotoDesk.ico</ApplicationIcon>
@@ -16,7 +16,7 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
     <PackageReference Include="SQLitePCLRaw.provider.winsqlite3" Version="2.1.11" />
-    <EmbeddedResource Include="../design/index.html;../design/desk.css;../design/selection.js;ui/*" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../design/index.html;../design/desk.css;../design/selection.js;../design/thumbnail-size.js;ui/*" LogicalName="%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="DesktopTests" />
   </ItemGroup>
 </Project>

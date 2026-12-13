@@ -63,7 +63,7 @@ internal static class DesktopSmoke
                     window.Closed += (_, _) => closed.TrySetResult();
                     window.Close();
                     await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                    Photo cached;
+                    Photo cached, thumbOnly;
                     using (var db = new Catalog(home))
                     {
                         if (db.Photos.Count != 116 || db.Photos.Values.Any(p => p.Trashed || p.Marked) ||
@@ -72,11 +72,15 @@ internal static class DesktopSmoke
                             !db.Photos.Values.Any(p => Path.GetFileName(p.Path) == lastEdit && p.Stars == 2))
                             throw new Exception("Incorrect persisted state");
                         cached = db.Photos.Values.Single(p => Path.GetFileName(p.Path) == rated);
+                        thumbOnly = db.Photos.Values.Where(p => p.Stars == 0)
+                            .OrderByDescending(p => p.Info.Date)
+                            .First(p => !File.Exists(Path.Combine(PreviewCache.DirectoryFor(home), PreviewCache.Name(p,3072))));
+                        await new Assets(db,new PreviewCache(home)).Preview(thumbOnly,512);
                     }
                     VerifyFiles(photos, hashes, 116);
                     Console.WriteLine("PASS WebView2 -> SQLite persistence");
                     await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                    await OfflineRestart(home, photos, cached);
+                    await OfflineRestart(home, photos, cached, thumbOnly);
                     VerifyFiles(photos, hashes, 116);
                     Directory.Delete(testDir, true);
                     finished.TrySetResult();
@@ -111,7 +115,7 @@ internal static class DesktopSmoke
 
     // Start a new catalog, Assets instance and browser process while the entire
     // sample root is unavailable. No previous in-memory image can satisfy a hit.
-    static async Task OfflineRestart(string home, string photos, Photo cached)
+    static async Task OfflineRestart(string home, string photos, Photo cached, Photo thumbOnly)
     {
         Directory.Move(photos, photos + ".away");
         var window = new DeskWindow(home)
@@ -127,13 +131,26 @@ internal static class DesktopSmoke
             var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             core.Environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
             var responses = new HashSet<string>();
+            int misses = 0;
             core.WebResourceResponseReceived += (_, e) =>
             {
+                if (e.Request.Uri.EndsWith($"/large/{thumbOnly.Id}/{thumbOnly.Version}", StringComparison.Ordinal) &&
+                    e.Response.StatusCode == 404) misses++;
                 if (e.Request.Uri.EndsWith($"/{cached.Id}/{cached.Version}", StringComparison.Ordinal) &&
                     e.Response.StatusCode == 200 && e.Response.Headers.GetHeader("Cache-Control") == "no-store")
                     responses.Add(new Uri(e.Request.Uri).Segments[1]);
             };
             await WaitFor(core, "document.body.dataset.busy==='false' && q('.tile .state')?.textContent==='文件离线'");
+            await Evaluate(core, "hit('[data-view=none]')");
+            var small = $".tile[data-id='{thumbOnly.Id}']";
+            await WaitFor(core, $"q(\"{small} img\")?.naturalWidth>0");
+            await Evaluate(core, $"hit(\"{small}\");q('#size').value=q('#size').max;q('#size').dispatchEvent(new Event('input'))");
+            await WaitFor(core, $"q(\"{small}\")?.dataset.detail && q(\"{small} img\").currentSrc.includes('/thumb/') && " +
+                $"q(\"{small} img\").naturalWidth>0 && q(\"{small} .missing\").hidden");
+            await Evaluate(core, "q('#size').dispatchEvent(new Event('input'))");
+            await Task.Delay(350);
+            if (misses != 1) throw new Exception($"Expected one offline detail request, got {misses}");
+            await Evaluate(core, "q('#size').value=43;q('#size').dispatchEvent(new Event('input'))");
             await Evaluate(core, "q('#ratingFilter').value='3';q('#ratingFilter').dispatchEvent(new Event('change',{bubbles:true}))");
             var tile = $".tile[data-id='{cached.Id}']";
             await WaitFor(core, $"q(\"{tile} .state\")?.textContent==='文件离线' && q(\"{tile} img\")?.naturalWidth>0");
@@ -236,6 +253,24 @@ internal static class DesktopSmoke
         await Wait("document.querySelectorAll('.tile').length < 60 && document.querySelectorAll('.tile').length > 2");
         await Eval("key('ArrowRight');key('ArrowRight')");
         await Wait("q('#name').textContent==='DSC_8420.RAF' && q('.tile.selected img').naturalHeight===512");
+        await Eval("""
+            window.zoomGrid=value=>{
+              const slider=q('#size');
+              slider.value=value;
+              slider.dispatchEvent(new Event('input',{bubbles:true}));
+            };
+            zoomGrid(100);
+            window.previousMax=q('.tile.current').offsetWidth;
+            zoomGrid(150);
+            """);
+        await Wait("q('.tile.current').offsetWidth>window.previousMax && Math.abs(q('.tile.current').offsetWidth-q('#tiles').clientWidth)<=1 && " +
+                   "q('#name').textContent==='DSC_8420.RAF' && q('.tile.current img').naturalHeight===1200 && q('#size').style.getPropertyValue('--fill')==='100%'");
+        await Eval("key('ArrowRight')");
+        await Wait("q('#name').textContent==='DSC_8417.JPG' && q('.tile.current img').naturalWidth>512 && " +
+                   "q('.tile.current').getBoundingClientRect().top<q('#gridView').getBoundingClientRect().bottom && " +
+                   "q('.tile.current').getBoundingClientRect().bottom>q('#gridView').getBoundingClientRect().top");
+        await Eval("key('ArrowLeft');zoomGrid(43)");
+        await Wait("q('#name').textContent==='DSC_8420.RAF' && q('.tile.current img').naturalHeight===512");
         await Eval("key(' ');hit('#infoButton')");
         await Wait("q('#large').naturalWidth===800 && q('#large').naturalHeight===1200 && " +
                    "q('#infoPanel').textContent.includes('内嵌预览') && q('#infoPanel').textContent.includes('X-T5')");

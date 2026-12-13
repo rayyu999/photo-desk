@@ -115,7 +115,7 @@ option{color:var(--text);background:var(--surface)}
 #filterBox:has(option:not([value="-1"]):checked){background:var(--active-bg);color:var(--pressed)}
 #sizeBox{padding-left:18px;margin-left:10px;border-left:1px solid var(--line);height:24px;gap:10px;color:var(--faint)}
 #sizeBox svg:first-child{width:14px;height:14px}
-#size{appearance:none;width:clamp(78px,7vw,118px);height:4px;border-radius:4px;background:linear-gradient(to right,var(--accent) var(--fill,43%),var(--border) var(--fill,43%));margin:0}
+#size{appearance:none;width:clamp(78px,7vw,118px);height:4px;border-radius:4px;background:linear-gradient(to right,var(--accent) var(--fill,28.667%),var(--border) var(--fill,28.667%));margin:0}
 #size::-webkit-slider-thumb{appearance:none;background:var(--accent);border:2px solid white;height:15px;width:15px;border-radius:50%;box-shadow:0 1px 4px #00000040}
 #size::-moz-range-thumb{border:2px solid white;background:var(--accent);width:11px;height:11px;border-radius:50%}
 

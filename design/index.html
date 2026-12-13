@@ -91,7 +91,7 @@
         <select aria-label="排序" id="sortBy"><option value="new">拍摄时间降序</option><option value="old">拍摄时间升序</option><option value="rate">评分优先</option><option value="name">文件名升序</option></select>
         <svg class="ico drop"><use href="#down"/></svg>
       </label>
-      <label id="sizeBox" title="缩略图大小"><svg class="ico"><use href="#photo"/></svg><input type="range" id="size" min="0" max="100" value="43" aria-label="缩略图大小"><svg class="ico"><use href="#photo"/></svg></label>
+      <label id="sizeBox" title="缩略图大小"><svg class="ico"><use href="#photo"/></svg><input type="range" id="size" min="0" max="150" value="43" aria-label="缩略图大小"><svg class="ico"><use href="#photo"/></svg></label>
       <button class="danger" id="review">移入回收站</button>
     </div>
     <div id="spread" role="img" aria-label="评分分布"></div>
@@ -127,6 +127,7 @@
 </div>
 <dialog id="modal" aria-labelledby="dialogTitle"></dialog>
 <div id="toast" role="status" hidden></div>
+<script src="thumbnail-size.js"></script>
 <script src="selection.js"></script>
 <script src="desk.js"></script>
 </body>

@@ -230,18 +230,47 @@ function build(p,film) {
   }
   const img=el.querySelector('img');
   img.onerror=()=>{
+    if(img.getAttribute('src')===src(p,true)){
+      // The large preview may be missing offline. Fall back once and keep
+      // the attempt recorded so another scroll cannot start a retry loop.
+      img.src=src(p);
+      return;
+    }
     img.removeAttribute('src');
     const label=el.querySelector('.missing');
     if(label){label.hidden=false;label.textContent=p.trashed?'暂无预览':'无法读取，请刷新'}
   };
   return el;
 }
+let detailTimer;
+function sharpenVisibleTiles(box,scroll) {
+  // Wait for the slider/scroll to settle before asking the NAS for full
+  // previews. Cards in the virtual grid's overscan keep their thumbnails.
+  const viewport=scroll.getBoundingClientRect();
+  for(const node of box.children){
+    if(node.dataset.detail)continue;
+    const frame=node.querySelector('.frame').getBoundingClientRect();
+    if(frame.bottom<=viewport.top||frame.top>=viewport.bottom)continue;
+    const p=photos.get(node.dataset.id);
+    if(!p)continue;
+    // The frame crops with object-fit:cover. A portrait can need more pixels
+    // than the width of its landscape card, even on a standard DPI monitor.
+    const {width,height}=p.info, edge=Math.max(width,height);
+    const scale=Math.max(frame.width/width,frame.height/height)*devicePixelRatio;
+    if(edge<=512||edge*scale<=512)continue;
+    const img=node.querySelector('img');
+    node.dataset.detail='1';
+    img.onload=()=>{node.querySelector('.missing').hidden=true};
+    img.src=src(p,true);
+  }
+}
 function render(follow=false) {
+  clearTimeout(detailTimer);
   const box=big?$('strip'):$('tiles'), scroll=big?box:$('gridView');
   if(!rows.length||!box.clientWidth) {box.replaceChildren();return}
   const gap=innerWidth<=610?12:innerWidth<=820?14:innerWidth<=1220?16:20;
-  const unit=(innerWidth<610?155:innerWidth<=820?212:innerWidth<1060?222:253)*(.65+Number($('size').value)*.008);
-  const cols=big?1:Math.max(1,Math.min(9,Math.round((box.clientWidth+gap)/(unit+gap)),Math.floor((box.clientWidth+gap)/165)));
+  const cols=big?1:thumbnailSize.columns(box.clientWidth,gap,Math.floor((box.clientWidth+gap)/165));
+  const enlarged=!big&&thumbnailSize.enlarged;
   const width=big?84:(box.clientWidth-(cols-1)*gap)/cols;
   const step=big?94:width*2/3+36+gap;
   const at=rows.findIndex(p=>p.id===selected);
@@ -250,6 +279,7 @@ function render(follow=false) {
   if(follow&&at>=0){
     const position=Math.floor(at/cols)*step;
     if(big)scroll.scrollLeft=position+47-box.clientWidth/2;
+    else if(enlarged&&step+24>scroll.clientHeight)scroll.scrollTop=position+(step+24-scroll.clientHeight)/2;
     else if(position<scroll.scrollTop)scroll.scrollTop=position;
     else if(position+step+24>scroll.scrollTop+scroll.clientHeight)scroll.scrollTop=position+step+24-scroll.clientHeight;
   }
@@ -260,7 +290,7 @@ function render(follow=false) {
   for(let i=from;i<to;i++){
     const p=rows[i];
     let node=old.get(p.id);
-    if(!node||node.dataset.stamp!==stamp(p)){
+    if(!node||node.dataset.stamp!==stamp(p)||!enlarged&&node.dataset.detail){
       node?.remove();node=build(p,big);box.append(node);
     }else if(+node.dataset.stars!==p.stars){
       node.dataset.stars=p.stars;
@@ -273,6 +303,7 @@ function render(follow=false) {
     old.delete(p.id);
   }
   old.forEach(node=>node.remove());
+  if(enlarged)detailTimer=setTimeout(()=>sharpenVisibleTiles(box,scroll),140);
 }
 function info(p){
   const meta=p.info;
@@ -323,7 +354,6 @@ function lightbox(p) {
 }
 function update(follow=true) {
   $('infoPanel').hidden=!infoVisible;$('infoButton').setAttribute('aria-pressed',infoVisible);
-  $('size').style.setProperty('--fill',$('size').value+'%');
   const p=current(), items=selection.items(rows,p);
   const rating=selection.footer(items);
   if(inTrash())$('review').textContent=(selection.many?'回收所选':'全部移入回收站')+' ('+(selection.many?items.length:rows.length)+')';
@@ -647,7 +677,7 @@ $('ratingFilter').onchange=e=>{filterByRating(e.target.value);e.target.blur()};
 $('cancelSelection').onclick=cancelSelection;
 $('gridView').onclick=e=>{if(selection.many&&!e.target.closest('[data-id]'))cancelSelection()};
 $('sortBy').onchange=e=>{sort=e.target.value;e.target.blur();reorder()};
-$('size').oninput=()=>{$('size').style.setProperty('--fill',$('size').value+'%');render(true)};
+$('size').oninput=()=>render(true);
 $('size').onchange=e=>e.target.blur();
 $('tiles').onclick=$('strip').onclick=e=>{
   const b=e.target.closest('[data-id]');if(!b)return;
