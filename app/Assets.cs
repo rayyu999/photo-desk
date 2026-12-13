@@ -72,6 +72,15 @@ internal sealed class Assets
             ct.ThrowIfCancellationRequested();
             if (disk.IsRemoved(photo.Id)) throw new FileNotFoundException();
         }
+        void CheckSource()
+        {
+            Check();
+            // Refresh can reconnect or move the same version while this shared
+            // request waits for disk I/O or a decoder. Never switch versions.
+            if (catalog.Photos.TryGetValue(photo.Id, out var current) && current.Version == photo.Version)
+                photo = current;
+            if (catalog.Offline(photo)) throw new FileNotFoundException();
+        }
         Check();
         if (cache.TryGetValue(key, out var hit)) return hit;
         if (loading.TryGetValue(key, out var pending)) return await pending;
@@ -81,16 +90,13 @@ internal sealed class Assets
             var bytes = await disk.ReadAsync(photo, edge);
             if (bytes == null)
             {
-                // Cache misses for known offline rows must never queue SMB
-                // reads ahead of local photos. A scan can also finish mid-wait.
-                if (catalog.Offline(photo)) throw new FileNotFoundException();
+                // Do not queue known offline sources ahead of local photos.
+                CheckSource();
                 var gate = edge == 512 ? thumbs : full;
                 await gate.WaitAsync(ct);
                 try
                 {
-                    Check();
-                    if (catalog.Photos.TryGetValue(photo.Id, out var current) && catalog.Offline(current))
-                        throw new FileNotFoundException();
+                    CheckSource();
                     bytes = await Task.Run(() => decode(photo, edge), ct);
                 }
                 finally { gate.Release(); }

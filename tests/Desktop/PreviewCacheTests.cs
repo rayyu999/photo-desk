@@ -141,10 +141,15 @@ internal static class PreviewCacheTests
         db.Finish(db.Folders.Single(), new Scan());
         await Miss(512);
         await Miss(3072);
+        var offlineRequest = db.RequirePreview(key);
         File.Move(original.Path + ".away", original.Path);
         var online = db.Merge([Scan.Read(original.Path, original)]).Single();
+        // A request that started offline can still be awaiting disk I/O
+        // when the same version comes back. Both callers share its result.
+        var resumed = await assets.Preview(offlineRequest, 512);
         var thumb = await assets.Preview(online, 512);
-        Check(online.Version == key.Version && calls == 1, "scan enables the same thumbnail after reconnect");
+        Check(offlineRequest.Offline && online.Version == key.Version && calls == 1 && thumb.SequenceEqual(resumed),
+            "same-version reconnect uses the latest status for an offline preview request");
 
         var move = Trash.Plan(db.Edit(key, null, true), db.Folders, Trash.NewBatch());
         var op = db.Begin(move);
