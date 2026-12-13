@@ -5,7 +5,7 @@ using PhotoDesk;
 
 internal static class RafPreviewTests
 {
-    const int HeaderSize = 124;
+    const int HeaderSize = 108;
 
     static void Check(bool condition, string what)
     {
@@ -52,6 +52,7 @@ internal static class RafPreviewTests
         long position;
         public long TotalRead { get; private set; }
         public long MaxEnd { get; private set; }
+        public int Repositions { get; private set; }
 
         public override bool CanRead => true;
         public override bool CanSeek => true;
@@ -63,6 +64,7 @@ internal static class RafPreviewTests
             set
             {
                 if (value < 0) throw new IOException("negative position");
+                Repositions++;
                 position = value;
             }
         }
@@ -183,6 +185,7 @@ internal static class RafPreviewTests
             read += n;
         }
         Check(read == jpeg.Length && copy.SequenceEqual(jpeg), "slice streams the exact JPEG in chunks");
+        Check(source.Repositions == 1, "sequential JPEG reads do not repeatedly seek the same source");
         Check(slice.Position == jpeg.Length && slice.Read(copy, 0, copy.Length) == 0,
               "slice returns EOF without touching the source beyond its bounds");
         Check(source.Position == Offset + jpeg.Length, "slice never leaves the source outside its range");

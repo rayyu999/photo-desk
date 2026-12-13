@@ -73,14 +73,13 @@ internal sealed class PreviewSlice : Stream
 
     int ReadCore(Span<byte> buffer)
     {
-        ObjectDisposedException.ThrowIf(disposed, this);
-        long remaining = length - position;
-        int count = (int)Math.Min(buffer.Length, remaining);
-        if (count <= 0) return 0;
-
         lock (gate)
         {
-            source.Position = offset + position;
+            ObjectDisposedException.ThrowIf(disposed, this);
+            int count = (int)Math.Min(buffer.Length, length - position);
+            if (count <= 0) return 0;
+            long start = offset + position;
+            if (source.Position != start) source.Position = start;
             int read = source.Read(buffer[..count]);
             position += read;
             return read;
@@ -88,6 +87,11 @@ internal sealed class PreviewSlice : Stream
     }
 
     public override long Seek(long offset, SeekOrigin origin)
+    {
+        lock (gate) return SeekCore(offset, origin);
+    }
+
+    long SeekCore(long offset, SeekOrigin origin)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         long target;

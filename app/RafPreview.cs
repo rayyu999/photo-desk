@@ -8,7 +8,9 @@ namespace PhotoDesk;
 // The header is documented at https://libopenraw.pages.freedesktop.org/formats/raf/.
 internal static class RafPreview
 {
-    const int HeaderSize = 124;
+    // The directory ends after the CFA length. Extra fields before the JPEG
+    // are optional, so let the offset in the file decide where it starts.
+    const int HeaderSize = 108;
     const int CameraOffset = 28;
     const int CameraLength = 32;
     const int JpegOffset = 84;
