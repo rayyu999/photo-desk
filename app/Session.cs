@@ -30,7 +30,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
     object Show(Photo p) => new
     {
         p.Id, p.Path, p.Version, p.Stars, p.Marked, p.Trashed, p.TrashRoot, p.TrashPath, p.TrashBatch, p.TrashAt,
-        binStatus = db.BinStatus(p), offline = p.Trashed ? db.BinStatus(p) != "ok" : p.Offline, p.Info, p.Stamp.Bytes,
+        binStatus = db.BinStatus(p), offline = db.Offline(p), p.Info, p.Stamp.Bytes,
         file = Path.GetFileName(p.Path), directory = Path.GetDirectoryName(p.Path)
     };
 

@@ -81,11 +81,16 @@ internal sealed class Assets
             var bytes = await disk.ReadAsync(photo, edge);
             if (bytes == null)
             {
+                // Cache misses for known offline rows must never queue SMB
+                // reads ahead of local photos. A scan can also finish mid-wait.
+                if (catalog.Offline(photo)) throw new FileNotFoundException();
                 var gate = edge == 512 ? thumbs : full;
                 await gate.WaitAsync(ct);
                 try
                 {
                     Check();
+                    if (catalog.Photos.TryGetValue(photo.Id, out var current) && catalog.Offline(current))
+                        throw new FileNotFoundException();
                     bytes = await Task.Run(() => decode(photo, edge), ct);
                 }
                 finally { gate.Release(); }

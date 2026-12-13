@@ -15,9 +15,9 @@ const src = (p, large=false) => '/'+(large?'large':'thumb')+'/'+p.id+'/'+p.versi
 // Previews are always requested, even for offline rows, so a local cache can
 // answer later. A failed request is never repeated for the same node.
 const image = (p, extra='') => '<img alt="" '+extra+' src="'+src(p)+'">';
-const photos = new Map(), history = [], preloaded = new Map();
+const photos = new Map(), preloaded = new Map();
 const pendingEdits = new Map();
-let editSequence=0;
+let history=[], editSequence=0;
 const albums = {all:'全部照片',none:'未评分',good:'四星及以上',trash:'待删除',bin:'回收站'};
 const icons = {all:'library',none:'unrated',good:'star',trash:'trash',bin:'bin'};
 const states = {ok:'回收站',missing:'文件缺失',offline:'离线',changed:'文件已变化',unverified:'无法核实'};
@@ -42,6 +42,7 @@ const statusText = p => p.trashed ? (states[p.binStatus]||states.unverified) : (
 // Only rows that need attention carry a badge on the tile.
 const badgeText = p => p.trashed ? (p.binStatus==='ok'?'':statusText(p)) : (p.offline?'文件离线':'');
 const usable = p => !p.trashed || p.binStatus==='ok';
+const canEdit = (p,field,value) => !p.trashed&&(!p.offline||field==='marked'&&value===false);
 const fmtTime = iso => { const d=new Date(iso); return isNaN(d)?String(iso??'—')
     : d.getFullYear()+'.'+pad(d.getMonth()+1)+'.'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes()); };
 
@@ -338,7 +339,7 @@ function update(follow=true) {
   $('mark').classList.toggle('restore',back);
   $('mark').innerHTML=back?icon('restore')+'<span>恢复照片</span>':icon('trash')+'<span>标为待删除</span><kbd>Delete</kbd>';
   $('mark').title=back?'恢复照片':'标为待删除';
-  $('mark').disabled=bin?busy()||!usable(p):locked()||p.offline;
+  $('mark').disabled=bin?busy()||!usable(p):locked()||!canEdit(p,'marked',!inTrash());
   $('purge').hidden=!bin;$('purge').disabled=busy()||!usable(p);
   $('forget').hidden=!(bin&&p.binStatus==='missing');$('forget').disabled=busy();
   if(infoVisible && detailsKey!==stamp(p)){
@@ -381,6 +382,12 @@ function mergePhoto(p) {
   }
   photos.set(p.id,p);
 }
+function pruneHistory() {
+  history=history.filter(h=>{
+    const p=photos.get(h.id);
+    return p&&!p.trashed&&p.version===h.version;
+  });
+}
 function editResult({editId,error,photo}) {
   const command=pendingEdits.get(editId);
   pendingEdits.delete(editId);
@@ -399,14 +406,14 @@ function editResult({editId,error,photo}) {
     history.sort((a,b)=>a.editId-b.editId);
   }
   if(photo)mergePhoto(photo);else photos.delete(entry.id);
+  pruneHistory();
   draw(false,false);
   dialog('操作未完成','<p class="path">'+esc(error)+'</p><p>请检查目录并刷新图库。</p>');
 }
 function edit(field,value) {
   const p=current();
-  if(!p||p.trashed)return;
+  if(!p||!canEdit(p,field,value))return;
   if(locked())return message('正在核对回收站，请稍后');
-  if(p.offline&&value!==false)return;
   if(p[field]===value){if(field==='stars'&&auto)step(1);return}
   lockOrder();
   const next=rows[rows.findIndex(q=>q.id===selected)+1];
@@ -422,9 +429,11 @@ function undo() {
   const h=history.pop();
   if(!h)return message('没有可撤销的操作');
   const p=photos.get(h.id);
-  if(p?.version!==h.version||p.offline)return message('照片已变化或离线，无法撤销');
+  if(!p||p.version!==h.version||!canEdit(p,h.field,h.value))return message('照片已变化或离线，无法撤销');
   submitEdit(p,h.field,h.value,h);
   album=h.album;filter=h.filter;big=h.big;selected=p.id;
+  const root=folder();
+  if(!albums[album]&&(!root||!belongs(p,root)))album='all';
   draw();message('已撤销 · '+p.file);
 }
 function undoBatch() {
@@ -488,15 +497,16 @@ function purgeDialog(){
 function emptyDialog(){
   if(!inBin()||!rows.length||busy())return;
   const target=rows.map(key);
+  const keep=rows.filter(p=>!usable(p)).map(p=>p.id);
   const total=rows.reduce((sum,p)=>sum+p.bytes,0);
   const batches=new Set(rows.map(p=>p.trashBatch)).size;
   dialog('清空回收站？','<div class="stats"><div><b>'+rows.length+'</b><span>张照片</span></div><div><b>'+mb(total).split(' ')[0]+
     '</b><span>MB 合计</span></div><div><b>'+batches+'</b><span>个批次</span></div></div>'+
     '<p class="warn">'+icon('info')+'永久删除，不进入 Windows 回收站，无法恢复。</p>'+
-    '<p>将删除回收站中的全部 '+rows.length+' 个文件。文件缺失、已变化或无法核实的条目会保留并说明原因。</p><div class="reviewList">'+
+    '<p>将核对并删除其中 '+(target.length-keep.length)+' 个文件。文件缺失、已变化或无法核实的条目会保留并说明原因。</p><div class="reviewList">'+
     rows.map(p=>'<div class="reviewItem">'+image(p,'loading="lazy"')+'<div><b>'+esc(p.file)+'</b><small>'+esc(p.trashPath||p.path)+'</small></div><span class="size">'+
       (usable(p)?mb(p.bytes):statusText(p))+'</span></div>').join('')+'</div>',
-    '清空回收站',()=>{lock('正在彻底删除…');send('emptyBin',{items:target});},true);
+    '清空回收站',()=>{lock('正在彻底删除…');send('emptyBin',{items:target,keep});},true);
   wireImages($('modal'));
 }
 function forgetDialog(){
@@ -520,11 +530,13 @@ chrome.webview.addEventListener('message',({data:{type,data}})=>{
   switch(type) {
     case 'library':
       photos.clear();
-      for(let i=history.length-1;i>=0;i--)if(!pendingEdits.has(history[i].editId))history.splice(i,1);
       setFolders(data.folders);data.photos.forEach(mergePhoto);
+      pruneHistory();
       if(refreshing){
         refreshing=false;$('toast').hidden=true;
         // A reconnect can leave the version unchanged. Retry once on explicit refresh.
+        document.querySelectorAll('#tiles img:not([src]),#strip img:not([src])')
+          .forEach(img=>img.closest('[data-id]').remove());
         if(!$('largeError').hidden)focusedKey='';
       }
       draw();break;
@@ -542,7 +554,7 @@ chrome.webview.addEventListener('message',({data:{type,data}})=>{
     case 'batch':
       data.photos.forEach(mergePhoto);
       if(data.count!=null)$('progress').textContent='扫描中 · 已找到 '+data.count+' 张 · 跳过 '+(data.skipped+data.unsupported)+' 项';
-      if(data.photos.length)draw(false,false);
+      if(data.photos.length){pruneHistory();draw(false,false)}
       break;
     case 'done':
       scanning=false;importing=false;refreshing=false;issues=data.issues;
@@ -555,11 +567,15 @@ chrome.webview.addEventListener('message',({data:{type,data}})=>{
       break;
     case 'binResult': {
       unlock();$('toast').hidden=true;undoToken=null;draw();
-      const action=data?.action, count=data?.count??0, list=data?.issues??[], token=data?.token??null;
+      const {action,count=0,issues:list=[],warnings=[],token=null}=data;
+      if(count)history.length=0;
       const label={recycle:'已移入回收站',restore:'已恢复',purge:'已彻底删除',emptyBin:'已彻底删除',undoBatch:'已撤销',forgetMissing:'已移除记录'}[action]||'已完成';
       const summary=label+' '+count+' 张';
       const undoable=action==='recycle'&&!!token;
-      if(list.length)dialog(summary+'，跳过 '+list.length+' 项',issueBody(list),null,null,false,()=>{if(undoable)message(summary,true,token)});
+      if(list.length||warnings.length){
+        const title=summary+(list.length?'，跳过 '+list.length+' 项':'')+(warnings.length?'，警告 '+warnings.length+' 项':'');
+        dialog(title,issueBody([...list,...warnings]),null,null,false,()=>{if(undoable)message(summary,true,token)});
+      }
       else if(action==='restore')message('已恢复 · '+restoreName);
       else if(action==='forgetMissing')message('已移除记录');
       else message(summary,undoable,undoable?token:null);

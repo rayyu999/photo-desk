@@ -35,6 +35,7 @@ internal sealed class LiveCopies : IDisposable
     readonly Dictionary<string, DirectoryId> created = [];
     readonly Dictionary<string, (string Identity, byte[] Digest)> copies = [];
     readonly byte[] nonce = RandomNumberGenerator.GetBytes(32);
+    readonly string markerIdentity;
     public string Root { get; }
     public string Marker => Path.Combine(Root, ".owner");
 
@@ -60,8 +61,11 @@ internal sealed class LiveCopies : IDisposable
             Exclusive(Root);
             Console.WriteLine($"Isolated child .\\{name}");
             created.Add(Root, Identify(boundary.Pin(Root)));
-            using var file = new FileStream(Marker, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using var file = new FileStream(Marker, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
             file.Write(nonce);
+            file.Flush();
+            markerIdentity = LocalFile.Inspect(file.SafeFileHandle, Marker).Identity;
+            if (markerIdentity.Length == 0) throw new IOException("Sentinel ID required");
         }
         catch { Dispose(); throw; }
     }
@@ -74,7 +78,8 @@ internal sealed class LiveCopies : IDisposable
         try
         {
             var bytes = new byte[nonce.Length];
-            if (LocalFile.Inspect(file, Marker).Bytes != bytes.Length ||
+            var stamp = LocalFile.Inspect(file, Marker);
+            if (stamp.Identity != markerIdentity || stamp.Bytes != bytes.Length ||
                 RandomAccess.Read(file, bytes, 0) != bytes.Length || !bytes.SequenceEqual(nonce))
                 throw new IOException("Sentinel changed");
             return file;

@@ -465,6 +465,11 @@ internal static class TrashTests
             undo = new { action = "undoBatch", token = result.GetProperty("token").GetString() };
             db.Edit(Key(failed), null, false);
             await Send(session, new { action = "emptyBin", items = new[] { Key(first), Key(first) } }, "error");
+            var keep = new[] { second.Id };
+            await Send(session, new { action = "emptyBin", items = new[] { Key(first) }, keep }, "error");
+            await Send(session, new { action = "emptyBin", items = new[] { Key(first), new Ticket(second.Id, "stale") }, keep }, "error");
+            Check(File.Exists(db.Photos[first.Id].ReadPath) && File.Exists(db.Photos[second.Id].ReadPath),
+                "omitted or stale retained row invalidates the entire empty-bin review");
             await Send(session, new { action = "restore", item = Key(first) });
             db.Edit(Key(first), null, true);
             await Send(session, new { action = "recycle", items = new[] { Key(first) } });
@@ -484,6 +489,13 @@ internal static class TrashTests
             File.Move(stored.ReadPath, stored.ReadPath + ".aside");
             await Send(session, new { action = "refreshBin" }, "library");
             Check(db.BinStatus(stored) == "missing", "accessible root distinguishes missing file");
+            var empty = new { action = "emptyBin", items = new[] { Key(first) } };
+            File.Move(stored.ReadPath + ".aside", stored.ReadPath);
+            var skipped = await Send(session, empty);
+            Check(skipped.GetProperty("count").GetInt32() == 0 && skipped.GetProperty("issues").GetArrayLength() == 1 &&
+                File.Exists(stored.ReadPath) && db.BinStatus(stored) == "missing",
+                "empty keeps the original that returned after being reviewed as missing");
+            File.Move(stored.ReadPath, stored.ReadPath + ".aside");
             File.Copy(fixture, stored.ReadPath);
             var forget = new { action = "forgetMissing", item = Key(first) };
             await Send(session, forget);
@@ -498,6 +510,11 @@ internal static class TrashTests
             Check(db.Photos.ContainsKey(first.Id) && db.BinStatus(stored) == "offline", "inaccessible root cannot forget record");
             Directory.Move(root.Path + ".away", root.Path);
             await Send(session, new { action = "purge", item = Key(first) });
+            Check(File.Exists(stored.ReadPath) && db.BinStatus(stored) == "offline", "purge requires refresh after reconnect");
+            await Send(session, new { action = "refreshBin" }, "library");
+            await Send(session, new { action = "emptyBin", items = new[] { Key(first) }, keep = new[] { first.Id } });
+            Check(File.Exists(stored.ReadPath) && db.BinStatus(stored) == "ok", "a reviewed exclusion can only narrow the selection");
+            await Send(session, empty);
             Check(!Directory.Exists(batch) && !db.Photos.ContainsKey(first.Id), "saved receipt cleans empty batch after reopen");
             var missing = AddMarked(db, root, fixture, "missing");
             await Send(session, new { action = "recycle", items = new[] { Key(missing) } });
@@ -506,6 +523,20 @@ internal static class TrashTests
             await Send(session, new { action = "refreshBin" }, "library");
             await Send(session, new { action = "forgetMissing", item = Key(missing) });
             Check(!db.Photos.ContainsKey(missing.Id) && File.Exists(path + ".aside"), "forget removes only missing record");
+
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+                { DataSource = Path.Combine(dir, "photos.db"), Pooling = false }.ToString());
+            connection.Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "CREATE TRIGGER fail BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT,'test'); END";
+            cmd.ExecuteNonQuery();
+            var warn = AddMarked(db, root, fixture, "receipt");
+            var report = await Send(session, new { action = "recycle", items = new[] { Key(warn) } });
+            Check(report.GetProperty("count").GetInt32() == 1 && report.GetProperty("issues").GetArrayLength() == 0 &&
+                report.GetProperty("warnings").GetArrayLength() == 1 && db.Photos[warn.Id].Trashed,
+                "receipt failure reports one warning and no skipped photos");
+            await Send(session, new { action = "undoBatch", token = report.GetProperty("token").GetString() });
+            Check(File.Exists(warn.Path), "a warning does not prevent batch undo");
         }
     }
 }

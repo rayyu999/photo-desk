@@ -187,7 +187,7 @@ internal sealed partial class Catalog : IDisposable
     }
 
     // Previews may be requested for any known record, including trash rows whose
-    // folder was detached. Availability is decided by the decoder, not here.
+    // folder was detached. Cached previews are available even when offline.
     public Photo RequirePreview(Ticket ticket)
     {
         if (!byId.TryGetValue(ticket.Id, out var photo) || photo.Version != ticket.Version ||
@@ -195,6 +195,8 @@ internal sealed partial class Catalog : IDisposable
             throw new InvalidOperationException("照片已变化，请刷新图库后重试");
         return photo;
     }
+
+    public bool Offline(Photo p) => p.Trashed ? BinStatus(p) != "ok" : p.Offline;
 
     Photo CheckEdit(Ticket t, int? stars, bool? marked)
     {

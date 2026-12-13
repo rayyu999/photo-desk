@@ -116,6 +116,52 @@ internal static class PreviewCacheTests
         finally { Directory.Delete(junction); }
     }
 
+    public static async Task OfflineMiss(string home, string fixture)
+    {
+        var dir = Path.Combine(home, "offline-miss");
+        using var db = new Catalog(dir);
+        var original = Add(db, dir, fixture);
+        var key = new Ticket(original.Id, original.Version);
+        var cache = new PreviewCache(dir);
+        int calls = 0;
+        var assets = new Assets(db, cache, (photo, edge) =>
+        {
+            Interlocked.Increment(ref calls);
+            return Imaging.Decode(photo, edge);
+        });
+        async Task Miss(int edge)
+        {
+            int before = calls;
+            try { await assets.Preview(db.RequirePreview(key), edge); throw new Exception("Unexpected preview"); }
+            catch (FileNotFoundException) { }
+            Check(calls == before, $"offline {edge} cache miss avoids the decoder");
+        }
+
+        File.Move(original.Path, original.Path + ".away");
+        db.Finish(db.Folders.Single(), new Scan());
+        await Miss(512);
+        await Miss(3072);
+        File.Move(original.Path + ".away", original.Path);
+        var online = db.Merge([Scan.Read(original.Path, original)]).Single();
+        var thumb = await assets.Preview(online, 512);
+        Check(online.Version == key.Version && calls == 1, "scan enables the same thumbnail after reconnect");
+
+        var move = Trash.Plan(db.Edit(key, null, true), db.Folders, Trash.NewBatch());
+        var op = db.Begin(move);
+        Trash.Execute(move);
+        var stored = move.After!;
+        db.Complete(op, stored, "trashed");
+        File.Move(stored.ReadPath, stored.ReadPath + ".away");
+        await db.RefreshTrashAsync(default);
+        Check(!stored.Offline && db.BinStatus(stored) == "missing" &&
+            (await assets.Preview(stored, 512)).SequenceEqual(thumb) &&
+            (await new Assets(db, cache).Preview(stored, 512)).SequenceEqual(thumb), "missing bin row retains both cache hits");
+        await Miss(3072);
+        File.Move(stored.ReadPath + ".away", stored.ReadPath);
+        await db.RefreshTrashAsync(default);
+        Check((await assets.Preview(stored, 3072)).Length > 0 && calls == 2, "bin refresh enables a new decode");
+    }
+
     public static async Task CacheScope(string home, string fixture)
     {
         var store = Path.Combine(home, "preview-scope");

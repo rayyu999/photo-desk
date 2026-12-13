@@ -254,6 +254,78 @@ internal static class DesktopSmoke
         await Refresh();
         await Wait("q('[data-view=trash] .qty').textContent==='0' && q('#name').textContent==='DSC_8426.JPG'");
 
+        // Both read-only refresh paths must preserve a committed edit.
+        await Eval("key('4')");
+        await Refresh();
+        if (await Eval("key('z',true);return !q('#rating .lit')") != "true")
+            throw new Exception("F5 lost a rating undo");
+        await Eval("key('5');hit('[data-view=bin]')");
+        await Wait("document.body.dataset.busy==='false' && q('#empty strong').textContent==='回收站是空的'");
+        await Eval("hit('[data-view=all]');key('z',true)");
+        await Wait("!q('#rating .lit') && q('#toast').textContent.includes('已撤销')");
+
+        // Mark both before moving the copies. Undo and the restore button
+        // can each clear a mark offline, but cannot rate or re-mark them.
+        var other = Path.Combine(photos, "DSC_8423.JPG");
+        await Eval("key('Delete');key('Delete');hit('[data-view=trash]')");
+        await Refresh();
+        File.Move(unavailable, unavailable + ".aside");
+        File.Move(other, other + ".aside");
+        try
+        {
+            await Refresh();
+            await Wait("document.querySelectorAll('.tile .state').length===2 && !q('#mark').disabled");
+            await Eval("key('z',true)");
+            await Wait("q('[data-view=trash] .qty').textContent==='1' && q('#name').textContent==='DSC_8423.JPG' && " +
+                       "q('#mark').disabled && !q('#rating button:enabled')");
+            await Eval("hit('[data-view=trash]');hit('#mark')");
+            await Refresh();
+            await Wait("q('[data-view=trash] .qty').textContent==='0' && !q('#modal').open");
+            await Eval("hit('.manage');hit('#accept')");
+            await Wait("!q('#folderList .dir') && q('#startImport')");
+            await Eval("key('z',true)");
+            await Wait("q('#toast').textContent==='没有可撤销的操作'");
+        }
+        finally
+        {
+            File.Move(unavailable + ".aside", unavailable);
+            File.Move(other + ".aside", other);
+        }
+        await Eval("hit('#startImport')");
+        await Wait("q('#modal').open && q('#recursive')?.checked");
+        await Eval("hit('#accept')");
+        await Wait("document.body.dataset.busy==='false' && q('#amount').textContent==='120 张' && !q('.tile .state')");
+        await Eval("hit('[data-view=all]')");
+
+        // A replaced file must neither receive an undo nor block an older
+        // edit on a different, unchanged photo.
+        await Eval("key('5');key('ArrowRight');key('4')");
+        await Refresh();
+        var beforeSwap = Path.Combine(Path.GetDirectoryName(photos)!, "before-swap.jpg");
+        File.Move(other, beforeSwap);
+        File.Copy(beforeSwap, other);
+        await Refresh();
+        await Eval("key('z',true)");
+        await Wait("q('#name').textContent==='DSC_8426.JPG' && !q('#rating .lit') && q('#left').textContent==='未评 120'");
+
+        // Force the same image error callback in each virtualized view.
+        // F5 should retry just the failed nodes despite unchanged stamps.
+        await Eval("""
+            window.gridOk=q('.tile:not(.selected)');
+            q('.tile.selected img').dispatchEvent(new Event('error'));
+            key(' ');
+            """);
+        await Wait("q('#strip .selected img')?.naturalWidth>0");
+        await Eval("""
+            window.filmOk=q('#strip button:not(.selected)');
+            q('#strip .selected img').dispatchEvent(new Event('error'));
+            """);
+        await Wait("!q('.tile.selected img[src]') && !q('#strip .selected img[src]')");
+        await Refresh();
+        await Wait("q('#strip .selected img')?.naturalWidth>0 && window.filmOk.isConnected");
+        await Eval("key('Escape')");
+        await Wait("q('.tile.selected img')?.naturalWidth>0 && q('.tile.selected .missing').hidden && window.gridOk.isConnected");
+
         // One rejected edit must not overwrite later optimistic edits or erase their undo entries.
         File.Move(unavailable, unavailable + ".aside");
         try
@@ -346,6 +418,8 @@ internal static class DesktopSmoke
         await Eval("hit('#undo')");
         await Wait("document.body.dataset.busy==='false' && q('#toast').innerText.includes('已撤销 2 张') && q('[data-view=bin] .qty').textContent==='0'");
         foreach (var item in batch) ExpectAt(item, "undone photo is not back at its original path");
+        await Eval("key('z',true)");
+        await Wait("q('#toast').textContent==='没有可撤销的操作' && q('[data-view=trash] .qty').textContent==='0'");
 
         // 3. Purge one photo. Cancel, Esc and a view switch must never delete.
         await MarkOne();
@@ -406,8 +480,19 @@ internal static class DesktopSmoke
         await Eval("hit('#review')");
         await Wait("q('#modal').open && document.activeElement.id==='cancel' && document.querySelectorAll('.reviewItem').length===2 && q('#modal').innerText.includes('永久删除，不进入 Windows 回收站，无法恢复')");
         await Shot("empty-bin");
+        var returning = await Text("q('.reviewItem small').textContent");
         await Eval("hit('#cancel')");
         await Wait("!q('#modal').open && q('[data-view=bin] .qty').textContent==='2'");
+        File.Move(returning, returning + ".aside");
+        await Refresh();
+        await Eval("hit('#review')");
+        await Wait("document.activeElement.id==='cancel' && q('#modal').innerText.includes('文件缺失') && q('#modal').innerText.includes('其中 1 个文件')");
+        File.Move(returning + ".aside", returning);
+        await Eval("hit('#accept')");
+        await Wait("q('#modal').open && q('#dialogTitle').textContent==='已彻底删除 1 张，跳过 1 项' && q('[data-view=bin] .qty').textContent==='1'");
+        ExpectAt(returning, "empty deleted a file that returned after review");
+        await Eval("hit('#accept')");
+        await Refresh();
         await Eval("hit('#review')");
         await Wait("document.activeElement.id==='cancel'");
         await Eval("hit('#accept')");
@@ -549,6 +634,11 @@ internal static class DesktopSmoke
         await Wait("q('#stop').hidden && !q('#resort').hidden");
         await Eval("hit('#resort')");
         await Wait("q('#resort').hidden && q('.tile.selected').offsetLeft>0 && q('#name').textContent==='offline.jpg'");
+        Post("binResult", new { action = "recycle", count = 2, token = "example", issues = Array.Empty<object>(),
+            warnings = new[] { new { path = unc, reason = "回收清单写入失败" } } });
+        await Wait("q('#modal').open && q('#dialogTitle').textContent==='已移入回收站 2 张，警告 1 项' && q('.issueList').textContent.includes('回收清单写入失败')");
+        await Eval("hit('#accept')");
+        await Wait("!q('#toast').hidden && q('#undo') && q('#toast').textContent.includes('已移入回收站 2 张')");
         await Refresh();
         await Wait("q('#amount').textContent==='116 张' && Array.from(document.querySelectorAll('.tile img')).every(im=>im.naturalWidth>0)");
 

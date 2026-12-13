@@ -21,8 +21,10 @@ internal static partial class NetworkTests
 
     public static Task LiveCopyTest(string fixture) => ExerciseCopies(fixture, null, null);
 
-    static Task ExerciseCopies(string fixture, string? unc, string? mapped) =>
-        WithCopies(unc, async (tree, home) =>
+    static async Task ExerciseCopies(string fixture, string? unc, string? mapped)
+    {
+        using var tree = CreateCopies(unc);
+        await WithCopies(tree, async home =>
         {
             var sample = File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(fixture)!, "p22.jpg"));
             var other = File.ReadAllBytes(fixture);
@@ -31,17 +33,22 @@ internal static partial class NetworkTests
             await Browse(tree, Path.Combine(home, "browse"), sample, mapped);
             await Mixed(tree, home, sample, other);
         });
+    }
 
-    static async Task WithCopies(string? unc, Func<LiveCopies, string, Task> exercise)
+    static LiveCopies CreateCopies(string? unc)
     {
         if (LocalFile.IsNetwork(Path.GetTempPath())) throw new IOException("Local temporary directory required");
+        return new LiveCopies(unc ?? Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+    }
+
+    static async Task WithCopies(LiveCopies tree, Func<string, Task> exercise)
+    {
         var home = Directory.CreateTempSubdirectory("PhotoDesk-copy-");
         try
         {
             // Even locally the protected child must survive failure and the
             // unconditional deletion of the private SQLite/cache directory.
-            using var tree = new LiveCopies(unc ?? Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
-            using (tree.Guard()) await exercise(tree, home.FullName);
+            using (tree.Guard()) await exercise(home.FullName);
             tree.Cleanup();
         }
         finally { home.Delete(recursive: true); } // Only this local, private DB and local samples.

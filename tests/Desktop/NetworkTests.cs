@@ -15,6 +15,14 @@ internal static partial class NetworkTests
         var other = Path.Combine(parent, "neighbor.jpg");
         File.Copy(fixture, other);
         LocalCopyFailure();
+        using (var changed = new LiveCopies(parent))
+        {
+            var savedMarker = Path.Combine(parent, "marker.saved");
+            File.Move(changed.Marker, savedMarker);
+            File.Copy(savedMarker, changed.Marker);
+            Reject(changed.Cleanup);
+            Check(File.Exists(changed.Marker), "identical replacement sentinel cannot authorize cleanup");
+        }
         using (var writing = new LiveCopies(parent))
         {
             var samplePath = writing.Copy(writing.Root, "sample.jpg", [1], path =>
@@ -72,21 +80,17 @@ internal static partial class NetworkTests
 
     static void LocalCopyFailure()
     {
-        string marker = "", unknown = "";
+        using var tree = CreateCopies(null);
+        string extra = "";
         var tag = Guid.NewGuid().ToByteArray();
-        Reject(() => WithCopies(null, (tree, _) =>
+        Reject(() => WithCopies(tree, _ =>
         {
-            marker = tree.Marker;
-            unknown = Path.Combine(tree.Root, "extra");
-            using var stream = new FileStream(unknown, FileMode.CreateNew);
-            stream.Write(tag);
+            extra = tree.Copy(tree.Root, "extra", tag);
             throw new IOException("Simulated failure");
         }).GetAwaiter().GetResult());
-        Check(File.Exists(marker) && File.Exists(unknown) && File.ReadAllBytes(unknown).SequenceEqual(tag),
-            "local test failure leaves protected child and unknown file intact");
-        File.Delete(unknown);
-        File.Delete(marker);
-        Directory.Delete(Path.GetDirectoryName(marker)!);
+        Check(File.Exists(tree.Marker) && File.Exists(extra) && File.ReadAllBytes(extra).SequenceEqual(tag),
+            "local test failure leaves protected child and extra file intact");
+        tree.Cleanup();
     }
 
     static void ReplacementDirectories(string parent)

@@ -48,10 +48,26 @@ internal sealed partial class Session
         return tickets.Select(db.RequireTrash).ToArray();
     }
 
+    // Only after validating the full snapshot, exclude anything unavailable
+    // at review. The fresh file probe may narrow this set, never expand it.
+    Photo[] ApprovedForDeletion(Photo[] reviewed, JsonElement message, List<Issue> issues)
+    {
+        var keep = message.TryGetProperty("keep", out var excluded) ? excluded.Deserialize<HashSet<string>>(Json) : null;
+        var approved = new List<Photo>();
+        foreach (var p in reviewed)
+        {
+            if (db.BinStatus(p) == "ok" && keep?.Contains(p.Id) != true) approved.Add(p);
+            else issues.Add(new(p.TrashPath ?? p.Path, "复核时文件缺失、已变化或无法核实，请刷新并重新确认"));
+        }
+        return approved.ToArray();
+    }
+
     async Task BinCommand(string action, JsonElement message)
     {
         var issues = new List<Issue>();
+        var warnings = new List<Issue>();
         var selection = Selection(action, message, issues);
+        if (action is "emptyBin" or "purge") selection = ApprovedForDeletion(selection, message, issues);
         var batchId = action == "recycle" ? Trash.NewBatch() : null;
         var moved = new List<Photo>();
         int count = 0;
@@ -98,17 +114,17 @@ internal sealed partial class Session
         if (moved.Count != 0)
         {
             var receipts = new List<ManifestReceipt>();
-            issues.AddRange(await Task.Run(() => Trash.WriteManifest(moved, receipts.Add)));
+            warnings.AddRange(await Task.Run(() => Trash.WriteManifest(moved, receipts.Add)));
             foreach (var receipt in receipts)
             {
                 try { db.Store(receipt); }
-                catch (Exception ex) { issues.Add(new(receipt.Root, "清单回执保存失败：" + ex.Message)); }
+                catch (Exception ex) { warnings.Add(new(receipt.Root, "清单回执保存失败：" + ex.Message)); }
             }
             token = Guid.NewGuid().ToString("N");
             undo[token] = (batchId!, moved.Select(p => new Ticket(p.Id, p.Version)).ToArray());
         }
         await PendingRemovals;
         Library();
-        Post("binResult", new { action, count, issues, token, batch = batchId });
+        Post("binResult", new { action, count, issues, warnings, token, batch = batchId });
     }
 }
