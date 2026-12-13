@@ -291,7 +291,26 @@ internal static class DesktopSmoke
         await Eval("hit('[data-rate=\"4\"]')");
         await Wait("document.querySelectorAll('.tile[data-stars=\"4\"]').length===2 && q('#advance').hidden");
         await Refresh();
-        await Eval("selectRating('only4')");
+        if (await Eval("return CSS.supports('appearance:base-select')") == "true")
+        {
+            // Use actual pointer input inside the off-screen WebView so its popup and
+            // focus behavior are exercised without moving the user's mouse.
+            async Task Click(string selector)
+            {
+                var point = JsonSerializer.Deserialize<double[]>(await Eval(
+                    $"const r=q('{selector}').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]"))!;
+                foreach (var type in new[] { "mousePressed", "mouseReleased" })
+                    await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", JsonSerializer.Serialize(
+                        new { type, x = point[0], y = point[1], button = "left", clickCount = 1 }));
+            }
+            await Click("#ratingFilter");
+            await Wait("q('#ratingFilter:open') && q('#ratingFilter option').offsetWidth >= 160 && " +
+                       "getComputedStyle(q('#ratingFilter')).outlineStyle==='none'");
+            await Shot("rating-menu");
+            await Click("#ratingFilter option[value=only4]");
+            await Wait("!q('#ratingFilter:open') && !document.activeElement.closest('select')");
+        }
+        else await Eval("selectRating('only4')");
         await Wait("q('#amount').textContent==='2 张' && !q('.tile[data-stars=\"5\"]')");
         await Eval("key(' ');selectRating('4')");
         await Wait("!q('#bigView').hidden && q('#ratingFilter').offsetWidth>0 && q('#amount').textContent==='3 张'");

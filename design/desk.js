@@ -332,10 +332,17 @@ function filterByRating(value){
   selection.clear();filter=value;current=undefined;draw(true);
 }
 $('empty').onclick=e=>{if(e.target.id==='back')go('all');else if(e.target.id==='clearFilter')filterByRating('-1')};
-$('ratingFilter').onchange=e=>{filterByRating(e.target.value);e.target.blur()};
+// A styled select returns focus from the option after change. Release it for photo shortcuts.
+$('tools').onchange=({target})=>{
+  if(!target.matches('select'))return;
+  if(target.contains(document.activeElement)&&document.activeElement!==target)
+    target.addEventListener('focus',()=>target.blur(),{once:true});
+  else target.blur();
+};
+$('ratingFilter').onchange=e=>filterByRating(e.target.value);
 $('cancelSelection').onclick=cancelSelection;
 $('gridView').onclick=e=>{if(selection.many&&!e.target.closest('[data-id]'))cancelSelection()};
-$('sortBy').onchange=e=>{sorted=e.target.value;draw();e.target.blur()};
+$('sortBy').onchange=e=>{sorted=e.target.value;draw()};
 $('size').oninput=()=>{
   resize();
   document.querySelector('#tiles .current')?.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -350,7 +357,7 @@ document.addEventListener('click',e=>{
   if(e.detail&&btn&&!btn.closest('dialog'))btn.blur();
 });
 window.addEventListener('keydown',e=>{
-  if($('modal').open)return;
+  if($('modal').open||e.target.closest(':is(option,select:open)'))return;
   if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='i'){
     e.preventDefault();
     if(!e.repeat)importDemo();

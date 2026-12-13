@@ -95,6 +95,49 @@ try{
  await click('#tiles .selected');console.log('Page',await p.title(),await count('.tile'));
  assert.equal(await count('.tile'),24);
  const filter=value=>p.selectOption('#ratingFilter',value);
+ // Open the actual popup. selectOption alone skips its layout and keyboard handling.
+ const openPicker=async (id,shot)=>{
+   await click(id);
+   assert.ok(await p.locator(id).evaluate(el=>el.matches(':open')&&getComputedStyle(el).outlineStyle==='none'),
+     '展开时控件不应有双层黑框 '+id);
+   await snap(shot);
+   const rows=await p.locator(id+' :is(legend,option)').evaluateAll(list=>list.map(item=>{
+     const r=item.getBoundingClientRect(),range=document.createRange();
+     range.selectNodeContents(item);
+     const t=range.getBoundingClientRect();
+     return {x:t.left,rightGap:r.right-t.right,left:r.left,right:r.right,width:r.width};
+   }));
+   assert.ok(rows.every(r=>r.width>=160&&r.left>=8&&r.right<=p.viewportSize().width-8&&r.rightGap>24),
+     '菜单行留足两侧空间 '+id);
+   assert.ok(rows.every(r=>Math.abs(r.x-rows[0].x)<1),'菜单选项和分组标题左对齐 '+id);
+   assert.ok(await p.locator(id+' option:checked').evaluate(el=>
+     getComputedStyle(el).backgroundColor==='rgb(240, 240, 240)'),'菜单用浅色标出当前项 '+id);
+ };
+ await openPicker('#ratingFilter','rating-menu');
+ await click('#ratingFilter option[value="only3"]');
+ assert.equal(await count('.tile'),5);
+ await key('Space');assert.ok(await p.locator('#bigView').isVisible());
+ await openPicker('#ratingFilter','rating-menu-lightbox');
+ await key('Delete');await key('5');
+ assert.equal(await count('.tile'),5,'展开菜单时不触发照片快捷键');
+ await key('ArrowDown');await key('Escape');
+ assert.equal(await p.locator('#ratingFilter').inputValue(),'only3');
+ assert.ok(await p.locator('#bigView').isVisible(),'收起菜单时保留大图');
+ await key('Alt+ArrowDown');await key('Home');await key('Enter');
+ assert.equal(await count('.tile'),24);
+ await key('Escape');
+ await p.setViewportSize({width:320,height:380});
+ await openPicker('#sortBy','sort-menu-small');
+ await click('#title');
+ assert.equal(await count('#sortBy:open'),0,'点击外部收起菜单');
+ await openPicker('#ratingFilter','rating-menu-small');
+ await key('End');
+ await p.locator('#ratingFilter option[value="4"]').waitFor({state:'visible'});
+ assert.ok(await p.locator('#ratingFilter option[value="4"]').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight),
+   '短窗口可滚动到最后一项');
+ await key('Enter');assert.equal(await count('.tile'),10);
+ await p.setViewportSize({width:1440,height:930});
+ await filter('-1');
  assert.equal(await count('#ratingFilter option[value="only3"]'),1);
  await filter('only3');
  assert.equal(await count('.tile'),5);

@@ -673,10 +673,17 @@ function filterByRating(value){
   if(album==='none'||album==='good')album='all';
   selection.clear();filter=value;selected=undefined;reorder();
 }
-$('ratingFilter').onchange=e=>{filterByRating(e.target.value);e.target.blur()};
+// A styled select returns focus from the option after change. Release it for photo shortcuts.
+$('tools').onchange=({target})=>{
+  if(!target.matches('select'))return;
+  if(target.contains(document.activeElement)&&document.activeElement!==target)
+    target.addEventListener('focus',()=>target.blur(),{once:true});
+  else target.blur();
+};
+$('ratingFilter').onchange=e=>filterByRating(e.target.value);
 $('cancelSelection').onclick=cancelSelection;
 $('gridView').onclick=e=>{if(selection.many&&!e.target.closest('[data-id]'))cancelSelection()};
-$('sortBy').onchange=e=>{sort=e.target.value;e.target.blur();reorder()};
+$('sortBy').onchange=e=>{sort=e.target.value;reorder()};
 $('size').oninput=()=>render(true);
 $('size').onchange=e=>e.target.blur();
 $('tiles').onclick=$('strip').onclick=e=>{
@@ -706,7 +713,7 @@ document.addEventListener('click',e=>{
 },true);
 window.addEventListener('keydown',e=>{
   if($('modal').open){if(e.key==='Escape'){e.preventDefault();$('modal').close()}return}
-  if(recycling)return;
+  if(recycling||e.target.closest(':is(option,select:open)'))return;
   if(e.key==='Escape'){
     if($('layout').classList.contains('open'))sidebar(false);
     else if(selection.many)cancelSelection();

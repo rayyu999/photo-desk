@@ -111,7 +111,33 @@ h1{font-size:24px;letter-spacing:.2px;font-weight:650;margin:0;white-space:nowra
 .picker .drop{left:auto;right:10px;width:14px;height:14px;color:var(--faint)}
 select{appearance:none;border:1px solid var(--line);border-radius:inherit;background:transparent;padding:0 30px 0 35px;height:36px;field-sizing:content;transition:border-color .14s}
 .picker:hover select{border-color:#bdbdbd}
+.picker select:focus-visible{outline:1px solid var(--faint);outline-offset:-1px}
 option{color:var(--text);background:var(--surface)}
+/* Keep the system picker on older runtimes. Both menus use the same native
+   selection, keyboard and dismissal behavior with the styled popup. */
+@supports (appearance:base-select){
+  .picker select,.picker select::picker(select){appearance:base-select}
+  .picker select{align-items:center}
+  .picker select::picker-icon{display:none}
+  .picker select:open{outline:none;border-color:var(--muted-icon)}
+  .picker select:open+.drop{transform:rotate(180deg)}
+  .picker select::picker(select){
+    box-sizing:border-box;width:200px;max-width:calc(100vw - 16px);
+    margin-block:6px;padding:6px;border:1px solid var(--line);border-radius:12px;
+    font:inherit;color:var(--text);background:var(--surface);box-shadow:0 12px 32px #00000026;
+    overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scroll-padding-block:6px;
+  }
+  .picker optgroup{padding:0;margin-top:6px;padding-top:4px;border-top:1px solid var(--hair);font:inherit}
+  .picker legend{height:24px;padding:0 12px;color:var(--faint);font-size:12px;line-height:24px;font-weight:500}
+  .picker option{
+    display:flex;align-items:center;justify-content:space-between;
+    height:32px;padding:0 12px;border-radius:var(--r-sm);font:inherit;cursor:pointer;
+  }
+  .picker option::checkmark{order:1}
+  .picker option:hover{background:var(--hover)}
+  .picker option:checked{background:var(--active-bg)}
+  .picker option:focus-visible{outline:1px solid var(--faint);outline-offset:-1px}
+}
 #filterBox:has(option:not([value="-1"]):checked){background:var(--active-bg);color:var(--pressed)}
 #sizeBox{padding-left:18px;margin-left:10px;border-left:1px solid var(--line);height:24px;gap:10px;color:var(--faint)}
 #sizeBox svg:first-child{width:14px;height:14px}

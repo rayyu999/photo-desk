@@ -1,6 +1,6 @@
 # Photo Desk · 本地选片台
 
-**Windows 桌面试用版 v0.4.2**　·　[评分筛选与多选](#评分筛选与多选)　·　[RAW 选片](#raw-选片)　·　[构建与验证](#构建与验证)　·　[RAW 测试记录](docs/desktop/raw-verification.md)　·　[NAS 与回收站测试](docs/desktop/verification.md)
+**Windows 桌面试用版 v0.4.3**　·　[评分筛选与多选](#评分筛选与多选)　·　[RAW 选片](#raw-选片)　·　[构建与验证](#构建与验证)　·　[RAW 测试记录](docs/desktop/raw-verification.md)　·　[NAS 与回收站测试](docs/desktop/verification.md)
 
 在 Windows 11 x64 上双击构建生成的 `dist\PhotoDesk.exe`。单文件版自带 .NET，需要本机 Microsoft Edge WebView2 运行时。试用版未签名，建议先用照片副本试用。升级前请关闭旧版，可先备份本机图库目录。v0.4 可直接沿用 v0.2 和 v0.3 图库，会升级已有的 v0.1 图库。旧版移入 Windows 回收站的照片仍需在那里找回。
 
@@ -15,6 +15,8 @@
 ## 评分筛选与多选
 
 在网格或大图顶部点 **全部星级**。选「仅四星」只看 4 星照片，选「四星及以上」同时看 4 星、5 星。也可按已评分、未评分或其他星级筛选。先打开一个文件夹即可限定范围。没有匹配项时点「清除评分筛选」留在该目录。
+
+评分和排序菜单用对勾标出当前选项。菜单展开时，按上下方向键移动到目标项，按 Enter 确认，按 Esc 保留原选择并收起菜单。旧版 WebView2 可能显示系统菜单。
 
 | 操作 | 方法 |
 | --- | --- |
