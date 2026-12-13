@@ -21,22 +21,27 @@ internal static partial class NetworkTests
 
     public static Task LiveCopyTest(string fixture) => ExerciseCopies(fixture, null, null);
 
-    static async Task ExerciseCopies(string fixture, string? unc, string? mapped)
+    static Task ExerciseCopies(string fixture, string? unc, string? mapped) =>
+        WithCopies(unc, async (tree, home) =>
+        {
+            var sample = File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(fixture)!, "p22.jpg"));
+            var other = File.ReadAllBytes(fixture);
+            Check(!sample.SequenceEqual(other), "distinct fixture images");
+            Console.WriteLine($"Preparing 1000 x {sample.Length} bytes; replacement {other.Length} bytes");
+            await Browse(tree, Path.Combine(home, "browse"), sample, mapped);
+            await Mixed(tree, home, sample, other);
+        });
+
+    static async Task WithCopies(string? unc, Func<LiveCopies, string, Task> exercise)
     {
         if (LocalFile.IsNetwork(Path.GetTempPath())) throw new IOException("Local temporary directory required");
         var home = Directory.CreateTempSubdirectory("PhotoDesk-copy-");
-        var sample = File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(fixture)!, "p22.jpg"));
-        var other = File.ReadAllBytes(fixture);
-        Check(!sample.SequenceEqual(other), "distinct fixture images");
         try
         {
-            using var tree = new LiveCopies(unc ?? home.FullName);
-            using (tree.Guard())
-            {
-                Console.WriteLine($"Preparing 1000 x {sample.Length} bytes; replacement {other.Length} bytes");
-                await Browse(tree, Path.Combine(home.FullName, "browse"), sample, mapped);
-                await Mixed(tree, home.FullName, sample, other);
-            }
+            // Even locally the protected child must survive failure and the
+            // unconditional deletion of the private SQLite/cache directory.
+            using var tree = new LiveCopies(unc ?? Path.TrimEndingDirectorySeparator(Path.GetTempPath()));
+            using (tree.Guard()) await exercise(tree, home.FullName);
             tree.Cleanup();
         }
         finally { home.Delete(recursive: true); } // Only this local, private DB and local samples.
@@ -136,14 +141,19 @@ internal static partial class NetworkTests
         var plan = Trash.Plan(photo, db.Folders, Trash.NewBatch());
         var op = db.Begin(plan);
         bool injected = false;
-        using (var batch = new Trash.Batch { BeforeRename = () => { injected = true; throw new Win32Exception(error); } })
+        void Fail()
+        {
+            tree.TrackFailedBatch(plan.After!);
+            injected = true;
+            throw new Win32Exception(error);
+        }
+        using (var batch = new Trash.Batch { BeforeRename = Fail })
         {
             try { batch.Execute(plan); throw new Exception("Fault ignored"); }
             catch (Win32Exception ex) when (injected && ex.NativeErrorCode == error) { }
         }
         Check(await db.ReconcileOneAsync(op, default) == "cancelled" && db.Photos[photo.Id] == photo && photo.Marked,
             $"injected Win32 {error} before rename preserves the marked copy");
-        tree.RemoveFailedBatch(plan.After!);
     }
 
     static async Task Mixed(LiveCopies tree, string local, byte[] bytes, byte[] replacement)

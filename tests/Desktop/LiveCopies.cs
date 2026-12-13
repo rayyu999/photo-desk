@@ -12,9 +12,27 @@ internal sealed class LiveCopies : IDisposable
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool CreateDirectory(string path, nint security);
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct HandleInfo
+    {
+        public uint Attributes, CreatedLow, CreatedHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
+        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle handle, out HandleInfo info);
+
+    readonly record struct DirectoryId(uint Volume, uint High, uint Low);
+    static DirectoryId Identify(SafeFileHandle handle)
+    {
+        if (!GetFileInformationByHandle(handle, out var info))
+            throw new IOException("Cannot identify directory", new Win32Exception());
+        if ((info.IndexHigh | info.IndexLow) == 0) throw new IOException("Unknown directory ID");
+        return new(info.Volume, info.IndexHigh, info.IndexLow);
+    }
+
     readonly Trash.Parents boundary = new();
     Trash.Parents folders = new();
-    readonly List<string> created = [];
+    readonly Dictionary<string, DirectoryId> created = [];
     readonly Dictionary<string, (string Identity, byte[] Digest)> copies = [];
     readonly byte[] nonce = RandomNumberGenerator.GetBytes(32);
     public string Root { get; }
@@ -41,7 +59,7 @@ internal sealed class LiveCopies : IDisposable
             boundary.Pin(parent);
             Exclusive(Root);
             Console.WriteLine($"Isolated child .\\{name}");
-            boundary.Pin(Root);
+            created.Add(Root, Identify(boundary.Pin(Root)));
             using var file = new FileStream(Marker, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             file.Write(nonce);
         }
@@ -64,12 +82,26 @@ internal sealed class LiveCopies : IDisposable
         catch { file.Dispose(); throw; }
     }
 
+    void RequireDirectory(string path, SafeFileHandle handle)
+    {
+        if (!created.TryGetValue(path, out var id) || Identify(handle) != id)
+            throw new IOException("Unexpected directory or changed identity");
+    }
+
+    void Pin(Trash.Parents pins, string path)
+    {
+        // Recheck every component that could have been replaced while not pinned.
+        if (!created.ContainsKey(path)) throw new IOException("Unknown directory");
+        if (path != Root) Pin(pins, Path.GetDirectoryName(path)!);
+        RequireDirectory(path, pins.Pin(path));
+    }
+
     string Child(string parent, string name)
     {
-        if ((parent != Root && !created.Contains(parent)) || name.Length == 0 ||
+        if (name.Length == 0 ||
             name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.EndsWith('.') || name.EndsWith(' '))
             throw new IOException("Outside the test area");
-        folders.Pin(parent);
+        Pin(folders, parent);
         return Path.Combine(parent, name);
     }
 
@@ -77,18 +109,20 @@ internal sealed class LiveCopies : IDisposable
     {
         var path = Child(parent, name);
         Exclusive(path);
-        folders.Pin(path);
-        created.Add(path);
+        created.Add(path, Identify(folders.Pin(path)));
         return path;
     }
 
-    public string Copy(string parent, string name, byte[] bytes)
+    public string Copy(string parent, string name, byte[] bytes, Action<string>? beforeRegistration = null)
     {
         var path = Child(parent, name);
-        using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            file.Write(bytes);
-        using var handle = Trash.Open(path, Trash.Read);
-        copies[path] = (LocalFile.Inspect(handle, path).Identity, SHA256.HashData(bytes));
+        using var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        file.Write(bytes);
+        file.Flush();
+        beforeRegistration?.Invoke(path);
+        var identity = LocalFile.Inspect(file.SafeFileHandle, path).Identity;
+        if (identity.Length == 0 || identity.StartsWith("h:")) throw new IOException("File ID required");
+        copies[path] = (identity, SHA256.HashData(bytes));
         return path;
     }
 
@@ -103,30 +137,37 @@ internal sealed class LiveCopies : IDisposable
         if (!copies.Remove(path)) throw new IOException("Unknown sample");
     }
 
-    public void RemoveFailedBatch(Photo planned)
+    // Called only while the creating Trash.Batch still holds its exclusive
+    // batch directory pinned. Keep it pinned through the rest of the run.
+    public void TrackFailedBatch(Photo planned)
     {
         Trash.Validate(planned);
         var bin = Path.Combine(planned.TrashRoot!, Trash.Bin);
-        if (!created.Contains(bin)) throw new IOException();
-        folders.Pin(bin);
-        RemoveEmpty(Path.Combine(bin, planned.TrashBatch!));
+        var path = Child(bin, planned.TrashBatch!);
+        created.Add(path, Identify(folders.Pin(path)));
     }
 
     public void Offline(string album, bool disconnect)
     {
-        if (!created.Contains(album) || Path.GetDirectoryName(album) != Root) throw new IOException();
+        if (!created.ContainsKey(album) || Path.GetDirectoryName(album) != Root) throw new IOException();
         folders.Dispose();
         folders = new Trash.Parents();
         var (from, to) = disconnect ? (album, album + ".away") : (album + ".away", album);
-        using var directory = Trash.Open(from, Trash.DeleteAccess | 0x80);
-        LocalFile.Inspect(directory, from, directory: true);
-        Trash.Rename(directory, boundary.Pin(Root), to);
+        using (var directory = Trash.Open(from, Trash.DeleteAccess | 0x80))
+        {
+            LocalFile.Inspect(directory, from, directory: true);
+            RequireDirectory(album, directory);
+            Trash.Rename(directory, boundary.Pin(Root), to);
+        }
+        if (!disconnect)
+            foreach (var path in created.Keys) Pin(folders, path);
     }
 
-    static void RemoveEmpty(string path)
+    void RemoveEmpty(string path)
     {
         using var folder = Trash.Open(path, Trash.DeleteAccess | 0x80);
         LocalFile.Inspect(folder, path, directory: true);
+        RequireDirectory(path, folder);
         try { Trash.Delete(folder); } // Windows refuses a nonempty directory.
         catch (Win32Exception ex) { throw new IOException("Directory retained", ex); }
     }
@@ -137,7 +178,7 @@ internal sealed class LiveCopies : IDisposable
         {
             foreach (var (path, known) in copies)
             {
-                folders.Pin(Path.GetDirectoryName(path)!);
+                Pin(folders, Path.GetDirectoryName(path)!);
                 using var handle = Trash.Open(path, Trash.Read | Trash.DeleteAccess);
                 RequireCopy(path, LocalFile.Inspect(handle, path));
                 using var stream = new FileStream(handle, FileAccess.Read);
@@ -145,10 +186,10 @@ internal sealed class LiveCopies : IDisposable
                 Trash.Delete(handle);
             }
             folders.Dispose();
-            foreach (var dir in created.AsEnumerable().Reverse())
+            foreach (var dir in created.Keys.Where(d => d != Root).OrderByDescending(d => d.Length))
             {
                 using var parents = new Trash.Parents();
-                parents.Pin(Path.GetDirectoryName(dir)!);
+                Pin(parents, Path.GetDirectoryName(dir)!);
                 RemoveEmpty(dir);
             }
             if (Directory.EnumerateFileSystemEntries(Root).Any(path => path != Marker))

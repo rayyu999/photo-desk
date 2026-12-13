@@ -14,6 +14,19 @@ internal static partial class NetworkTests
         var parent = Directory.CreateDirectory(Path.Combine(home, "safety")).FullName;
         var other = Path.Combine(parent, "neighbor.jpg");
         File.Copy(fixture, other);
+        LocalCopyFailure();
+        using (var writing = new LiveCopies(parent))
+        {
+            var samplePath = writing.Copy(writing.Root, "sample.jpg", [1], path =>
+            {
+                try { File.Move(path, path + ".old"); }
+                catch (IOException) { return; }
+                File.WriteAllBytes(path, [1]);
+            });
+            Check(!File.Exists(samplePath + ".old"), "exclusive creation handle protects registration from replacement");
+            writing.Cleanup();
+        }
+        ReplacementDirectories(parent);
         using var tree = new LiveCopies(parent);
         Reject(() => tree.AddFolder(tree.Root, ".."));
         Reject(() => tree.Copy(parent, "outside.jpg", [1]));
@@ -21,10 +34,10 @@ internal static partial class NetworkTests
         Reject(() => tree.AddFolder(tree.Root, "album"));
         var nested = tree.AddFolder(album, "nested");
         tree.Offline(album, true);
-        tree.Offline(album, false);
-        var saved = nested + ".saved";
-        Directory.Move(nested, saved);
-        using (var link = Process.Start(new ProcessStartInfo("cmd.exe", $"/d /c mklink /J \"{nested}\" \"{saved}\"")
+        var away = Path.Combine(album + ".away", "nested");
+        var saved = Path.Combine(tree.Root, "saved");
+        Directory.Move(away, saved);
+        using (var link = Process.Start(new ProcessStartInfo("cmd.exe", $"/d /c mklink /J \"{away}\" \"{saved}\"")
             { UseShellExecute = false, RedirectStandardOutput = true })!)
         {
             link.WaitForExit();
@@ -32,6 +45,7 @@ internal static partial class NetworkTests
         }
         try
         {
+            Reject(() => tree.Offline(album, false));
             Reject(() => tree.Copy(nested, "bad.jpg", [1]));
             Check(!File.Exists(Path.Combine(saved, "bad.jpg")), "reconnect pins the album again before writing");
         }
@@ -54,6 +68,62 @@ internal static partial class NetworkTests
         Reject(tree.Cleanup);
         Check(File.Exists(tree.Marker) && File.Exists(unknown) && File.Exists(other),
             "unknown entry stops directory removal and keeps marker and neighbor");
+    }
+
+    static void LocalCopyFailure()
+    {
+        string marker = "", unknown = "";
+        var tag = Guid.NewGuid().ToByteArray();
+        Reject(() => WithCopies(null, (tree, _) =>
+        {
+            marker = tree.Marker;
+            unknown = Path.Combine(tree.Root, "extra");
+            using var stream = new FileStream(unknown, FileMode.CreateNew);
+            stream.Write(tag);
+            throw new IOException("Simulated failure");
+        }).GetAwaiter().GetResult());
+        Check(File.Exists(marker) && File.Exists(unknown) && File.ReadAllBytes(unknown).SequenceEqual(tag),
+            "local test failure leaves protected child and unknown file intact");
+        File.Delete(unknown);
+        File.Delete(marker);
+        Directory.Delete(Path.GetDirectoryName(marker)!);
+    }
+
+    static void ReplacementDirectories(string parent)
+    {
+        using (var tree = new LiveCopies(parent))
+        {
+            var album = tree.AddFolder(tree.Root, "album");
+            tree.Offline(album, true);
+            var away = album + ".away";
+            Directory.Move(away, away + ".saved");
+            Directory.CreateDirectory(away);
+            try { tree.Offline(album, false); }
+            catch (IOException) { }
+            Check(Directory.Exists(away) && !Directory.Exists(album), "reconnect must not move a replacement album");
+        }
+        using (var tree = new LiveCopies(parent))
+        {
+            var album = tree.AddFolder(tree.Root, "album");
+            var nested = tree.AddFolder(album, "nested");
+            tree.Offline(album, true);
+            var away = Path.Combine(album + ".away", "nested");
+            Directory.Move(away, away + ".saved");
+            Directory.CreateDirectory(away);
+            Reject(() => tree.Offline(album, false));
+            Reject(() => tree.Copy(nested, "bad.jpg", [1]));
+            Check(!File.Exists(Path.Combine(nested, "bad.jpg")), "reconnect rejects a replacement nested directory before scan");
+        }
+        using (var tree = new LiveCopies(parent))
+        {
+            var album = tree.AddFolder(tree.Root, "album");
+            var dir = tree.AddFolder(tree.Root, "temporary");
+            tree.Offline(album, true);
+            Directory.Move(dir, dir + ".saved");
+            Directory.CreateDirectory(dir);
+            Reject(tree.Cleanup);
+            Check(Directory.Exists(dir) && File.Exists(tree.Marker), "cleanup retains replacement empty directories");
+        }
     }
 
     static void Check(bool condition, string message)
