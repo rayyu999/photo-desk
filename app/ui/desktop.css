@@ -1,0 +1,51 @@
+/* Native library states. The shell embeds the approved grid and lightbox styles. */
+#tiles {position:relative;display:block;overflow-anchor:none}
+#gridView,#strip {overflow-anchor:none}
+#tiles .tile {position:absolute}
+#tiles .caption {height:36px}
+#strip {display:block;height:82px;padding:0}
+#strip::before {content:"";display:block;width:var(--extent);height:1px}
+#strip button {position:absolute;top:6px}
+#strip img {width:84px;height:56px}
+#libraryCover:not([src]) {display:none}
+.libraryStatus small {color:var(--faint);background:var(--hover);font-size:12px}
+#folderList .dir {gap:8px}
+#folderList .dir b {text-align:left;white-space:nowrap;text-overflow:ellipsis}
+#folderList .dir .ico {width:16px;color:var(--faint)}
+#folderList .dir.offline {color:var(--faint)}
+#folderList .dir .manage {display:none;width:24px;height:26px;flex:none;align-items:center;justify-content:center;border-radius:6px;margin-left:auto;font-size:16px}
+#folderList .dir:is(:hover,:focus-visible) .manage {display:flex}
+#folderList .dir:is(:hover,:focus-visible) .qty {display:none}
+.manage:hover {background:var(--line)}
+#scan {display:flex;align-items:center;gap:12px;padding:9px var(--pad);font-size:13px;border-bottom:1px solid var(--line);background:var(--surface)}
+#scan span {flex:1;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;color:var(--faint)}
+#scan button {background:var(--hover);padding:4px 10px;font-size:12px}
+#scan button:hover {background:var(--line)}
+#scan button#hideScan {background:none;padding:2px}
+#empty {max-width:540px;margin:auto}
+#empty strong {font-size:21px}
+#empty p {line-height:1.9}
+#empty button {margin-top:14px;padding:0 20px}
+#empty .glyph {background:#ededed;color:var(--text)}
+#empty .glyph svg {width:30px;height:30px}
+#empty button.primary {height:42px}
+#infoPanel dd,.reviewItem b,.importFolder b,.issueList,.path {overflow-wrap:anywhere;white-space:normal}
+#infoPanel .path,.issueList,.reviewItem small {user-select:text}
+.issueList {max-height:42vh;overflow:auto;padding:0 4px 0 0;font-size:12px}
+.issueList div {border-bottom:1px solid var(--line);padding:9px 0}
+.issueList small {margin-top:4px}
+.frame img:not([src]),#strip img:not([src]),.reviewItem img:not([src]),#small:not([src]),.preview:not([src]) {background:#e7e7e7}
+.frame .missing {position:absolute;inset:0;display:grid;place-items:center;color:var(--faint);font-size:13px}
+#large:not([src]){display:none}
+#largeError {position:absolute;inset:0;display:grid;place-content:center;color:var(--faint)}
+#strip .dots {margin-top:1px}
+#infoPanel .infoFile b {min-width:0;overflow-wrap:anywhere}
+#infoPanel .infoFile span {flex-shrink:0}
+#modal:has(.reviewList) {width:min(550px,calc(100vw - 32px))}
+.reviewList {max-height:38vh}
+.danger#accept {background:var(--accent);color:white}
+#toast span {overflow-wrap:anywhere}
+@media (max-width:1060px) {
+  #scan {gap:6px}
+  #scan button {padding:4px 6px}
+}

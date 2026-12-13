@@ -1,0 +1,362 @@
+// 设计稿只操作这一页的样片状态，不访问用户文件系统。
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const icon = (n, cls) => '<svg class="ico'+(cls?' '+cls:'')+'" aria-hidden="true"><use href="#'+n+'"/></svg>';
+const pad = n => String(n).padStart(2,'0');
+const folders = ['山野纪行','海岸线','公路旅行','春日漫游'];
+const names = {all:'全部照片',none:'未评分',good:'四星及以上',trash:'待删除'};
+const icons = ['library','unrated','star','trash'];
+let list, current, mode, album, filter, sorted, auto, history, extra, rows, timer, hinted;
+let shown = {small:null, mark:null, rating:null, info:null, large:null};
+const nodes = new Map(); // 照片 ID → 已建好的网格卡片和胶片缩略图
+const review = () => album==='trash';
+const failed = () => current===undefined;
+const slim = () => window.matchMedia('(max-width:820px)').matches;
+function initial(){
+  const stars=[4,5,0,3,0,4,5,0,3,0,4,5,0,3,0,2,4,3,0,5,4,0,3,5,1,0];
+  list=stars.map((s,i)=>sample(i,s,i===24||i===25));
+  current=list[0]; mode='grid'; album='all'; filter=-1; sorted='new'; auto=false;
+  history=[]; extra=false; hinted=false; $('folders').open=true;
+  $('ratingFilter').value='-1'; $('sortBy').value='new';
+  $('infoPanel').hidden=true; $('size').value=43;
+  $('toast').hidden=true;
+  nodes.clear(); $('tiles').replaceChildren(); $('strip').replaceChildren();
+  draw(true);
+}
+function sample(i,stars,marked){
+  const group=i>=26?3:i===24?0:i===25?1:i<16?0:i<20?1:2;
+  const id=i>=26?i-30:i;
+  return {i,id,stars,marked,group,src:'photos/p'+pad(i)+'.jpg',file:'DSC_'+(8426-id*3)+'.JPG',
+    date:['2026.10.16','2026.09.21','2026.08.03','2026.11.08'][group]+'  '+pad(18-Math.floor(((i>=26?i-26:i)%16)/3))+':'+pad(54-(i>=26?i-26:i)%3*17),
+    mb:6+((i*23+8)%60)/10};
+}
+const directoryOf=p=>'D:/Photos/'+folders[p.group]+'/'+(p.i>=28?'沿途/':'');
+const pathOf=p=>directoryOf(p)+p.file;
+function match(p,a){
+  if(a==='trash')return p.marked;
+  return !p.marked && (a==='all'||a==='good'&&p.stars>=4||a==='none'&&!p.stars||a==='d'+p.group);
+}
+function results(){
+  return list.filter(p=> match(p,album) && (filter<0||(filter===0?p.stars===0:p.stars>=filter)))
+    .sort((a,b)=>(sorted==='rate'?b.stars-a.stars:0)||((sorted==='old'||sorted==='name')?b.id-a.id:a.id-b.id));
+}
+function navItem(k,label,lead=''){
+  const n=list.filter(p=>match(p,k)).length;
+  return '<button data-view="'+k+'" class="'+(k===album?'active ':'')+(k[0]==='d'?'dir':'')+'" '+(k===album?'aria-current="page"':'')+'>'+lead+'<b>'+label+'</b><span>'+n+'</span></button>';
+}
+const label = p => p.file+'，'+(p.stars?p.stars+' 星':'未评分');
+// 星级始终占五个位置：实心是已评，空心是未评，窄卡片收成一个星和数字。
+const mini = p => '<span class="mini'+(p.stars?'':' none')+'">'+icon('star','on').repeat(p.stars)+icon('star','off').repeat(5-p.stars)+(p.stars?'<i>'+p.stars+'</i>':'')+'</span>';
+const dots = p => '<span class="dots" aria-hidden="true">'+[1,2,3,4,5].map(n=>'<i'+(p.stars>=n?' class="on"':'')+'></i>').join('')+'</span>';
+const tile = p => '<button class="tile" data-id="'+p.i+'" aria-label="'+label(p)+'"><span class="frame"><img src="'+p.src+'" alt=""><span class="check">'+icon('check')+'</span></span><span class="caption"><span>'+p.file+'</span>'+mini(p)+'</span></button>';
+const thumb = p => '<button data-id="'+p.i+'" aria-label="'+label(p)+'"><img alt="" src="'+p.src+'">'+dots(p)+'</button>';
+const fields = (title,pairs) => '<h4>'+title+'</h4><dl>'+pairs.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+'</dl>';
+function info(p){
+  return '<h3>照片信息<button id="closeInfo" aria-label="关闭信息" class="iconbtn">'+icon('close')+'</button></h3>'+
+    '<img class="preview" src="'+p.src+'" alt="">'+
+    '<div class="infoFile"><b>'+p.file+'</b><span>样片</span></div><p class="path">'+pathOf(p)+'</p>'+
+    fields('文件',[['拍摄时间',p.date],['分辨率',([5,15,17,20].includes(p.i)?'4000 × 6000':'6000 × 4000')],['文件大小',p.mb.toFixed(1)+' MB']])+
+    fields('相机',[['相机','Sony α7 III'],['焦距',[35,50,70,24][p.i%4]+' mm'],['光圈','ƒ/'+[8,5.6,4,2.8][p.i%4]],['快门','1/'+[320,500,250,125][p.i%4]+' s'],['感光度','ISO '+[100,200,400][p.i%3]]])+
+    '<p class="note">样片演示 · 参数为模拟数据</p>';
+}
+function spread(){
+  const box=$('spread'), count=[0,0,0,0,0,0];
+  rows.forEach(p=>count[p.stars]++);
+  const text='评分分布：'+[5,4,3,2,1].map(s=>s+' 星 '+count[s]+' 张').join('，')+'，未评分 '+count[0]+' 张';
+  box.hidden=!rows.length; box.title=text; box.setAttribute('aria-label',text);
+  box.innerHTML=count.map((n,s)=>n?'<i class="s'+s+'" style="flex:'+n+'"></i>':'').join('');
+}
+function notice(){
+  const on=review()&&!failed();
+  $('notice').hidden=!on;
+  if(on)$('noticeText').textContent='待删除 '+rows.length+' 张，合计 '+rows.reduce((a,p)=>a+p.mb,0).toFixed(1)+' MB。可逐张复核并恢复误选的照片。确认后仅模拟回收，原图不会改动。';
+}
+function outline(){
+  $('collection').innerHTML=Object.keys(names).map((k,i)=>navItem(k,names[k],icon(icons[i]))).join('');
+  $('folderList').innerHTML=folders.slice(0,extra?4:3).map((f,i)=>navItem('d'+i,f)).join('');
+  $('title').textContent=names[album]||folders[+album.slice(1)];
+  $('amount').textContent=rows.length+' 张';
+  const left=rows.filter(p=>!p.stars).length;
+  $('left').hidden=review()||album==='none'||!left;
+  $('left').textContent='未评 '+left;
+  $('showGrid').setAttribute('aria-pressed',String(mode==='grid'));
+  $('showFocus').setAttribute('aria-pressed',String(mode==='big'));
+  $('showFocus').disabled=failed();
+  $('infoButton').disabled=failed();
+  $('filterBox').hidden=review()||album==='none'||album==='good';
+  $('review').hidden=!review(); $('review').disabled=failed();
+  $('review').textContent='移入回收站'+(rows.length?' ('+rows.length+')':'');
+  $('tools').hidden=mode==='big'&&!review();
+  $('sizeBox').hidden=review()||mode==='big';
+  $('ratingFilter').value=String(filter);
+  spread(); notice();
+}
+// 复用样片的网格与胶片节点。顺序不变时只刷新评分，排序变化时再移动节点。
+function make(p){
+  const a=document.createElement('template'), b=document.createElement('template');
+  a.innerHTML=tile(p); b.innerHTML=thumb(p);
+  return {tile:a.content.firstElementChild, thumb:b.content.firstElementChild, stars:p.stars};
+}
+function paint(n,p){
+  n.tile.querySelector('.mini').outerHTML=mini(p);
+  n.thumb.querySelector('.dots').outerHTML=dots(p);
+  n.tile.setAttribute('aria-label',label(p));
+  n.thumb.setAttribute('aria-label',label(p));
+  n.stars=p.stars;
+}
+function sync(touched){
+  const tiles=$('tiles'), strip=$('strip');
+  const have=[...tiles.children].map(el=>el.dataset.id);
+  const want=rows.map(p=>String(p.i));
+  if(have.length===want.length&&have.every((id,i)=>id===want[i])){
+    if(touched)paint(nodes.get(touched.i),touched);
+    return;
+  }
+  const gone=have.filter(id=>!want.includes(id));
+  if(gone.length===1&&have.length===want.length+1){
+    tiles.querySelector('[data-id="'+gone[0]+'"]').remove();
+    strip.querySelector('[data-id="'+gone[0]+'"]').remove();
+    return;
+  }
+  for(const p of rows){
+    let n=nodes.get(p.i);
+    if(!n){n=make(p);nodes.set(p.i,n)}
+    else if(n.stars!==p.stars)paint(n,p);
+  }
+  tiles.replaceChildren(...rows.map(p=>nodes.get(p.i).tile));
+  strip.replaceChildren(...rows.map(p=>nodes.get(p.i).thumb));
+}
+function draw(reset=false,touched){
+  $('toast').hidden=true;
+  rows=results();
+  if(!rows.includes(current))current=rows[0];
+  if(failed()){
+    mode='grid'; $('infoPanel').hidden=true;
+    for(const el of ['tiles','strip','infoPanel','rating'])$(el).replaceChildren();
+    $('large').removeAttribute('src');$('small').removeAttribute('src');
+    $('name').textContent=''; $('folderName').textContent=''; $('takenAt').textContent='';
+    shown={small:null, mark:null, rating:null, info:null, large:null};
+  }
+  outline();
+  $('empty').hidden=!failed();
+  $('empty').innerHTML='<span class="glyph">'+icon(review()?'trash':'photo')+'</span><strong>'+(review()?'没有待删除的照片':'没有符合条件的照片')+'</strong><p>'+(review()?'按 Delete 标记的照片会出现在这里':'试试其他筛选条件，或导入新的目录')+'</p><button class="secondary" id="back">返回全部照片</button>';
+  $('gridView').hidden=mode!=='grid'||failed();
+  $('bigView').hidden=mode!=='big'||failed();
+  $('controls').hidden=failed();
+  if(!failed())sync(touched);
+  if(reset)$('gridView').scrollTop=0;
+  update();
+}
+function resize(){
+  const w=$('tiles').clientWidth;
+  const target=innerWidth<610?155:innerWidth<=820?212:innerWidth<1060?222:253;
+  const unit=target*(.65+Number($('size').value)*.008);
+  const cols=Math.max(1,Math.min(9,Math.round((w+15)/(unit+15)),Math.floor((w+14)/(innerWidth<=610?161:195))));
+  $('tiles').style.setProperty('--columns',cols);
+  $('size').style.setProperty('--fill',$('size').value+'%');
+}
+function update(){
+  $('infoButton').setAttribute('aria-pressed',String(!$('infoPanel').hidden));
+  if(failed())return;
+  const p=current, at=rows.indexOf(p);
+  if(shown.small!==p.i){$('small').src=p.src;shown.small=p.i}
+  $('name').textContent=p.file;
+  $('folderName').textContent=folders[p.group];
+  $('takenAt').textContent=p.date.replace('  ',' ');
+  $('advance').setAttribute('aria-checked',String(auto));
+  $('advance').hidden=$('rating').hidden=review();
+  const mark=review()?'restore':'trash';
+  if(shown.mark!==mark){
+    shown.mark=mark;
+    $('mark').innerHTML=icon(mark)+'<span>'+(review()?'恢复照片':'标为待删除')+'</span>'+(review()?'':'<kbd aria-hidden="true">Delete</kbd>');
+    $('mark').classList.toggle('restore',review());
+    $('mark').title=review()?'恢复照片':'标为待删除 · Delete';
+    $('mark').setAttribute('aria-label',$('mark').title);
+  }
+  if(shown.rating!==p.stars){
+    shown.rating=p.stars;
+    $('rating').innerHTML=[1,2,3,4,5].map(n=>'<button class="'+(p.stars>=n?'lit':'')+'" data-rate="'+n+'" title="'+(n===p.stars?'清空评分 · 0':n+' 星')+'" aria-label="'+(p.stars===n?'清空评分':n+' 星')+'">'+icon('star')+'</button>').join('')+'<kbd aria-hidden="true">1 – 5</kbd>';
+  }
+  document.querySelectorAll('[data-id]').forEach(el=>{
+    const yes=+el.dataset.id===p.i;
+    el.classList.toggle('selected',yes);
+    el.setAttribute('aria-pressed',String(yes));
+  });
+  if(mode==='big'){
+    if(shown.large!==p.i){$('large').src=p.src;shown.large=p.i}
+    $('large').alt=p.file;
+    $('pos').textContent=(at+1)+' / '+rows.length;
+    $('prev').disabled=at===0; $('nextBtn').disabled=rows.at(-1)===p;
+    $('hint').hidden=hinted;
+    const strip=$('strip'), sel=strip.querySelector('.selected');
+    if(sel)strip.scrollLeft=sel.offsetLeft+sel.offsetWidth/2-strip.clientWidth/2;
+  }
+  if(!$('infoPanel').hidden&&shown.info!==p.i){
+    shown.info=p.i;
+    $('infoPanel').innerHTML=info(p);
+    $('infoPanel').scrollTop=0;
+  }
+  resize();
+  if(mode==='grid')document.querySelector('#tiles .selected')?.scrollIntoView({block:'nearest',inline:'nearest'});
+}
+function go(a){
+  $('layout').classList.remove('open'); album=a; filter=-1; mode='grid';current=undefined;
+  $('infoPanel').hidden=true;draw(true);
+}
+function view(v){if(!failed()){mode=v;draw()}}
+function pick(i){current=rows.find(p=>p.i===i);update()}
+function step(n){const p=rows[rows.indexOf(current)+n]; if(p){current=p;if(mode==='big')hinted=true;update()}}
+function change(kind,value){
+  if(failed())return;
+  const old=rows.indexOf(current),before=current,next=rows[old+1],prev=rows[old-1];
+  if(before[kind]===value){if(kind==='stars'&&auto&&next)step(1);return}
+  history.push({p:before,kind,value:before[kind],album,filter,mode});
+  before[kind]=value;
+  const fresh=results();
+  if(!fresh.includes(before))current=next||prev;
+  else if(kind==='stars'&&auto&&next)current=next;
+  if(mode==='big')hinted=true;
+  draw(false,before);
+  if(kind==='marked')message(value?'已移至待删除，原图未改动':'已恢复到图库',true);
+  else if(auto||current!==before)message(before.file+(value?' 已评 '+value+' 星':' 已清空评分'),true);
+}
+function undo(){
+  const h=history.pop();
+  if(!h){message('没有可撤销的操作');return}
+  h.p[h.kind]=h.value;
+  current=h.p;album=h.album;filter=h.filter;mode=h.mode;
+  draw(false,h.p); message('已撤销 · '+h.p.file);
+}
+function message(value,revert=false){
+  clearTimeout(timer);
+  const host=mode==='big'?document.querySelector('.lightbox'):$('work');
+  if($('toast').parentNode!==host)host.append($('toast'));
+  $('toast').innerHTML='<span>'+value+'</span>'+(revert?'<button id="undo">撤销</button>':'');
+  $('toast').hidden=false;
+  timer=setTimeout(()=>$('toast').hidden=true,revert?3000:1900);
+}
+function dialog(title,body,ok,execute,alert=false){
+  $('toast').hidden=true;
+  const box=$('modal');
+  box.innerHTML='<h3 id="dialogTitle">'+title+'<button class="iconbtn" id="dismiss" aria-label="关闭">'+icon('close')+'</button></h3>'+body+
+    '<div class="dialogActions">'+(ok?'<button class="secondary" id="cancel" autofocus>取消</button>':'')+'<button id="accept" class="'+(alert?'danger':'primary')+'">'+(ok||'知道了')+'</button></div>';
+  $('dismiss').onclick=() => box.close();
+  if(ok)$('cancel').onclick=() => box.close();
+  $('accept').onclick=()=>{box.close();execute?.()};
+  box.showModal();
+}
+function help(){
+  const row=(name,keys)=>'<div><span>'+name+'</span><span>'+keys.map(k=>'<kbd>'+k+'</kbd>').join('')+'</span></div>';
+  dialog('选片快捷键','<div class="keyList">'+
+    row('导入目录',['Ctrl','I'])+row('上一张 / 下一张',['←','→'])+row('网格 / 大图',['空格'])+
+    row('评星 / 清空',['1 – 5','0'])+row('标为待删除',['Delete'])+row('撤销',['Ctrl','Z'])+
+    row('照片信息',['I'])+row('关闭 / 返回',['Esc'])+row('显示本窗口',['?'])+
+    '</div><p>点击已选星级可清空评分。开启「评分后前进」即可连续选片。</p><p class="note">这是交互设计稿。仅操作样片，刷新可重置。</p>');
+}
+function importDemo(){
+  dialog('导入目录','<p>设计稿使用预设目录演示，只建立索引，保留原图位置。</p>'+
+    '<div class="importFolder">'+icon('folder')+'<div><b>春日漫游</b><small>D:/Photos/春日漫游</small></div></div>'+
+    '<label class="checkRow"><input type="checkbox" id="recursive" checked><span>包含子目录<small>样片目录含 2 张照片，子目录另有 2 张</small></span></label>'+
+    '<p class="note">这是设计稿，不会读取真实文件夹，也不会移动任何文件。</p>','模拟导入',()=>{
+    const count=$('recursive').checked?4:2;
+    let added=0;
+    for(let i=26;i<26+count;i++){
+      if(!list.some(p=>p.i===i)){list.push(sample(i,0,false));added++}
+    }
+    extra=true;$('folders').open=true;go('d3');
+    $('gridView').focus({preventScroll:true});
+    message(added?'已导入 '+added+' 张样片':'目录已收录，没有新增照片');
+  });
+}
+function confirmReview(){
+  if(!review()||!rows.length)return;
+  const target=rows.slice(), total=target.reduce((a,p)=>a+p.mb,0);
+  const dirs=new Set(target.map(directoryOf)).size;
+  dialog('移入系统回收站？',
+    '<div class="stats"><div><b>'+target.length+'</b><span>张照片</span></div><div><b>'+total.toFixed(1)+'</b><span>MB 合计</span></div><div><b>'+dirs+'</b><span>个文件夹</span></div></div>'+
+    '<p>请逐张核对原图路径。确认后只处理下面列出的文件。</p>'+
+    '<div class="reviewList">'+target.map(p=>'<div class="reviewItem"><img src="'+p.src+'" alt=""><div><b>'+p.file+'</b><small>'+pathOf(p)+'</small></div><span class="size">'+p.mb.toFixed(1)+' MB</span></div>').join('')+'</div>'+
+    '<p class="note">'+icon('info')+'仅模拟回收，不会删除磁盘上的任何文件。</p>','模拟移入回收站',()=>{
+    list=list.filter(p=>!target.includes(p));target.forEach(p=>nodes.delete(p.i));history=[];draw();message('已模拟回收 '+target.length+' 张样片');
+  },true);
+}
+$('nav').onclick=e=>{const b=e.target.closest('button');if(b)go(b.dataset.view)};
+$('tiles').onclick=e=>{
+  const b=e.target.closest('button');if(!b)return;
+  pick(+b.dataset.id);if(e.detail===2)view('big');
+};
+$('strip').onclick=e=>{const b=e.target.closest('button');if(b)pick(+b.dataset.id)};
+$('strip').addEventListener('wheel',e=>{
+  if(!e.deltaY||e.shiftKey)return;
+  e.preventDefault(); $('strip').scrollLeft+=e.deltaY;
+},{passive:false});
+$('rating').onclick=e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const n=+b.dataset.rate;change('stars',current.stars===n?0:n);
+};
+function sidebar(show){
+  const narrow=slim();
+  $('layout').classList.toggle('open',narrow&&show);
+  if(!narrow)$('layout').classList.toggle('collapsed',!show);
+  const target=show?'fold':'menu';
+  if(document.activeElement.closest('#sidebarPanel, #menu'))$(target).focus({preventScroll:true});
+  if(!narrow)update();
+}
+$('menu').onclick=()=>sidebar(true);
+$('fold').onclick=$('veil').onclick=()=>sidebar(false);
+$('advance').onclick=()=>{auto=!auto;update();message(auto?'评分后自动前进':'评分后停留在当前照片')};
+$('mark').onclick=()=>change('marked',!review());
+$('review').onclick=confirmReview;
+$('infoButton').onclick=()=>{$('infoPanel').hidden=!$('infoPanel').hidden;update()};
+$('infoPanel').onclick=e=>{if(e.target.closest('#closeInfo'))$('infoButton').click()};
+$('showGrid').onclick=() => view('grid');
+$('showFocus').onclick=() => view('big');
+$('large').onclick=()=>view('grid');
+$('prev').onclick=()=>step(-1); $('nextBtn').onclick=()=>step(1);
+$('empty').onclick=e=>{if(e.target.id==='back')go('all')};
+$('ratingFilter').onchange=e=>{filter=Number(e.target.value);current=undefined;draw(true);e.target.blur()};
+$('sortBy').onchange=e=>{sorted=e.target.value;draw();e.target.blur()};
+$('size').oninput=resize;
+$('size').onchange=e=>{e.target.blur();update()};
+$('import').onclick=importDemo;
+$('keys').onclick=help;
+$('demo').onclick=()=>dialog('重置样片演示？','<p>恢复初始的 24 张图库样片和 2 张待删除样片，本次模拟操作将被清空。</p>','重置演示',()=>{initial();$('layout').classList.remove('open')});
+$('toast').onclick=e=>{if(e.target.id==='undo')undo()};
+document.addEventListener('click',e=>{
+  const btn=e.target.closest('button');
+  if(e.detail&&btn&&!btn.closest('dialog'))btn.blur();
+});
+window.addEventListener('keydown',e=>{
+  if($('modal').open)return;
+  if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='i'){
+    e.preventDefault();
+    if(!e.repeat)importDemo();
+    return;
+  }
+  if(e.key==='Escape'){
+    if($('layout').classList.contains('open'))sidebar(false);
+    else if(!$('infoPanel').hidden)$('infoButton').click();
+    else view('grid');
+    return;
+  }
+  if(slim()&&$('layout').classList.contains('open'))return;
+  if(['SELECT','INPUT','SUMMARY'].includes(e.target.tagName)||e.altKey)return;
+  if(e.ctrlKey||e.metaKey){if(e.key.toLowerCase()==='z'&&!e.shiftKey){e.preventDefault();undo()}return}
+  if(e.key==='?'){help();return}
+  if(failed()||e.target.closest('button')&&[' ','Enter'].includes(e.key))return;
+  if(e.target.closest('button')&&/^[0-5]$|^Delete$/.test(e.key))return;
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
+    e.preventDefault();step(e.key==='ArrowRight'?1:-1);return;
+  }
+  if(e.repeat)return;
+  if(e.key===' '){e.preventDefault();view(mode==='grid'?'big':'grid')}
+  else if(e.key.toLowerCase()==='i')$('infoButton').click();
+  else if(!review()&&e.key==='Delete'&&!e.shiftKey){e.preventDefault();change('marked',true)}
+  else if(!review()&&/^[0-5]$/.test(e.key))change('stars',Number(e.key));
+});
+new ResizeObserver(resize).observe($('gridView'));
+window.addEventListener('resize',()=>{if(!slim())$('layout').classList.remove('open');resize()});
+$('libraryCover').src='photos/p01.jpg';
+initial();
+})();

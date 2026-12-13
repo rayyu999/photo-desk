@@ -1,0 +1,19 @@
+.superpowers/
+docs/reference/sidebar-original.png
+
+**/obj/
+**/bin/
+dist/
+
+# Local notes, environment and library files
+/CONTEXT.local.md
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+.vs/
+*.user

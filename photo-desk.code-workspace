@@ -1,0 +1,14 @@
+{
+  "settings": {
+    "files.exclude": {
+      "**/.superpowers": true
+    },
+    "files.encoding": "utf8"
+  },
+  "folders": [
+    {
+      "name": "Photo Desk · 选片台",
+      "path": "."
+    }
+  ]
+}

@@ -1,0 +1,118 @@
+const {chromium}=require('playwright'), assert=require('node:assert/strict'),fs=require('node:fs'), path=require('node:path');
+(async()=>{
+const output=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'photo-desk-preview-'));
+console.log('Test screenshots',output);
+const browser=await chromium.launch({channel:'chrome',headless:true});
+try{
+ const p=await browser.newPage({viewport:{width:1440,height:930}});
+ p.setDefaultTimeout(5000);
+ const err=[];p.on('pageerror',e=>{console.log('browser error', e.message);err.push(e.message)});
+ p.on('requestfailed',req=>console.log('failed',req.url().split('?')[0],req.failure().errorText));
+ const url=require('node:url').pathToFileURL(path.resolve(__dirname,'../design/index.html')).href;
+ await p.goto(url,{waitUntil:'networkidle',timeout:16000});
+ const count=s=>p.locator(s).count(), txt=s=>p.locator(s).innerText(),key=k=>p.keyboard.press(k), click=s=>p.locator(s).click(), snap=s=>p.screenshot({animations:'disabled',path:path.join(output,s+'.png')});
+ await snap('grid');
+ const checkMono=async()=> {
+   const colors=await p.evaluate(()=>[...new Set([...document.querySelectorAll('body *')].flatMap(el=>{
+     const st=getComputedStyle(el);
+     return ['color','backgroundColor','borderTopColor','outlineColor','boxShadow','fill','stroke','accentColor','backgroundImage'].flatMap(field=>st[field].match(/rgba?\([^)]+\)/g)||[]);
+   }))].filter(str=>{const [r,g,b]=str.match(/\d+/g);return r!==g||g!==b}));
+   assert.deepEqual(colors,[]);
+ };
+ await checkMono();
+ await p.mouse.move(2,2);
+ for (const width of [1540,1280,1221,1061,1040,835,750,615,500,390,360,320,1440]) {
+  await p.setViewportSize({width,height:width===1440?930:820});
+  await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  const layout=await p.evaluate(()=>({
+    columns:getComputedStyle(document.querySelector('#tiles')).gridTemplateColumns.split(' ').length,
+    clipped:[...document.querySelectorAll('aside,.libraryStatus,.libraryStatus span,nav button,nav summary,#import,header,h1,.tools,main,#work,footer,.file,.action,.caption>span:first-child')].filter(el=>el.clientWidth&&el.scrollWidth>el.clientWidth+1).map(el=>el.className||el.tagName),
+    start:document.querySelector('#tiles').getBoundingClientRect().top
+  }));
+  console.log(width,layout);assert.deepEqual(layout.clipped,[]);
+  if ([1061,1280,615,390].includes(width))await snap('studio-'+width);
+ }
+ const theme=await p.evaluate(()=>{
+  const rgb=(q,k)=>getComputedStyle(document.querySelector(q))[k];
+  const lum=c=>c.match(/\d+/g).slice(0,3).map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4).reduce((s,n,i)=>s+n*[.2126,.7152,.0722][i],0);
+  function contrast(sel,back,key='color'){
+   const a=lum(rgb(sel,key)),b=lum(rgb(back,'backgroundColor'));
+   return Math.round((Math.max(a,b)+.05)/(Math.min(a,b)+.05)*100)/100;
+  }
+  const textRatios=[['.caption','body'],['#amount','#amount'],['#demo','aside'],['#folders summary','aside'],['#keys','aside'],['nav button.active','nav button.active'],['#import','aside'],['#advance','footer']].map(([sel,b])=>[sel,contrast(sel,b)]);
+  return {canvas:rgb('body','backgroundColor'),scheme:rgb('body','colorScheme'),sidebar:rgb('aside','backgroundColor'),textRatios,star:contrast('.selected .mini svg','.tile.selected','fill'),selected:contrast('.check','.tile.selected','backgroundColor')};
+ });
+ console.log(theme);
+ assert.equal(theme.scheme,'light'); assert.ok(theme.textRatios.every(([,r])=>r>=4.5));
+ assert.ok(theme.star>=3&&theme.selected>=3);
+ assert.equal(theme.sidebar,'rgb(255, 255, 255)');
+ await p.setViewportSize({width:1440,height:715});
+ await p.locator('aside').screenshot({path:path.join(output,'sidebar.png'),animations:'disabled'});
+ await p.setViewportSize({width:1440,height:930});
+ await p.locator('#folders summary').focus();
+ await key('Space');assert.equal(await p.locator('#folderList').isVisible(),false);
+ await click('[data-view="good"]');assert.equal(await p.locator('#folderList').isVisible(),false);
+ await click('#folders summary');await click('[data-view="d1"]');assert.equal(await count('.tile'),4);
+ await click('#fold');assert.equal(await p.locator('aside').isVisible(),false);
+ await snap('wide');
+ await click('#menu');assert.equal(await p.locator('aside').isVisible(),true);assert.equal(await txt('#title'),'海岸线');
+ await click('[data-view="all"]');
+ await key('Control+i');assert.equal(await p.locator('#modal').isVisible(),true);await key('Escape');
+ await p.setViewportSize({width:750,height:830});
+ await click('#menu'); await snap('drawer');await click('#fold');assert.equal(await p.locator('aside').isVisible(),false);
+ await click('#menu');await key('Escape');assert.equal(await p.locator('aside').isVisible(),false);
+ await p.setViewportSize({width:1440,height:930});
+ assert.equal(await p.locator('#libraryCover').evaluate(img=>img.naturalWidth>0),true);
+ await click('#keys');assert.equal(await p.locator('#modal').isVisible(),true);await click('#accept');
+ await click('#demo');await click('#cancel');
+ await click('#infoButton'); await snap('info-light');await checkMono(); await click('#infoButton');
+ await click('#import'); await snap('import-light');await checkMono(); await click('#cancel');
+
+ await click('#tiles .selected');console.log('Page',await p.title(),await count('.tile'));
+ assert.equal(await count('.tile'),24);
+ assert.equal(await p.locator('#tiles img').evaluateAll(img=>img.filter(im=>im.naturalWidth>0).length),24);
+ await key('5');assert.equal(await count('#rating .lit'),5);
+ assert.equal(await count('#tiles .selected .mini .on'),5);
+ assert.equal(await count('#strip .selected .dots .on'),5);
+ await key('ArrowRight');assert.equal(await txt('#name'),'DSC_8423.JPG');
+ await key('Space');await snap('big');await checkMono();assert.equal(await p.locator('#bigView').isVisible(),true);
+ await click('#infoButton');
+ await p.setViewportSize({width:1061,height:820});
+ assert.ok(await p.evaluate(()=>{
+   const hint=document.querySelector('#hint').getBoundingClientRect();
+   return hint.right<=document.querySelector('#pos').getBoundingClientRect().left;
+ }), '大图按键提示遮住了照片序号');
+ await p.setViewportSize({width:1440,height:930});
+ await click('#infoButton');
+ await key('Delete');assert.equal(await count('.tile'),23);
+ assert.ok(await p.evaluate(()=>document.querySelector('#toast').getBoundingClientRect().bottom<=document.querySelector('#strip').getBoundingClientRect().top),'撤销提示遮住了胶片条');
+ await key('Control+z');assert.equal(await count('.tile'),24);
+ await key('Escape');await click('[data-view="none"]');const un=await count('.tile');
+ await click('#advance');await key('3');assert.equal(await count('.tile'),un-1);
+ await click('#import');await click('#accept');assert.equal(await count('.tile'),4);
+ await click('#import');await click('#accept');assert.equal(await count('.tile'),4);
+ await click('[data-view="all"]');assert.equal(await count('.tile'),28);
+ await key('Delete');await click('[data-view="trash"]');assert.equal(await count('.tile'),3);
+ await click('#review');assert.equal(await count('.reviewItem'),3);
+ await snap('review');await checkMono();await click('#cancel');await click('#mark');assert.equal(await count('.tile'),2);
+ await click('#review');await click('#accept');assert.equal(await count('.tile'),0);
+ await click('#back');assert.equal(await count('.tile'),28);
+ await p.reload({waitUntil:'networkidle'});
+ await click('#import');await click('#accept');
+ await key('4');assert.equal(await count('#rating .lit'),4,'导入后可直接按数字评分');
+ await key('Delete');await key('ArrowRight');await key('Delete');
+ await click('[data-view="trash"]');await click('#review');
+ assert.equal(await count('.reviewItem'),4);
+ assert.equal(await txt('.stats>div:last-child b'),'4','父目录与子目录分别计数');
+ assert.equal(await p.evaluate(()=>document.activeElement.id),'cancel');
+ await key('Escape');
+ await p.reload({waitUntil:'networkidle'});
+ await p.setViewportSize({width:750,height:830});await snap('side');
+ await click('#menu');await click('[data-view="good"]');assert.ok(await count('.tile')>0);
+ await p.setViewportSize({width:390,height:812});await snap('small');
+ await p.goto(url,{waitUntil:'load'});
+ assert.equal(await count('.tile'),24);assert.equal(await p.locator('#tiles img').evaluateAll(img=>img.filter(im=>im.naturalWidth>0).length),24);
+ await p.setViewportSize({width:1250,height:790});await snap('offline');await checkMono();
+ assert.deepEqual(err,[]);console.log('PASS monochrome controls, offline, filter, advance, undo, scoring, import, review, reset, responsive');
+}finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

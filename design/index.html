@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Photo Desk · 选片台设计稿</title>
+<link rel="stylesheet" href="desk.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true"><defs>
+<symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7.4" height="7.4" rx="1.4"/><rect x="13.6" y="3" width="7.4" height="7.4" rx="1.4"/><rect x="3" y="13.6" width="7.4" height="7.4" rx="1.4"/><rect x="13.6" y="13.6" width="7.4" height="7.4" rx="1.4"/></symbol>
+<symbol id="photo" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><circle cx="8" cy="9" r="1.6"/><path d="m4 19 6-6 3 3 4-5 4 4"/></symbol>
+<symbol id="library" viewBox="0 0 24 24"><rect x="6" y="3" width="15.5" height="14" rx="2.4"/><path d="M2.5 7v11a3 3 0 0 0 3 3H17M7 16l5.5-5.5 3 3L18 11l3 3"/><circle cx="11" cy="7.5" r="1.1"/></symbol>
+<symbol id="addAlbum" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.25"/><path d="M12 8v8M8 12h8"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M2 18V6q0-2 2-2h5l2.5 3H20q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/></symbol>
+<symbol id="star" viewBox="0 0 24 24"><path d="m12 2.6 2.93 5.95 6.58.96-4.76 4.63 1.12 6.55L12 17.6l-5.87 3.09 1.12-6.55-4.76-4.63 6.58-.96z"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24"><path d="M3 6.5h18M9 6V3h6v3M5.5 7l.9 12a2 2 0 0 0 2 2h7.2a2 2 0 0 0 2-2l.9-12M10 10.5v6M14 10.5v6"/></symbol>
+<symbol id="key" viewBox="0 0 24 24"><rect x="1.7" y="5" width="20.6" height="14" rx="2.6"/><path d="M5.5 9h.1M10 9h.1M14 9h.1M18.5 9h.1M5.5 12h.1M10 12h.1M14 12h.1M18.5 12h.1M8.5 15.4h7"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4.2 4.5L19 7"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+<symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.2"/></symbol>
+<symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="sort" viewBox="0 0 24 24"><path d="M3 5h12M3 10h8M3 15h5M17 9v11m-4-4 4 4 4-4"/></symbol>
+<symbol id="filter" viewBox="0 0 24 24"><path d="M3 7h9m6 0h3M3 17h3m6 0h9"/><circle cx="15" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></symbol>
+<symbol id="reset" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.7 7M3 5v6h6"/></symbol>
+<symbol id="sidebar" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+<symbol id="restore" viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M4 11h10q7 0 7 7"/></symbol>
+<symbol id="unrated" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.8" stroke-dasharray="3 3.14"/><circle cx="12" cy="12" r="1.2"/></symbol>
+</defs></svg>
+<div id="layout">
+<button id="veil" aria-label="收起侧栏"></button>
+<aside id="sidebarPanel" aria-label="Photo Desk 侧栏">
+  <div class="brand">
+    <svg class="brandmark" width="30" height="30" viewBox="0 0 40 40" role="img" aria-label="Photo Desk">
+      <title>Photo Desk</title>
+      <rect width="40" height="40" rx="12" fill="currentColor"/>
+      <circle cx="26.8" cy="12.3" r="3.5" fill="#f0f0f0"/>
+      <path d="M6.8 26.6 15.4 14a1.65 1.65 0 0 1 2.75 0l5.9 8.7" fill="none" stroke="#fff" stroke-linecap="round" stroke-width="3.1"/>
+      <path d="m15 29 11.1-9.3a1.75 1.75 0 0 1 2.64.5L33 27.1" fill="none" stroke="#f0f0f0" stroke-linecap="round" stroke-width="3.1"/>
+    </svg>
+    <button id="fold" class="iconbtn" aria-label="收起侧栏" title="收起侧栏" aria-controls="sidebarPanel"><svg class="ico"><use href="#sidebar"/></svg></button>
+  </div>
+  <button id="import" aria-keyshortcuts="Control+i" title="导入目录 · Ctrl + I">
+    <svg class="ico"><use href="#addAlbum"/></svg>导入目录<kbd>Ctrl + I</kbd>
+  </button>
+  <nav aria-label="图库导航" id="nav">
+    <div id="collection"></div>
+    <details id="folders" open>
+      <summary>文件夹<svg class="ico"><use href="#down"/></svg></summary>
+      <div id="folderList"></div>
+    </details>
+  </nav>
+  <div class="asidefoot">
+    <button id="keys"><svg class="ico"><use href="#key"/></svg>快捷键<kbd>?</kbd></button>
+    <div class="libraryStatus">
+      <img id="libraryCover" alt="" width="30" height="30">
+      <span>本地图库</span><small>演示</small>
+      <button id="demo" class="iconbtn" aria-label="重置样片" title="重置样片"><svg class="ico"><use href="#reset"/></svg></button>
+    </div>
+  </div>
+</aside>
+<main>
+  <header>
+    <div class="heading">
+      <button id="menu" class="iconbtn" aria-controls="sidebarPanel" title="展开侧栏" aria-label="展开侧栏"><svg class="ico"><use href="#sidebar"/></svg></button>
+      <h1 id="title">全部照片</h1><span id="amount"></span><span id="left" hidden></span>
+    </div>
+    <div class="viewTools">
+      <div class="views" role="group" aria-label="浏览方式">
+        <button id="showGrid" title="网格视图" aria-label="网格视图"><svg class="ico"><use href="#grid"/></svg><span>网格</span></button>
+        <button id="showFocus" title="大图视图 · 空格" aria-label="大图视图"><svg class="ico"><use href="#photo"/></svg><span>大图</span></button>
+      </div>
+      <button id="infoButton" class="iconbtn" title="照片信息 · I" aria-label="照片信息"><svg class="ico"><use href="#info"/></svg></button>
+    </div>
+    <div class="tools" id="tools">
+      <label class="picker" id="filterBox"><svg class="ico"><use href="#filter"/></svg>
+        <select id="ratingFilter" aria-label="星级筛选"><option value="-1">全部星级</option><option value="0">未评分</option><option value="1">一星及以上</option><option value="2">二星及以上</option><option value="3">三星及以上</option><option value="4">四星及以上</option><option value="5">仅五星</option></select>
+        <svg class="ico drop"><use href="#down"/></svg>
+      </label>
+      <label class="picker"><svg class="ico"><use href="#sort"/></svg>
+        <select aria-label="排序" id="sortBy"><option value="new">拍摄时间降序</option><option value="old">拍摄时间升序</option><option value="rate">评分优先</option><option value="name">文件名升序</option></select>
+        <svg class="ico drop"><use href="#down"/></svg>
+      </label>
+      <label id="sizeBox" title="缩略图大小"><svg class="ico"><use href="#photo"/></svg><input type="range" id="size" min="0" max="100" value="43" aria-label="缩略图大小"><svg class="ico"><use href="#photo"/></svg></label>
+      <button class="danger" id="review">移入回收站</button>
+    </div>
+    <div id="spread" role="img" aria-label="评分分布"></div>
+  </header>
+  <div id="notice" hidden><svg class="ico" aria-hidden="true"><use href="#info"/></svg><span id="noticeText"></span></div>
+  <div id="work">
+    <section id="gridView" tabindex="-1" aria-label="照片网格"><div id="tiles"></div></section>
+    <section id="bigView" aria-label="大图预览" hidden>
+      <div class="lightbox">
+        <div class="canvas"><img alt="" id="large"></div>
+        <button id="prev" class="arrow" aria-label="上一张" title="上一张 · ←"><svg class="ico reverse"><use href="#next"/></svg></button>
+        <button id="nextBtn" class="arrow" aria-label="下一张" title="下一张 · →"><svg class="ico"><use href="#next"/></svg></button>
+        <span id="pos"></span>
+        <div id="hint" aria-hidden="true">
+          <span><kbd>←</kbd><kbd>→</kbd>换片</span><span><kbd>1</kbd>–<kbd>5</kbd>评分</span><span><kbd>空格</kbd>网格</span><span><kbd>I</kbd>信息</span>
+        </div>
+      </div>
+      <div id="strip" role="group" aria-label="胶片条"></div>
+    </section>
+    <section id="empty" hidden></section>
+    <section id="infoPanel" aria-label="照片信息" hidden></section>
+  </div>
+  <footer id="controls">
+    <div class="file"><img id="small" alt=""><div><strong id="name"></strong><div class="metadata"><span id="folderName"></span><span id="takenAt"></span></div></div></div>
+    <div id="rating" role="group" aria-label="为当前照片评分"></div>
+    <div class="action"><button role="switch" aria-checked="false" id="advance" title="评分后自动前进" aria-label="评分后自动前进"><i></i><span>评分后前进</span></button><button id="mark"></button></div>
+  </footer>
+</main>
+</div>
+<dialog id="modal" aria-labelledby="dialogTitle"></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="desk.js"></script>
+</body>
+</html>
