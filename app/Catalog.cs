@@ -91,12 +91,10 @@ internal sealed partial class Catalog : IDisposable
     public Dictionary<string, Photo> Snapshot() => new(byPath, StringComparer.OrdinalIgnoreCase);
     public bool Active(Photo p) => !p.Trashed && Folders.Any(f => f.Contains(p.Path));
 
-    public void Register(Folder root)
+    public void Register(Folder root) => RegisterChecked(LocalFile.Prepare(root));
+
+    internal void RegisterChecked(Folder root)
     {
-        if (Path.GetFullPath(root.Path).Split('\\').Contains(Trash.Bin, StringComparer.OrdinalIgnoreCase))
-            throw new IOException("不能导入回收目录");
-        LocalFile.CheckPath(root.Path);
-        if (!Directory.Exists(root.Path)) throw new DirectoryNotFoundException("目录不存在");
         var index = Folders.FindIndex(f => string.Equals(f.Path, root.Path, StringComparison.OrdinalIgnoreCase));
         if (index >= 0 && !root.Recursive && Folders[index].Recursive &&
             byPath.Values.Any(p => p.Marked && Folders[index].Contains(p.Path) && !root.Contains(p.Path)))
@@ -147,8 +145,8 @@ internal sealed partial class Catalog : IDisposable
         {
             if (reserved.Contains(item.Path)) continue;
             byPath.TryGetValue(item.Path, out var old);
-            var same = old?.Stamp.Identity == item.Stamp.Identity;
-            var unchanged = old?.Stamp == item.Stamp;
+            var same = item.Stamp.SameFile(old?.Stamp, item.Legacy);
+            var unchanged = item.Stamp.Matches(old?.Stamp, item.Legacy);
             changes.Add(new Photo(old?.Id ?? Guid.NewGuid().ToString("N"), item.Path, item.Stamp, item.Info,
                 unchanged ? old!.Version : Guid.NewGuid().ToString("N"), same ? old!.Stars : 0,
                 unchanged && old!.Marked));
@@ -159,6 +157,7 @@ internal sealed partial class Catalog : IDisposable
 
     public List<Photo> Finish(Folder folder, Scan scan)
     {
+        if (scan.Cancelled) return [];
         var missing = byPath.Values.Where(p => !p.Offline && !reserved.Contains(p.Path) && folder.Contains(p.Path) && !scan.Seen.Contains(p.Path))
             .Select(p => p with { Offline = true }).ToList();
         Save(missing);
@@ -189,17 +188,44 @@ internal sealed partial class Catalog : IDisposable
         return photo;
     }
 
-    public Photo Edit(Ticket t, int? stars, bool? marked)
+    Photo CheckEdit(Ticket t, int? stars, bool? marked)
     {
         var old = Require(t);
         if (reserved.Contains(old.Path)) throw new InvalidOperationException("上次操作尚未核实，请刷新图库");
         if ((stars == null) == (marked == null) || stars is < 0 or > 5 || stars != null && old.Marked)
             throw new InvalidOperationException("无效的评分或待删操作");
+        if (marked != false && old.Offline) throw new IOException("文件离线，请刷新图库");
+        return old;
+    }
+
+    static void VerifyEdit(Photo old)
+    {
+        try { using var check = LocalFile.Verified(old); }
+        catch (Exception ex) { throw new IOException(LocalFile.Reason(old.Path, ex), ex); }
+    }
+
+    public Photo Edit(Ticket t, int? stars, bool? marked)
+    {
+        var old = CheckEdit(t, stars, marked);
+        if (marked != false) VerifyEdit(old);
+        return SaveEdit(old, stars, marked);
+    }
+
+    public async Task<Photo> EditAsync(Ticket t, int? stars, bool? marked, CancellationToken cancel)
+    {
+        var old = CheckEdit(t, stars, marked);
         if (marked != false)
         {
-            if (old.Offline) throw new IOException("文件离线，请刷新图库");
-            using var check = LocalFile.Verified(old);
+            await Task.Run(() => VerifyEdit(old), cancel);
+            cancel.ThrowIfCancellationRequested();
+            // A scan may have merged a new version while the file was being verified.
+            old = CheckEdit(t, stars, marked);
         }
+        return SaveEdit(old, stars, marked);
+    }
+
+    Photo SaveEdit(Photo old, int? stars, bool? marked)
+    {
         var changed = old with { Stars = stars ?? old.Stars, Marked = marked ?? old.Marked };
         Save([changed]);
         return changed;

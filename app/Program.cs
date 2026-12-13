@@ -58,9 +58,23 @@ internal sealed class DeskWindow : Window
         MinWidth = 560;
         MinHeight = 500;
         Content = web;
-        Closing += (_, args) =>
+        bool draining = false;
+        Closing += async (_, args) =>
         {
             if (session?.Recycling == true) { args.Cancel = true; return; }
+            // Edits already accepted from WebView2 must reach SQLite. A scan
+            // can be cancelled without waiting for a stalled network read.
+            var writes = session?.StopAndDrain();
+            if (writes is { IsCompleted: false })
+            {
+                args.Cancel = true;
+                if (draining) return;
+                draining = true;
+                IsEnabled = false;
+                await writes;
+                await Dispatcher.InvokeAsync(Close);
+                return;
+            }
             lifetime.Cancel();
         };
         Closed += (_, _) => { web.Dispose(); catalog.Dispose(); };

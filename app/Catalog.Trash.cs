@@ -123,7 +123,7 @@ internal sealed partial class Catalog
 
     // File.Exists collapses denied access, offline volumes and missing paths.
     // Walk from the root so a missing child behind a junction never counts.
-    static string Probe(Photo photo, string root)
+    static string Probe(Photo photo, string root, bool reportErrors = false)
     {
         try
         {
@@ -132,34 +132,36 @@ internal sealed partial class Catalog
             foreach (var part in Path.GetRelativePath(root, photo.ReadPath).Split('\\'))
             {
                 var path = Path.Combine(parent, part);
-                try { LocalFile.CheckPath(path); }
+                try { LocalFile.CheckAttributes(File.GetAttributes(path)); }
                 catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
                 {
                     LocalFile.CheckPath(parent);
-                    return File.GetAttributes(parent).HasFlag(FileAttributes.Directory) ? "missing" : "offline";
+                    LocalFile.CheckDirectory(parent);
+                    return "missing";
                 }
                 parent = path;
             }
-            using var file = LocalFile.Open(photo.ReadPath, out var stamp);
-            return stamp == photo.Stamp ? "ok" : "changed";
+            using var file = LocalFile.OpenScanned(photo.ReadPath, out var stamp, out var legacy);
+            return stamp.Matches(photo.Stamp, legacy) ? "ok" : "changed";
         }
-        catch (Exception) { return "offline"; }
+        catch (Exception) when (!reportErrors) { return "offline"; }
     }
 
-    static string InspectTrash(Photo p)
+    static string InspectTrash(Photo p, bool reportErrors = false)
     {
         try { Trash.Validate(p); }
         catch (Exception) { return "unverified"; }
-        return Probe(p, p.TrashRoot!);
+        return Probe(p, p.TrashRoot!, reportErrors);
     }
 
     public string? BinStatus(Photo p) => !p.Trashed ? null : reserved.Contains(p.Path)
         ? "unverified" : availability.GetValueOrDefault(p.Id, p.Offline ? "offline" : "ok");
 
-    public async Task<string> CheckTrashAsync(Photo p)
+    public async Task<string> CheckTrashAsync(Photo p, bool reportErrors = false)
     {
         if (reserved.Contains(p.Path)) return "unverified";
-        return availability[p.Id] = await Task.Run(() => InspectTrash(p));
+        try { return availability[p.Id] = await Task.Run(() => InspectTrash(p, reportErrors)); }
+        catch { availability[p.Id] = "offline"; throw; }
     }
 
     public async Task RefreshTrashAsync(CancellationToken token)

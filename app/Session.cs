@@ -13,7 +13,17 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
     CancellationTokenSource? scanning;
     string? chosen;
     bool choosing;
+    bool closing;
+    Task lastCommand = Task.CompletedTask;
+    Task lastWrite = Task.CompletedTask;
     public bool Recycling { get; private set; }
+
+    public Task StopAndDrain()
+    {
+        closing = true;
+        scanning?.Cancel();
+        return lastWrite;
+    }
 
     object Show(Photo p) => new
     {
@@ -38,6 +48,15 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         int read = 0, skipped = 0, unsupported = 0, invalidated = 0;
         try
         {
+            if (imported)
+            {
+                Post("scanning", new { folders = db.Folders, folders[0].Path, imported = false, checking = true });
+                var root = await Task.Run(() => LocalFile.Prepare(folders[0]), cancel.Token).WaitAsync(cancel.Token);
+                cancel.Token.ThrowIfCancellationRequested();
+                db.RegisterChecked(root);
+                folders = [root];
+                Library();
+            }
             foreach (var root in folders)
             {
                 var known = db.Snapshot();
@@ -47,7 +66,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
                 {
                     cancel.Token.ThrowIfCancellationRequested();
                     invalidated += batch.Count(item => known.TryGetValue(item.Path, out var old) &&
-                        old.Marked && old.Stamp != item.Stamp);
+                        db.Photos[old.Id].Marked && !item.Stamp.Matches(old.Stamp, item.Legacy));
                     var changes = db.Merge(batch);
                     Post("batch", new { photos = changes.Select(Show), count = read + scan.Seen.Count,
                         skipped = skipped + scan.Skipped, unsupported = unsupported + scan.Unsupported });
@@ -71,19 +90,36 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
 
     public async Task Receive(string payload)
     {
+        if (closing || Recycling || lifetime.IsCancellationRequested) return;
+        // WebView2 delivers another message while an earlier command awaits I/O.
+        // Serialize edits and commands that consume them. Release the queue as
+        // soon as a scan starts so the user can keep working during discovery.
+        var previous = lastCommand;
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task StartScan(Folder[] folders, bool imported)
+        {
+            var task = ScanFolders(folders, imported);
+            finished.TrySetResult();
+            await task;
+        }
         try
         {
             var m = JsonSerializer.Deserialize<JsonElement>(payload);
             var action = m.GetProperty("action").GetString();
-            if (Recycling || lifetime.IsCancellationRequested) return;
+            if (action == "stop") { scanning?.Cancel(); return; }
+            var write = action is "edit" or "recycle" or "restore" or "undoBatch" or "purge" or "emptyBin" or "forgetMissing";
+            if (write) lastWrite = finished.Task;
+            lastCommand = finished.Task;
+            await previous;
+            if (closing && !write || lifetime.IsCancellationRequested) return;
             if (refreshing) throw new InvalidOperationException("正在核对回收记录，请稍后重试");
-            if (scanning != null && action is not ("stop" or "edit")) throw new InvalidOperationException("请先等待扫描完成或停止扫描");
+            if (scanning != null && action != "edit") throw new InvalidOperationException("请先等待扫描完成或停止扫描");
             switch (action)
             {
                 case "ready":
                     await RefreshBin(inspectAll: false);
                     if (db.Interrupted != 0) Post("message", "上次回收中断，已停止操作，请重新核对文件。");
-                    await ScanFolders(db.Folders.ToArray(), false);
+                    await StartScan(db.Folders.ToArray(), false);
                     break;
                 case "choose":
                     if (choosing) return;
@@ -95,26 +131,23 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
                     break;
                 case "import":
                     if (chosen == null) return;
-                    var root = new Folder(Path.GetFullPath(chosen), m.GetProperty("recursive").GetBoolean());
+                    var root = new Folder(chosen, m.GetProperty("recursive").GetBoolean());
                     chosen = null;
-                    db.Register(root);
-                    Library();
-                    await ScanFolders([root], true);
+                    await StartScan([root], true);
                     break;
                 case "refreshBin": await RefreshBin(); break;
                 case "refresh":
                     await RefreshBin();
-                    await ScanFolders(db.Folders.ToArray(), false);
+                    await StartScan(db.Folders.ToArray(), false);
                     break;
-                case "stop": scanning?.Cancel(); break;
                 case "detach":
                     db.Detach(db.Folders.Single(f => f.Path == m.GetProperty("path").GetString()));
                     Library();
                     break;
                 case "edit":
                     var key = m.Deserialize<Ticket>(Json)!;
-                    db.Edit(key, m.TryGetProperty("stars", out var s) ? s.GetInt32() : null,
-                        m.TryGetProperty("marked", out var mark) ? mark.GetBoolean() : null);
+                    await db.EditAsync(key, m.TryGetProperty("stars", out var s) ? s.GetInt32() : null,
+                        m.TryGetProperty("marked", out var mark) ? mark.GetBoolean() : null, lifetime);
                     break;
                 case "recycle" or "restore" or "undoBatch" or "purge" or "emptyBin" or "forgetMissing":
                     Recycling = true;
@@ -129,5 +162,6 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             Library();
             Post("error", ex.Message);
         }
+        finally { finished.TrySetResult(); }
     }
 }

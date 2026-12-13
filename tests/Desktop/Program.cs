@@ -15,6 +15,9 @@ static Ticket Key(Photo photo) => new(photo.Id, photo.Version);
 var fixture = Path.GetFullPath(args[0]);
 if (args.Contains("--ui")) { await DesktopSmoke.Run(fixture); return; }
 var home = Directory.CreateTempSubdirectory("PhotoDesk-test-").FullName;
+NetworkTests.RootAliases();
+await NetworkTests.Identities(home, fixture);
+await NetworkTests.BoundedScan(home, fixture);
 TrashTests.LegacyCatalog(home, fixture);
 TrashTests.RoundTrip(home, fixture);
 TrashTests.RefuseUnsafeTarget(home, fixture);

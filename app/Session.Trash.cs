@@ -63,7 +63,7 @@ internal sealed partial class Session
                 if (action == "forgetMissing") await db.ForgetMissingAsync(p);
                 else
                 {
-                    if (p.Trashed && await db.CheckTrashAsync(p) != "ok")
+                    if (p.Trashed && await db.CheckTrashAsync(p, reportErrors: true) != "ok")
                         throw new IOException("回收文件缺失、已变化或无法核实，请刷新回收站");
                     var plan = action switch
                     {
@@ -91,7 +91,7 @@ internal sealed partial class Session
                 }
                 count++;
             }
-            catch (Exception ex) { issues.Add(new(p.Path, ex.Message)); }
+            catch (Exception ex) { issues.Add(new(p.Path, LocalFile.Reason(p.Path, ex))); }
         }
 
         if (moved.Count != 0)

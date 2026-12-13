@@ -23,16 +23,14 @@ internal static class Trash
 
     static string Destination(string original, string root, string batch)
     {
+        // Validate the UNC server and share too. Path.GetPathRoot does not
+        // include the separator after a share and may include a device prefix.
+        LocalFile.Validate(root, importing: true);
+        LocalFile.Validate(original, importing: true);
         if (batch.Length != 20 || batch[15] != '-' || !batch[16..].All(char.IsAsciiHexDigit) ||
             !DateTime.TryParseExact(batch[..15], DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
-            !LocalFile.Supported(original) || !Path.IsPathFullyQualified(root) ||
-            !Path.IsPathFullyQualified(original) ||
-            Path.GetFullPath(root) != root || Path.GetFullPath(original) != original ||
-            !new Folder(root, true).Contains(original) ||
-            original[Path.GetPathRoot(original)!.Length..].Split('\\').Any(part =>
-                part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ') ||
-                part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-                part.Equals(Bin, StringComparison.OrdinalIgnoreCase)))
+            !LocalFile.Supported(original) || Path.GetFullPath(root) != root || Path.GetFullPath(original) != original ||
+            !new Folder(root, true).Contains(original))
             throw new IOException("无效的回收路径或批次");
         var relative = Path.GetRelativePath(root, original);
         if (relative == "." || relative.StartsWith(@"..\") || Path.IsPathRooted(relative))
@@ -49,7 +47,8 @@ internal static class Trash
 
     static TrashPlan Move(Photo photo, string root, string batch, DateTimeOffset timestamp)
     {
-        if (photo.Trashed || photo.Offline) throw new IOException("照片不在图库或已离线");
+        if (photo.Trashed || photo.Offline)
+            throw new IOException(photo.Path.StartsWith(@"\\") ? "照片已离线，请检查 NAS 连接" : "照片不在图库或已离线");
         return new("trash", photo, photo with
         {
             Trashed = true, Marked = false, TrashRoot = root, TrashBatch = batch, TrashAt = timestamp,
@@ -118,7 +117,8 @@ internal static class Trash
             {
                 dirs.Pin(Path.GetDirectoryName(before.ReadPath)!);
                 using var file = Open(before.ReadPath, DeleteAccess | Read);
-                if (LocalFile.Inspect(file, before.ReadPath, writable: true) != before.Stamp)
+                var stamp = LocalFile.Inspect(file, before.ReadPath, out var legacy, writable: true);
+                if (!stamp.Matches(before.Stamp, legacy))
                     throw new IOException("照片已修改或被替换，请刷新图库");
                 if (action == "purge")
                 {
@@ -141,7 +141,11 @@ internal static class Trash
                     }
                     var target = dirs.Pin(Path.GetDirectoryName(after!.ReadPath)!, create: true);
                     Rename(file, target, after.ReadPath, BeforeRename);
-                    if (LocalFile.Inspect(file, after.ReadPath) != after.Stamp)
+                    // Reopen the destination while the source handle still denies writes
+                    // and renames. An SMB handle can retain its pre-rename path.
+                    using var moved = Open(after.ReadPath, Read, share: FileShare.Read | FileShare.Delete);
+                    var final = LocalFile.Inspect(moved, after.ReadPath, out var finalLegacy);
+                    if (!final.Matches(after.Stamp, finalLegacy))
                         throw new IOException("移动后无法确认照片身份");
                 }
             }
@@ -188,9 +192,12 @@ internal static class Trash
         {
             path = Path.TrimEndingDirectorySeparator(path);
             if (handles.TryGetValue(path, out var handle)) return handle;
-            if (Path.GetDirectoryName(path) is string parent) Pin(parent, create);
-            if (create && !CreateDirectory(path, 0) && Marshal.GetLastWin32Error() != 183)
-                throw new Win32Exception();
+            if (Path.GetDirectoryName(path) is string parent)
+            {
+                Pin(parent, create);
+                if (create && !CreateDirectory(path, 0) && Marshal.GetLastWin32Error() != 183)
+                    throw new Win32Exception();
+            }
             handle = PinDirectory(path);
             handles.Add(path, handle);
             return handle;
@@ -300,7 +307,7 @@ internal static class Trash
                         if (receipt == null || receipt.Root != photo.TrashRoot || receipt.Batch != photo.TrashBatch) return;
                         using var handle = Open(manifest, Read | DeleteAccess);
                         var stamp = LocalFile.Inspect(handle, manifest);
-                        if (stamp.Bytes > 32 * 1024 * 1024) return;
+                        if (stamp.Identity.Length == 0 || stamp.Bytes > 32 * 1024 * 1024) return;
                         using var stream = new FileStream(handle, FileAccess.Read);
                         if (Convert.ToHexString(SHA256.HashData(stream)) != receipt.Digest) return;
                         stream.Position = 0;

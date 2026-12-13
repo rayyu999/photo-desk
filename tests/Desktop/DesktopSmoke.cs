@@ -53,13 +53,17 @@ internal static class DesktopSmoke
                     await window.Start();
                     var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     window.Browser.Environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
-                    var rated = await Exercise(window, photos, hashes);
+                    var (rated, lastEdit) = await Exercise(window, photos, hashes);
+                    var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    window.Closed += (_, _) => closed.TrySetResult();
                     window.Close();
+                    await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
                     using (var db = new Catalog(home))
                     {
                         if (db.Photos.Count != 116 || db.Photos.Values.Any(p => p.Trashed || p.Marked) ||
                             !db.Photos.Values.Any(p=>p.Stars==4) ||
-                            !db.Photos.Values.Any(p => Path.GetFileName(p.Path) == rated && p.Stars == 3))
+                            !db.Photos.Values.Any(p => Path.GetFileName(p.Path) == rated && p.Stars == 3) ||
+                            !db.Photos.Values.Any(p => Path.GetFileName(p.Path) == lastEdit && p.Stars == 2))
                             throw new Exception("Incorrect persisted state");
                     }
                     VerifyFiles(photos, hashes, 116);
@@ -78,7 +82,7 @@ internal static class DesktopSmoke
         return finished.Task;
     }
 
-    static async Task<string> Exercise(DeskWindow window, string photos, IReadOnlyDictionary<string,string> hashes)
+    static async Task<(string, string)> Exercise(DeskWindow window, string photos, IReadOnlyDictionary<string,string> hashes)
     {
         var core = window.Browser;
         const string helpers = "const q=s=>document.querySelector(s),hit=s=>q(s).click(),key=(k,ctrlKey=false)=>document.body.dispatchEvent(new KeyboardEvent('keydown',{key:k,ctrlKey,bubbles:true}));";
@@ -433,8 +437,35 @@ internal static class DesktopSmoke
         await Wait("!q('#largeError').hidden && q('#largeError').textContent.includes('无法加载照片')");
         if (requests != 2) throw new Exception($"Expected one offline attempt and one retry after reconnect, saw {requests}");
         await Eval("key('Escape')");
+
+        // 12. Newly discovered rows stay after the selected row until explicit sorting.
+        Post("scanning", new { folders = new[] { new { path = unc, recursive = true } }, path = unc, imported = false });
+        await Wait("!q('#stop').hidden && q('.tile.selected')");
+        await Eval("hit('.tile.selected')");
+        Post("batch", new { photos = new[] { Row("a-earlier", Path.Combine(unc, "earlier.jpg")) } });
+        await Wait("!q('#resort').hidden && q('.tile.selected').offsetLeft===0 && q('#name').textContent==='offline.jpg'");
+        Post("done", new { issues = Array.Empty<string>(), skipped = 0, unsupported = 0 });
+        await Wait("q('#stop').hidden && !q('#resort').hidden");
+        await Eval("hit('#resort')");
+        await Wait("q('#resort').hidden && q('.tile.selected').offsetLeft>0 && q('#name').textContent==='offline.jpg'");
         await Refresh();
         await Wait("q('#amount').textContent==='116 张' && Array.from(document.querySelectorAll('.tile img')).every(im=>im.naturalWidth>0)");
-        return ratedName;
+
+        // 13. Close as soon as the native handler has accepted the last key.
+        var lastName = await Text("q('#name').textContent");
+        if (lastName == ratedName)
+        {
+            await Eval("key('ArrowRight')");
+            lastName = await Text("q('#name').textContent");
+        }
+        var accepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        core.WebMessageReceived += (_, e) =>
+        {
+            var message = JsonSerializer.Deserialize<JsonElement>(e.WebMessageAsJson);
+            if (message.TryGetProperty("stars", out var value) && value.GetInt32() == 2) accepted.TrySetResult();
+        };
+        await Eval("key('1');key('5');key('2')");
+        await accepted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        return (ratedName, lastName);
     }
 }

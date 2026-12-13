@@ -1,12 +1,10 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
+using System.Threading.Channels;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using Microsoft.Win32.SafeHandles;
 
 namespace PhotoDesk;
 
@@ -17,7 +15,15 @@ internal record Folder(string Path, bool Recursive)
         Recursive && file.StartsWith(System.IO.Path.TrimEndingDirectorySeparator(Path).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
 }
 
-internal record Stamp(string Identity, long Bytes, long Written);
+internal record Stamp(string Identity, long Bytes, long Written)
+{
+    // The legacy key is observed on this same handle, never inferred from the path.
+    public bool SameFile(Stamp? old, string? legacy) =>
+        old != null && Identity.Length != 0 && (old.Identity == Identity || legacy != null && old.Identity == legacy);
+
+    public bool Matches(Stamp? old, string? legacy) =>
+        SameFile(old, legacy) && old!.Bytes == Bytes && old.Written == Written;
+}
 internal record Details(int Width, int Height, int Orientation, string Date, string? Camera, string? Lens, bool FromExif);
 internal record Photo(string Id, string Path, Stamp Stamp, Details Info, string Version,
                       int Stars = 0, bool Marked = false, bool Offline = false,
@@ -27,78 +33,8 @@ internal record Photo(string Id, string Path, Stamp Stamp, Details Info, string 
     [System.Text.Json.Serialization.JsonIgnore]
     public string ReadPath => Trashed ? TrashPath ?? throw new IOException("回收路径缺失") : Path;
 }
-internal record Found(string Path, Stamp Stamp, Details Info);
+internal record Found(string Path, Stamp Stamp, Details Info, string? Legacy = null);
 internal record Issue(string Path, string Reason);
-
-internal static class LocalFile
-{
-    private const FileAttributes Skip = FileAttributes.Offline | FileAttributes.ReparsePoint |
-        (FileAttributes)0x40000 | (FileAttributes)0x400000; // RecallOnOpen / RecallOnDataAccess
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct HandleInfo
-    {
-        public FileAttributes Attributes;
-        public uint CreatedLow, CreatedHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
-        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
-    }
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out HandleInfo info);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder path, uint size, uint flags);
-
-    public static void CheckPath(string path)
-    {
-        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\") ||
-            new DriveInfo(path).DriveType is not (DriveType.Fixed or DriveType.Removable))
-            throw new IOException("仅支持本机目录");
-        for (string? part = path; part != null; part = Path.GetDirectoryName(part))
-            if ((File.GetAttributes(part) & Skip) != 0)
-                throw new IOException("已跳过链接或云端占位文件");
-    }
-
-    public static FileStream Open(string path, out Stamp stamp)
-    {
-        CheckPath(path);
-        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-        try
-        {
-            stamp = Inspect(stream.SafeFileHandle, path);
-            return stream;
-        }
-        catch { stream.Dispose(); throw; }
-    }
-
-    internal static Stamp Inspect(SafeFileHandle handle, string path, bool directory = false, bool writable = false)
-    {
-        if (!GetFileInformationByHandle(handle, out var f)) throw new Win32Exception();
-        if ((f.Attributes & (Skip | FileAttributes.Device)) != 0 ||
-            f.Attributes.HasFlag(FileAttributes.Directory) != directory ||
-            !directory && (f.IndexHigh | f.IndexLow) == 0)
-            throw new IOException("无法核对文件身份");
-        if (writable && f.Attributes.HasFlag(FileAttributes.ReadOnly))
-            throw new IOException("文件只读");
-        var actual = new StringBuilder(path.Length + 8);
-        uint length = GetFinalPathNameByHandle(handle, actual, (uint)actual.Capacity, 0);
-        if (length == 0 || length >= actual.Capacity ||
-            !string.Equals(actual.ToString(), @"\\?\" + path, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("文件路径已更改或经过链接");
-        return new Stamp($"{f.Volume:X8}-{f.IndexHigh:X8}{f.IndexLow:X8}-{f.CreatedHigh:X8}{f.CreatedLow:X8}",
-            ((long)f.SizeHigh << 32) | f.SizeLow, ((long)f.WriteHigh << 32) | f.WriteLow);
-    }
-
-    public static FileStream Verified(Photo photo)
-    {
-        var file = Open(photo.ReadPath, out var stamp);
-        if (stamp == photo.Stamp) return file;
-        file.Dispose();
-        throw new IOException("照片已修改或被替换，请刷新图库后重新选择");
-    }
-
-    public static bool Supported(string path) =>
-        Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png";
-}
 
 internal static class Imaging
 {
@@ -172,69 +108,158 @@ internal static class Imaging
     }
 }
 
-// Enumerate off the UI thread. A batch is acknowledged before continuing, so scans
-// cannot flood the dispatcher or overwrite ratings entered between batches.
-internal sealed class Scan
+// A bounded queue keeps slow SQLite or UI batches from letting readers run far ahead.
+// Only the consumer touches the scan counters, Seen and the current batch.
+internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? read = null)
 {
     public int FoundCount { get; private set; }
     public int Unsupported { get; private set; }
     public int Skipped { get; private set; }
+    public bool Cancelled { get; private set; }
     public List<Issue> Issues { get; } = [];
     public HashSet<string> Seen { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    private void Reject(string path, string reason)
-    {
-        Skipped++;
-        if (Issues.Count < 100) Issues.Add(new(path, reason));
-    }
+    sealed record Entry(string Path, bool Photo = false, Exception? Error = null, Found? Result = null);
 
-    public async Task Run(Folder root, IReadOnlyDictionary<string, Photo> known,
-                          Func<List<Found>, Task> onBatch, CancellationToken cancel)
+    static IEnumerable<Entry> Walk(Folder root, CancellationToken cancel)
     {
-        var timer = Stopwatch.StartNew();
-        var batch = new List<Found>();
         var pending = new Stack<string>();
         pending.Push(root.Path);
         while (pending.TryPop(out var dir))
         {
             cancel.ThrowIfCancellationRequested();
+            IEnumerator<FileSystemInfo>? files = null;
+            Exception? failure = null;
             try
             {
-                LocalFile.CheckPath(dir);
-                foreach (var path in Directory.EnumerateFileSystemEntries(dir))
+                if (dir == root.Path) LocalFile.CheckPath(dir);
+                LocalFile.CheckDirectory(dir);
+                files = new DirectoryInfo(dir).EnumerateFileSystemInfos().GetEnumerator();
+            }
+            catch (Exception ex) { failure = ex; }
+            using (files)
+            {
+                while (files != null)
                 {
                     cancel.ThrowIfCancellationRequested();
+                    FileSystemInfo file;
                     try
                     {
-                        if (File.GetAttributes(path).HasFlag(FileAttributes.Directory))
-                        {
-                            if (root.Recursive && !string.Equals(Path.GetFileName(path), "$Recycle.Bin", StringComparison.OrdinalIgnoreCase)
-                                && !string.Equals(Path.GetFileName(path), Trash.Bin, StringComparison.OrdinalIgnoreCase))
-                                pending.Push(path);
-                            continue;
-                        }
-                        if (!LocalFile.Supported(path)) { Unsupported++; continue; }
-                        FoundCount++;
-                        using var file = LocalFile.Open(path, out var stamp);
-                        var info = known.TryGetValue(path, out var old) && old.Stamp == stamp ?
-                            old.Info : Imaging.ReadInfo(file, stamp);
-                        Seen.Add(path);
-                        if (old is null || old.Stamp != stamp || old.Offline || old.Path != path)
-                            batch.Add(new(path, stamp, info));
+                        if (!files.MoveNext()) break;
+                        file = files.Current;
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    { Reject(path, ex.Message); }
-                    if (batch.Count >= (FoundCount <= 12 ? 12 : 200) || timer.ElapsedMilliseconds >= 100)
-                    {
-                        await onBatch(batch);
-                        batch = [];
-                        timer.Restart();
-                    }
+                    catch (Exception ex) { failure = ex; break; }
+                    // FindFirstFile already returned these attributes. Do not query
+                    // every ancestor over SMB for every file in this directory.
+                    if (file is DirectoryInfo && (!root.Recursive || LocalFile.SkipDirectory(file.Name))) continue;
+                    Exception? rejected = null;
+                    try { LocalFile.CheckAttributes(file.Attributes); }
+                    catch (Exception ex) { rejected = ex; }
+                    if (rejected != null) yield return new(file.FullName, Error: rejected);
+                    else if (file is DirectoryInfo) pending.Push(file.FullName);
+                    else yield return new(file.FullName, LocalFile.Supported(file.Name));
                 }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            { Reject(dir, ex.Message); }
+            if (failure != null) yield return new(dir, Error: failure);
         }
-        if (batch.Count > 0) await onBatch(batch);
+    }
+
+    internal static Found Read(string path, Photo? old)
+    {
+        using var file = LocalFile.OpenScanned(path, out var stamp, out var legacy);
+        var info = stamp.Matches(old?.Stamp, legacy) ? old!.Info : Imaging.ReadInfo(file, stamp);
+        return new(path, stamp, info, legacy);
+    }
+
+    async Task Produce(Folder root, IReadOnlyDictionary<string, Photo> known, ChannelWriter<Entry> writer,
+                       CancellationToken cancel)
+    {
+        try
+        {
+            var options = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = (network ?? LocalFile.IsNetwork(root.Path)) ? 4 : 1,
+                CancellationToken = cancel
+            };
+            await Parallel.ForEachAsync(Walk(root, cancel), options, async (entry, token) =>
+            {
+                if (entry.Photo)
+                {
+                    try { entry = entry with { Result = (read ?? Read)(entry.Path, known.GetValueOrDefault(entry.Path)) }; }
+                    catch (Exception ex) { entry = entry with { Error = ex }; }
+                }
+                await writer.WriteAsync(entry, token);
+            });
+            writer.TryComplete();
+        }
+        catch (Exception ex) { writer.TryComplete(ex); }
+    }
+
+    public async Task Run(Folder root, IReadOnlyDictionary<string, Photo> known,
+                          Func<List<Found>, Task> onBatch, CancellationToken cancel)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        var channel = Channel.CreateBounded<Entry>(new BoundedChannelOptions(8) { SingleReader = true });
+        // A stalled remote syscall may outlive Stop. It can only finish into this
+        // private channel, never access the catalog or report late results.
+        var producerToken = stop.Token;
+        _ = Task.Run(() => Produce(root, known, channel.Writer, producerToken));
+        var batch = new List<Found>();
+        int processed = 0;
+        var timer = new Stopwatch();
+        async Task Flush()
+        {
+            cancel.ThrowIfCancellationRequested();
+            await onBatch(batch);
+            batch = [];
+            processed = 0;
+        }
+        try
+        {
+            while (true)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (!channel.Reader.TryRead(out var entry))
+                {
+                    if (processed > 0)
+                    {
+                        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                        timeout.CancelAfter(Math.Max(0, 100 - (int)timer.ElapsedMilliseconds));
+                        try { if (!await channel.Reader.WaitToReadAsync(timeout.Token)) break; }
+                        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { await Flush(); }
+                    }
+                    else if (!await channel.Reader.WaitToReadAsync(cancel)) break;
+                    continue;
+                }
+
+                if (processed == 0) timer.Restart();
+                bool first = false;
+                if (entry.Photo) FoundCount++;
+                if (entry.Error != null)
+                {
+                    Skipped++;
+                    if (Issues.Count < 100) Issues.Add(new(entry.Path, LocalFile.Reason(entry.Path, entry.Error)));
+                }
+                else if (entry.Result is { } found)
+                {
+                    Seen.Add(found.Path);
+                    first = Seen.Count == 12;
+                    if (!known.TryGetValue(found.Path, out var old) || old.Stamp != found.Stamp ||
+                        old.Offline || old.Path != found.Path) batch.Add(found);
+                }
+                else Unsupported++;
+
+                processed++;
+                if (first || processed >= 200 || timer.ElapsedMilliseconds >= 100)
+                    await Flush();
+            }
+            if (processed > 0) await Flush();
+            cancel.ThrowIfCancellationRequested();
+        }
+        finally
+        {
+            Cancelled = cancel.IsCancellationRequested;
+            stop.Cancel();
+        }
     }
 }

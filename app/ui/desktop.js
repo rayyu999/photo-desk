@@ -491,7 +491,7 @@ chrome.webview.addEventListener('message',({data:{type,data}})=>{
       draw();break;
     case 'chosen': importFolder(data);break;
     case 'scanning':
-      scanning=true;importing=data.imported;setFolders(data.folders);issues=[];
+      scanning=true;importing=data.imported;refreshing=!!data.checking;setFolders(data.folders);issues=[];
       $('scan').hidden=$('stop').hidden=false;$('details').hidden=$('hideScan').hidden=true;
       $('progress').textContent='扫描中 · '+data.path;
       if(data.imported){
@@ -500,12 +500,18 @@ chrome.webview.addEventListener('message',({data:{type,data}})=>{
       }else draw(false,false);
       break;
     case 'batch':
-      data.photos.forEach(p=>photos.set(p.id,p));
+      data.photos.forEach(p=>{
+        // A same-version scan can race an edit that is still being verified.
+        // A new version or a full library snapshot remains authoritative.
+        const old=photos.get(p.id);
+        if(old?.version===p.version){p.stars=old.stars;p.marked=old.marked}
+        photos.set(p.id,p);
+      });
       if(data.count!=null)$('progress').textContent='扫描中 · 已找到 '+data.count+' 张 · 跳过 '+(data.skipped+data.unsupported)+' 项';
       if(data.photos.length)draw(false,false);
       break;
     case 'done':
-      scanning=false;importing=false;issues=data.issues;
+      scanning=false;importing=false;refreshing=false;issues=data.issues;
       $('stop').hidden=true;$('hideScan').hidden=false;$('details').hidden=!issues.length;
       $('progress').textContent=(data.cancelled?'已停止扫描':'扫描完成')+' · 收录 '+galleryPhotos().length+' 张 · 不支持 '+data.unsupported+' 项 · 异常 '+data.skipped+' 项'+
         (data.invalidated?' · 文件变化，已撤销 '+data.invalidated+' 个待删标记':'');
