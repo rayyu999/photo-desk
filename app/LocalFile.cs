@@ -28,8 +28,10 @@ internal static class LocalFile
 
     internal static bool Excluded(string path, string? cacheDirectory = null) =>
         InCache(path, cacheDirectory) || path.Split('\\', '/').Any(part => SkipDirectory(part.TrimEnd(' ', '.')));
+    public static bool IsRaw(string path) => Path.GetExtension(path).ToLowerInvariant() is
+        ".raf" or ".arw" or ".nef" or ".nrw" or ".cr2" or ".cr3" or ".dng" or ".orf" or ".rw2" or ".pef";
     public static bool Supported(string path) =>
-        Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png";
+        Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" || IsRaw(path);
 
     [DllImport("mpr.dll", CharSet = CharSet.Unicode)]
     static extern int WNetGetConnection(string drive, StringBuilder remote, ref int length);

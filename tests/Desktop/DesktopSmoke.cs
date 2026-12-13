@@ -35,7 +35,12 @@ internal static class DesktopSmoke
             for (int i=0; i<120; i++)
             {
                 string dest = Path.Combine(i<100?photos:sub, $"DSC_{8426-i*3}.JPG");
-                File.Copy(files[i%files.Length],dest);
+                if (i == 2)
+                {
+                    dest = Path.ChangeExtension(dest, ".RAF");
+                    File.WriteAllBytes(dest, RawPhotoTests.PortraitRaf(File.ReadAllBytes(files[0])));
+                }
+                else File.Copy(files[i%files.Length],dest);
                 File.SetLastWriteTime(dest, new DateTime(2026,10,16,18,54,0).AddMinutes(-i));
                 hashes[Path.GetFileName(dest)] = Hash(dest);
             }
@@ -224,11 +229,18 @@ internal static class DesktopSmoke
                    "q('#empty p').textContent.includes('恢复或彻底删除') && !q('#startImport') && !q('#back')");
         await Eval("hit('[data-view=all]')");
         await Eval("hit('#startImport')");
-        await Wait("q('#recursive')?.checked && document.activeElement.id==='cancel'");
+        await Wait("q('#recursive')?.checked && q('#modal').textContent.includes('富士 RAF') && document.activeElement.id==='cancel'");
         await Eval("hit('#accept')");
         await Wait("q('#amount').innerText.includes('120') && q('#stop').hidden && q('.tile img')?.naturalWidth>0");
         await Wait("q('#name').textContent==='DSC_8426.JPG' && q('.tile.selected')!==null");
         await Wait("document.querySelectorAll('.tile').length < 60 && document.querySelectorAll('.tile').length > 2");
+        await Eval("key('ArrowRight');key('ArrowRight')");
+        await Wait("q('#name').textContent==='DSC_8420.RAF' && q('.tile.selected img').naturalHeight===512");
+        await Eval("key(' ');hit('#infoButton')");
+        await Wait("q('#large').naturalWidth===800 && q('#large').naturalHeight===1200 && " +
+                   "q('#infoPanel').textContent.includes('内嵌预览') && q('#infoPanel').textContent.includes('X-T5')");
+        await Eval("hit('#infoButton');key('Escape');key('ArrowLeft');key('ArrowLeft')");
+        await Wait("q('#name').textContent==='DSC_8426.JPG' && !q('#gridView').hidden");
         var unavailable = Path.Combine(photos, "DSC_8426.JPG");
         // Undo unmark fails while disconnected, but undo mark succeeds. A later
         // Ctrl-Z must not replay the failed re-mark after the photo returns.

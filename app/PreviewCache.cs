@@ -32,8 +32,12 @@ internal sealed class PreviewCache
     internal static string DirectoryFor(string home) => Path.Combine(Path.GetFullPath(home), "cache");
 
     internal static string Prefix(string id) => $"pd1.{id}.";
-    internal static string Name(Photo p, int edge) =>
-        $"{Prefix(p.Id)}{p.Version}.{edge}{Path.GetExtension(p.Path).ToLowerInvariant()}";
+    internal static string Name(Photo p, int edge)
+    {
+        // Raw previews are encoded as JPEG. Never give a cache copy a camera extension.
+        var extension = LocalFile.IsRaw(p.Path) ? ".jpg" : Path.GetExtension(p.Path).ToLowerInvariant();
+        return $"{Prefix(p.Id)}{p.Version}.{edge}{extension}";
+    }
 
     static bool Token(string text) => text.Length is > 0 and <= 64 &&
         text.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');

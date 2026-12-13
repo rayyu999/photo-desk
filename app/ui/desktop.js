@@ -175,7 +175,7 @@ function draw(reset=false,follow=true) {
     const fresh=!folders.length, pendingView=inTrash(), bin=inBin();
     const title=bin?'回收站是空的':scanning?'正在查找照片…':fresh?'导入第一个照片目录':pendingView?'没有待删除的照片':'没有符合条件的照片';
     const note=bin?'移入回收站的照片可在这里恢复或彻底删除。':scanning?'发现照片后就可以开始选片。':
-      fresh?'支持本机与 NAS 目录中的 JPEG 和 PNG。照片保留在原目录，评分只存到本机图库。':
+      fresh?'支持本机与 NAS 目录中的 JPEG、PNG 和相机 RAW（含富士 RAF）。评分只存到本机图库。':
       pendingView?'按 Delete 标记后，可以在这里逐张复核。':'试试其他评分条件，或导入新的目录。';
     $('empty').innerHTML='<span class="glyph">'+icon(bin?'bin':fresh?'addAlbum':pendingView?'trash':'photo')+'</span><strong>'+title+'</strong><p>'+note+'</p>'+
       (scanning||bin?'':fresh||album==='all'&&filter<0?'<button class="primary" id="startImport">'+icon('folder')+'导入目录</button>':'<button class="secondary" id="back">返回全部照片</button>');
@@ -279,7 +279,7 @@ function info(p){
   const bin=p.trashed?group('回收站',[['回收时间',fmtTime(p.trashAt)],['回收位置',p.trashPath],['状态',state||'正常']]):'';
   return '<h3>照片信息<button id="closeInfo" class="iconbtn" aria-label="关闭信息">'+icon('close')+'</button></h3>'+image(p,'class="preview"')+
     '<div class="infoFile"><b>'+esc(p.file)+'</b><span>'+esc(badge)+'</span></div><p class="path">'+esc(p.path)+'</p>'+bin+
-    group('文件',[[meta.fromExif?'拍摄时间':'修改时间',meta.date],['分辨率',meta.width+' × '+meta.height],['文件大小',mb(p.bytes)]])+
+    group('文件',[[meta.fromExif?'拍摄时间':'修改时间',meta.date],[meta.preview?'内嵌预览':'分辨率',meta.width+' × '+meta.height],['文件大小',mb(p.bytes)]])+
     group('相机',[['机型',meta.camera],['镜头',meta.lens]]);
 }
 function lightbox(p) {
@@ -455,7 +455,7 @@ function addFolder() {
 function importFolder(path) {
   dialog('导入目录','<p>只建立索引，照片保留在原位置。</p><div class="importFolder">'+icon('folder')+
     '<div><b>'+esc(folderName(path))+'</b><small>'+esc(path)+'</small></div></div>'+
-    '<label class="checkRow"><input type="checkbox" id="recursive" checked><span>包含子目录<small>支持 JPG、JPEG、PNG，自动跳过已收录的照片。</small></span></label>'+
+    '<label class="checkRow"><input type="checkbox" id="recursive" checked><span>包含子目录<small>支持 JPG、JPEG、PNG 和相机 RAW（含富士 RAF）。同名 RAW 与 JPEG 独立管理。</small></span></label>'+
     '<p class="note">本机与 NAS 目录都使用 Windows 已保存的凭据，程序不保存账号密码。评分保存在本机，随时可以停止扫描。</p>',
     '导入目录',()=>send('import',{recursive:$('recursive').checked}));
 }

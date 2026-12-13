@@ -25,7 +25,8 @@ internal record Stamp(string Identity, long Bytes, long Written)
     public bool Matches(Stamp? old, string? legacy) =>
         SameFile(old, legacy) && old!.Bytes == Bytes && old.Written == Written;
 }
-internal record Details(int Width, int Height, int Orientation, string Date, string? Camera, string? Lens, bool FromExif);
+internal record Details(int Width, int Height, int Orientation, string Date, string? Camera, string? Lens, bool FromExif,
+                        PreviewRegion? Preview = null);
 internal record Photo(string Id, string Path, Stamp Stamp, Details Info, string Version,
                       int Stars = 0, bool Marked = false, bool Offline = false,
                       bool Trashed = false, string? TrashRoot = null, string? TrashPath = null,
@@ -39,11 +40,19 @@ internal record Issue(string Path, string Reason);
 
 internal static class Imaging
 {
-    public static Details ReadInfo(Stream input, Stamp stamp)
+    public static Details ReadInfo(Stream input, Stamp stamp, string? rawExtension = null)
     {
         var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.DelayCreation |
             BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
-        if (decoder is not (JpegBitmapDecoder or PngBitmapDecoder) || decoder.Frames.Count != 1)
+        if (rawExtension != null)
+        {
+            // The installed Windows RAW/DNG codecs advertise their extensions.
+            // A JPEG renamed to .RAF or an ordinary TIFF is not a RAW decode.
+            if (!decoder.CodecInfo.FileExtensions.Split(',',
+                    StringSplitOptions.TrimEntries).Contains(rawExtension, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidDataException("没有匹配的 RAW 解码器");
+        }
+        else if (decoder is not (JpegBitmapDecoder or PngBitmapDecoder) || decoder.Frames.Count != 1)
             throw new InvalidDataException("仅支持静态 JPEG 和 PNG");
         var frame = decoder.Frames[0];
         var width = frame.PixelWidth;
@@ -58,11 +67,12 @@ internal static class Imaging
         {
             if (frame.Metadata is BitmapMetadata metadata)
             {
-                if (metadata.GetQuery("/app1/ifd/{ushort=274}") is ushort o && o is >= 1 and <= 8) orientation = o;
+                var ifd = rawExtension == null ? "/app1/ifd" : "/ifd";
+                if (metadata.GetQuery(ifd + "/{ushort=274}") is ushort o && o is >= 1 and <= 8) orientation = o;
                 if (DateTime.TryParse(metadata.DateTaken, CultureInfo.CurrentCulture, DateTimeStyles.None, out var taken))
                 { date = taken; fromExif = true; }
-                camera = metadata.CameraModel;
-                lens = metadata.GetQuery("/app1/ifd/exif/{ushort=42036}") as string;
+                camera = metadata.CameraModel?.Trim();
+                lens = metadata.GetQuery(ifd + "/exif/{ushort=42036}") as string;
             }
         }
         catch (Exception ex) when (ex is NotSupportedException or COMException or ArgumentException or FormatException) { }
@@ -75,9 +85,10 @@ internal static class Imaging
     {
         using var input = LocalFile.Verified(photo);
         var info = photo.Info;
+        using var preview = info.Preview?.Open(input);
         var source = new BitmapImage();
         source.BeginInit();
-        source.StreamSource = input;
+        source.StreamSource = preview ?? (Stream)input;
         source.CacheOption = BitmapCacheOption.OnLoad;
         if (Math.Max(info.Width, info.Height) > edge)
         {
@@ -173,7 +184,8 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
     internal static Found Read(string path, Photo? old)
     {
         using var file = LocalFile.OpenScanned(path, out var stamp, out var legacy);
-        var info = stamp.Matches(old?.Stamp, legacy) ? old!.Info : Imaging.ReadInfo(file, stamp);
+        var info = stamp.Matches(old?.Stamp, legacy) ? old!.Info :
+            LocalFile.IsRaw(path) ? RawImage.ReadInfo(file, stamp, path) : Imaging.ReadInfo(file, stamp);
         return new(path, stamp, info, legacy);
     }
 
