@@ -229,8 +229,32 @@ internal static class DesktopSmoke
         await Wait("q('#amount').innerText.includes('120') && q('#stop').hidden && q('.tile img')?.naturalWidth>0");
         await Wait("q('#name').textContent==='DSC_8426.JPG' && q('.tile.selected')!==null");
         await Wait("document.querySelectorAll('.tile').length < 60 && document.querySelectorAll('.tile').length > 2");
-        // One rejected edit must not overwrite later optimistic edits or erase their undo entries.
         var unavailable = Path.Combine(photos, "DSC_8426.JPG");
+        // Undo unmark fails while disconnected, but undo mark succeeds. A later
+        // Ctrl-Z must not replay the failed re-mark after the photo returns.
+        await Eval("""
+            window.undoResults=0;
+            chrome.webview.addEventListener('message',function count(e){
+              if(e.data.type==='editResult' && ++window.undoResults===4)
+                chrome.webview.removeEventListener('message',count);
+            });
+            key('Delete');hit('[data-view=trash]');hit('#mark');hit('[data-view=all]');
+            """);
+        await Wait("window.undoResults===2 && q('[data-view=trash] .qty').textContent==='0'");
+        File.Move(unavailable, unavailable + ".aside");
+        try
+        {
+            await Eval("key('z',true);key('z',true)");
+            await Wait("window.undoResults===4 && q('#modal').open");
+        }
+        finally { File.Move(unavailable + ".aside", unavailable); }
+        await Eval("hit('#accept');key('z',true)");
+        if (await Text("q('[data-view=trash] .qty').textContent") != "0")
+            throw new Exception("A stale failed undo marked a reconnected photo");
+        await Refresh();
+        await Wait("q('[data-view=trash] .qty').textContent==='0' && q('#name').textContent==='DSC_8426.JPG'");
+
+        // One rejected edit must not overwrite later optimistic edits or erase their undo entries.
         File.Move(unavailable, unavailable + ".aside");
         try
         {

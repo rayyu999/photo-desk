@@ -390,7 +390,11 @@ function editResult({editId,error,photo}) {
     entry.failed=true;
     const index=history.indexOf(entry);
     if(index>=0)history.splice(index,1);
-  } else if(!entry.failed&&photo?.version===entry.version) {
+  } else if(!entry.failed&&photo?.version===entry.version&&
+            ![...pendingEdits.values()].some(({entry:e})=>
+              e.id===entry.id&&e.version===entry.version&&e.field===entry.field)) {
+    // A queued change to the same field supersedes this undo, even if it
+    // is itself an undo of an older edit. Keep unrelated history intact.
     history.push(entry);
     history.sort((a,b)=>a.editId-b.editId);
   }
