@@ -15,6 +15,7 @@ static Ticket Key(Photo photo) => new(photo.Id, photo.Version);
 var fixture = Path.GetFullPath(args[0]);
 if (args.Contains("--ui")) { await DesktopSmoke.Run(fixture); return; }
 var home = Directory.CreateTempSubdirectory("PhotoDesk-test-").FullName;
+TrashTests.LegacyCatalog(home, fixture);
 var png = Path.Combine(Path.GetDirectoryName(fixture)!, "..", "sidebar.png");
 if (File.Exists(png))
 {

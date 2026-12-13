@@ -20,7 +20,13 @@ internal record Folder(string Path, bool Recursive)
 internal record Stamp(string Identity, long Bytes, long Written);
 internal record Details(int Width, int Height, int Orientation, string Date, string? Camera, string? Lens, bool FromExif);
 internal record Photo(string Id, string Path, Stamp Stamp, Details Info, string Version,
-                      int Stars = 0, bool Marked = false, bool Offline = false);
+                      int Stars = 0, bool Marked = false, bool Offline = false,
+                      bool Trashed = false, string? TrashRoot = null, string? TrashPath = null,
+                      string? TrashBatch = null, DateTimeOffset? TrashAt = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ReadPath => Trashed ? TrashPath ?? throw new IOException("回收路径缺失") : Path;
+}
 internal record Found(string Path, Stamp Stamp, Details Info);
 internal record Issue(string Path, string Reason);
 
@@ -76,7 +82,7 @@ internal static class LocalFile
 
     public static FileStream Verified(Photo photo)
     {
-        var file = Open(photo.Path, out var stamp);
+        var file = Open(photo.ReadPath, out var stamp);
         if (stamp == photo.Stamp) return file;
         file.Dispose();
         throw new IOException("照片已修改或被替换，请刷新图库后重新选择");

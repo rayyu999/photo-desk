@@ -31,15 +31,28 @@ internal sealed class Catalog : IDisposable
             CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS roots (key TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS journal (
-                op TEXT PRIMARY KEY, photo TEXT NOT NULL, state TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP);
+                op TEXT PRIMARY KEY, photo TEXT NOT NULL, state TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP, detail TEXT);
             """;
         command.ExecuteNonQuery();
+        command.CommandText = "PRAGMA table_info(journal)";
+        var hasDetail = false;
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+                if (reader.GetString(1).Equals("detail", StringComparison.OrdinalIgnoreCase)) hasDetail = true;
+        }
+        if (!hasDetail)
+        {
+            command.CommandText = "ALTER TABLE journal ADD COLUMN detail TEXT";
+            command.ExecuteNonQuery();
+        }
+
         foreach (var f in Load<Folder>("roots")) Folders.Add(f);
         foreach (var p in Load<Photo>("photos")) Remember(p);
 
         // Never execute a pending request on startup. A refresh can reveal a
         // missing/replaced source; in all cases require a new explicit mark.
-        command.CommandText = "SELECT photo FROM journal WHERE state='pending'";
+        command.CommandText = "SELECT photo FROM journal WHERE state='pending' AND detail IS NULL";
         var suspended = new List<Photo>();
         using (var reader = command.ExecuteReader())
         {
@@ -52,7 +65,7 @@ internal sealed class Catalog : IDisposable
         }
         Interrupted = suspended.Count;
         Save(suspended);
-        command.CommandText = "UPDATE journal SET state='interrupted' WHERE state='pending'";
+        command.CommandText = "UPDATE journal SET state='interrupted' WHERE state='pending' AND detail IS NULL";
         command.ExecuteNonQuery();
     }
 
@@ -66,12 +79,13 @@ internal sealed class Catalog : IDisposable
 
     private void Remember(Photo photo)
     {
-        byPath[photo.Path] = photo;
+        if (!photo.Trashed) byPath[photo.Path] = photo;
+        else if (byPath.GetValueOrDefault(photo.Path)?.Id == photo.Id) byPath.Remove(photo.Path);
         byId[photo.Id] = photo;
     }
 
     public Dictionary<string, Photo> Snapshot() => new(byPath, StringComparer.OrdinalIgnoreCase);
-    public bool Active(Photo p) => Folders.Any(f => f.Contains(p.Path));
+    public bool Active(Photo p) => !p.Trashed && Folders.Any(f => f.Contains(p.Path));
 
     public void Register(Folder root)
     {
@@ -79,7 +93,7 @@ internal sealed class Catalog : IDisposable
         if (!Directory.Exists(root.Path)) throw new DirectoryNotFoundException("目录不存在");
         var index = Folders.FindIndex(f => string.Equals(f.Path, root.Path, StringComparison.OrdinalIgnoreCase));
         if (index >= 0 && !root.Recursive && Folders[index].Recursive &&
-            byId.Values.Any(p => p.Marked && Folders[index].Contains(p.Path) && !root.Contains(p.Path)))
+            byPath.Values.Any(p => p.Marked && Folders[index].Contains(p.Path) && !root.Contains(p.Path)))
             throw new InvalidOperationException("请先处理子目录中的待删除照片，再更改导入范围");
         using var cmd = db.CreateCommand();
         cmd.CommandText = "INSERT INTO roots VALUES($key,$body) ON CONFLICT(key) DO UPDATE SET body=excluded.body";
@@ -92,7 +106,7 @@ internal sealed class Catalog : IDisposable
 
     public void Detach(Folder root)
     {
-        if (byId.Values.Any(p => p.Marked && root.Contains(p.Path)))
+        if (byPath.Values.Any(p => p.Marked && root.Contains(p.Path)))
             throw new InvalidOperationException("请先恢复或处理此目录中的待删除照片");
         using var cmd = db.CreateCommand();
         cmd.CommandText = "DELETE FROM roots WHERE key=$key";
@@ -138,7 +152,7 @@ internal sealed class Catalog : IDisposable
 
     public List<Photo> Finish(Folder folder, Scan scan)
     {
-        var missing = byId.Values.Where(p => !p.Offline && folder.Contains(p.Path) && !scan.Seen.Contains(p.Path))
+        var missing = byPath.Values.Where(p => !p.Offline && folder.Contains(p.Path) && !scan.Seen.Contains(p.Path))
             .Select(p => p with { Offline = true }).ToList();
         Save(missing);
         return missing;
@@ -148,6 +162,13 @@ internal sealed class Catalog : IDisposable
     {
         if (!byId.TryGetValue(ticket.Id, out var photo) || photo.Version != ticket.Version || !Active(photo))
             throw new InvalidOperationException("照片已变化，请刷新图库后重试");
+        return photo;
+    }
+
+    public Photo RequireTrash(Ticket ticket)
+    {
+        if (!byId.TryGetValue(ticket.Id, out var photo) || photo.Version != ticket.Version || !photo.Trashed)
+            throw new InvalidOperationException("回收站记录已变化，请刷新后重试");
         return photo;
     }
 
@@ -168,7 +189,7 @@ internal sealed class Catalog : IDisposable
 
     public Photo[] Review(Ticket[] selection)
     {
-        var pending = byId.Values.Where(p => p.Marked && Active(p)).ToArray();
+        var pending = byPath.Values.Where(p => p.Marked && Active(p)).ToArray();
         if (selection.Length == 0 || selection.Length != pending.Length ||
             selection.Select(t => t.Id).Distinct().Count() != selection.Length ||
             selection.Any(t => !Require(t).Marked))
