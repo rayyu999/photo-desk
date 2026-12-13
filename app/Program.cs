@@ -10,8 +10,13 @@ namespace PhotoDesk;
 internal static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
+        if (args.Contains("--smoke-test", StringComparer.OrdinalIgnoreCase))
+        {
+            Environment.ExitCode = args is ["--smoke-test"] ? SmokeTest() : 2;
+            return;
+        }
         using var mutex = new Mutex(true, @"Local\PhotoDesk.LocalLibrary.v1", out bool first);
         if (!first) { MessageBox.Show("选片台已打开，请切换到现有窗口。", "Photo Desk"); return; }
         try
@@ -31,6 +36,48 @@ internal static class Program
             app.Run(window);
         }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Photo Desk"); }
+    }
+
+    // A published executable must reach the real empty-library UI without
+    // opening the user's database, profile, folder picker or application mutex.
+    static int SmokeTest()
+    {
+        try
+        {
+            if (LocalFile.IsNetwork(Path.GetTempPath())) return 1;
+            var home = Directory.CreateTempSubdirectory("PhotoDesk-smoke-");
+            try
+            {
+                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                var window = new DeskWindow(home.FullName, () => null)
+                {
+                    ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = SystemParameters.VirtualScreenLeft - 2000, Top = SystemParameters.VirtualScreenTop - 2000
+                };
+                var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(35) };
+                timeout.Tick += (_, _) => app.Shutdown(1);
+                timeout.Start();
+                window.Loaded += async (_, _) =>
+                {
+                    try
+                    {
+                        await window.Start();
+                        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        window.Browser.Environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
+                        const string ready = "document.readyState==='complete' && !!document.querySelector('#startImport')" +
+                            " && document.querySelector('[data-view=bin] .qty')?.textContent==='0'";
+                        while (await window.Browser.ExecuteScriptAsync(ready) != "true") await Task.Delay(50);
+                        window.Close();
+                        await exited.Task;
+                        app.Shutdown(0);
+                    }
+                    catch { app.Shutdown(1); }
+                };
+                return app.Run(window);
+            }
+            finally { home.Delete(recursive: true); }
+        }
+        catch { return 1; }
     }
 }
 
@@ -115,6 +162,6 @@ internal sealed class DeskWindow : Window
             if (e.Source == Assets.Origin) await session.Receive(e.WebMessageAsJson);
         };
         core.Navigate(Assets.Origin);
-        web.Focus();
+        if (ShowActivated) web.Focus();
     }
 }

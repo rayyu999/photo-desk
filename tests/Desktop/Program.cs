@@ -13,8 +13,26 @@ static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.Read
 static Ticket Key(Photo photo) => new(photo.Id, photo.Version);
 
 var fixture = Path.GetFullPath(args[0]);
+if (args is [_, "--live-share"])
+{
+    try { await NetworkTests.LiveShare(fixture); }
+    catch (Exception ex)
+    {
+        // Even a nested Win32 or SQLite exception can contain the real path.
+        var cause = ex.GetBaseException();
+        int code = cause is System.ComponentModel.Win32Exception win ? win.NativeErrorCode : cause.HResult;
+        var frame = new StackTrace(ex, true).GetFrames().FirstOrDefault(f =>
+            f.GetFileName() is string path && Path.GetFileName(path) is "LiveTests.cs" or "LiveCopies.cs");
+        Console.Error.WriteLine($"FAIL isolated share test ({cause.GetType().Name}, {code}, " +
+            $"{Path.GetFileName(frame?.GetFileName())} line {frame?.GetFileLineNumber()}). Inspect only the reported test child.");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+if (args is [_, "--live-copy-test"]) { await NetworkTests.LiveCopyTest(fixture); return; }
 if (args.Contains("--ui")) { await DesktopSmoke.Run(fixture); return; }
 var home = Directory.CreateTempSubdirectory("PhotoDesk-test-").FullName;
+NetworkTests.Isolation(home, fixture);
 NetworkTests.RootAliases();
 await NetworkTests.Identities(home, fixture);
 await NetworkTests.BoundedScan(home, fixture);
@@ -47,7 +65,6 @@ var copies = args.Contains("--scale") ? 1000 : 24;
 for (int i = 0; i < copies; i++) File.Copy(fixture, Path.Combine(child, $"PhotoDesk-{Guid.NewGuid():N}.jpg"));
 File.WriteAllText(Path.Combine(dir, "bad.jpg"), "broken");
 File.WriteAllText(Path.Combine(dir, "notes.txt"), "ignore");
-Console.WriteLine($"Isolated test directory {home}");
 var watch = Stopwatch.StartNew();
 var first = 0;
 var decoded = 0;

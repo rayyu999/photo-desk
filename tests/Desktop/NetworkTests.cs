@@ -5,8 +5,57 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using PhotoDesk;
 
-internal static class NetworkTests
+internal static partial class NetworkTests
 {
+    public static void Isolation(string home, string fixture)
+    {
+        foreach (var path in new[] { "", home, @"\\?\C:\test", @"\\.\test", @"\\invalid", @"\\invalid\test\..\other" })
+            Reject(() => LiveCopies.UncRoot(path));
+        var parent = Directory.CreateDirectory(Path.Combine(home, "safety")).FullName;
+        var other = Path.Combine(parent, "neighbor.jpg");
+        File.Copy(fixture, other);
+        using var tree = new LiveCopies(parent);
+        Reject(() => tree.AddFolder(tree.Root, ".."));
+        Reject(() => tree.Copy(parent, "outside.jpg", [1]));
+        var album = tree.AddFolder(tree.Root, "album");
+        Reject(() => tree.AddFolder(tree.Root, "album"));
+        var nested = tree.AddFolder(album, "nested");
+        tree.Offline(album, true);
+        tree.Offline(album, false);
+        var saved = nested + ".saved";
+        Directory.Move(nested, saved);
+        using (var link = Process.Start(new ProcessStartInfo("cmd.exe", $"/d /c mklink /J \"{nested}\" \"{saved}\"")
+            { UseShellExecute = false, RedirectStandardOutput = true })!)
+        {
+            link.WaitForExit();
+            if (link.ExitCode != 0) throw new Exception("Cannot create test junction");
+        }
+        try
+        {
+            Reject(() => tree.Copy(nested, "bad.jpg", [1]));
+            Check(!File.Exists(Path.Combine(saved, "bad.jpg")), "reconnect pins the album again before writing");
+        }
+        finally { Directory.Delete(nested); Directory.Move(saved, nested); }
+        var sample = tree.Copy(album, "test.jpg", [1]);
+        Reject(() => tree.Copy(album, "test.jpg", [2]));
+        var marker = File.ReadAllBytes(tree.Marker);
+        File.WriteAllText(tree.Marker, "wrong");
+        Reject(tree.Cleanup);
+        Check(File.Exists(sample), "wrong sentinel blocks all cleanup");
+        File.WriteAllBytes(tree.Marker, marker);
+        File.Move(sample, sample + ".saved");
+        File.WriteAllBytes(sample, [1]);
+        Reject(tree.Cleanup);
+        Check(File.Exists(sample), "replacement with identical bytes survives cleanup");
+        File.Delete(sample);
+        File.Move(sample + ".saved", sample);
+        var unknown = Path.Combine(album, "unknown.jpg");
+        File.Copy(fixture, unknown);
+        Reject(tree.Cleanup);
+        Check(File.Exists(tree.Marker) && File.Exists(unknown) && File.Exists(other),
+            "unknown entry stops directory removal and keeps marker and neighbor");
+    }
+
     static void Check(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
@@ -58,10 +107,15 @@ internal static class NetworkTests
 
     static Ticket Key(Photo p) => new(p.Id, p.Version);
 
-    static async Task<Scan> Rescan(Catalog db, Folder root)
+    static async Task<Scan> Rescan(Catalog db, Folder root, LiveCopies? copies = null)
     {
-        var scan = new Scan();
-        await scan.Run(root, db.Snapshot(), batch => { db.Merge(batch); return Task.CompletedTask; }, default);
+        var scan = db.CreateScan();
+        await scan.Run(root, db.Snapshot(), batch =>
+        {
+            foreach (var item in batch) copies?.RequireCopy(item.Path, item.Stamp);
+            db.Merge(batch);
+            return Task.CompletedTask;
+        }, default);
         db.Finish(root, scan);
         return scan;
     }

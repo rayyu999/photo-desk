@@ -2,15 +2,38 @@
 param(
     [switch]$Test,
     [switch]$Scale,
-    [string]$Dotnet = 'dotnet'
+    [string]$Dotnet = 'dotnet',
+    [string]$NasTestRoot,
+    [string]$MappedTestRoot
 )
 $ErrorActionPreference = 'Stop'
+if ($PSBoundParameters.ContainsKey('NasTestRoot') -and (-not $Test -or -not $NasTestRoot.StartsWith('\\'))) {
+    throw 'Supply -Test and an explicit UNC test directory for -NasTestRoot.'
+}
+if ($PSBoundParameters.ContainsKey('MappedTestRoot') -and (-not $NasTestRoot -or -not $MappedTestRoot)) {
+    throw 'Supply -NasTestRoot and an existing mapped drive directory for -MappedTestRoot.'
+}
 $root = $PSScriptRoot
 $stage = Join-Path ([IO.Path]::GetTempPath()) ('PhotoDesk-build-' + [guid]::NewGuid().ToString('N'))
 $dist = Join-Path $root 'dist'
 function Invoke-PhotoDeskDotnet {
     & $Dotnet @args
     if ($LASTEXITCODE -ne 0) { throw "dotnet returned $LASTEXITCODE" }
+}
+function Invoke-PhotoDeskShareTest {
+    # Keep the real paths out of command lines and separate from all ordinary tests.
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.UseShellExecute = $false
+    $start.FileName = $Dotnet
+    $start.WorkingDirectory = $stage
+    $start.Arguments = 'run --project tests/Desktop -c Release --no-build -- design/photos/p00.jpg --live-share'
+    $start.EnvironmentVariables['PHOTO_DESK_LIVE_UNC'] = $NasTestRoot
+    $start.EnvironmentVariables['PHOTO_DESK_LIVE_DRIVE'] = $MappedTestRoot
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) { throw 'Isolated share test failed.' }
+    } finally { $process.Dispose() }
 }
 New-Item -ItemType Directory -Path $stage, "$stage\design", "$stage\tests", $dist -Force | Out-Null
 try {
@@ -29,6 +52,18 @@ try {
             Invoke-PhotoDeskDotnet run --project tests/Desktop -c Release --no-build -- design/photos --ui
         }
         Invoke-PhotoDeskDotnet publish app -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish
+        if ($Test -or $Scale) {
+            $smoke = [Diagnostics.Process]::Start("$stage\publish\PhotoDesk.exe", '--smoke-test')
+            try {
+                if (-not $smoke.WaitForExit(60000)) {
+                    $smoke.Kill()
+                    throw 'Single-file smoke test timed out.'
+                }
+                if ($smoke.ExitCode -ne 0) { throw 'Single-file smoke test failed.' }
+                Write-Host 'PASS single-file WebView2 startup with isolated library'
+            } finally { $smoke.Dispose() }
+        }
+        if ($NasTestRoot) { Invoke-PhotoDeskShareTest }
         Copy-Item -LiteralPath "$stage\publish\PhotoDesk.exe" -Destination $dist -Force
     } finally {
         Pop-Location
@@ -36,4 +71,4 @@ try {
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force
 }
-Get-FileHash -LiteralPath "$dist\PhotoDesk.exe" -Algorithm SHA256
+Get-FileHash -LiteralPath "$dist\PhotoDesk.exe" -Algorithm SHA256 | Select-Object Algorithm, Hash
