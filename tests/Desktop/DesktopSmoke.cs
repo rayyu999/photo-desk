@@ -173,6 +173,27 @@ internal static class DesktopSmoke
         await Wait("q('#amount').innerText.includes('120') && q('#stop').hidden && q('.tile img')?.naturalWidth>0");
         await Wait("q('#name').textContent==='DSC_8426.JPG' && q('.tile.selected')!==null");
         await Wait("document.querySelectorAll('.tile').length < 60 && document.querySelectorAll('.tile').length > 2");
+        // One rejected edit must not overwrite later optimistic edits or erase their undo entries.
+        var unavailable = Path.Combine(photos, "DSC_8426.JPG");
+        File.Move(unavailable, unavailable + ".aside");
+        try
+        {
+            await Eval("""
+                key('5');key('ArrowRight');
+                window.laterRated=q('#name').textContent;key('3');key('ArrowRight');
+                window.laterMarked=q('#name').textContent;key('Delete');
+                """);
+            await Wait("q('#modal').open && q('#dialogTitle').textContent==='操作未完成'");
+        }
+        finally { File.Move(unavailable + ".aside", unavailable); }
+        await Wait("q('[data-view=trash] .qty').textContent==='1' && q('.tile[data-stars=\"3\"]') && !q('.tile[data-stars=\"5\"]')");
+        await Eval("hit('#accept');key('z',true)");
+        await Wait("q('#name').textContent===window.laterMarked && q('[data-view=trash] .qty').textContent==='0'");
+        await Eval("key('z',true)");
+        await Wait("q('#name').textContent===window.laterRated && !q('#rating .lit')");
+        await Refresh();
+        await Wait("q('#left').textContent==='未评 120' && q('[data-view=trash] .qty').textContent==='0'");
+        await Eval("hit('[data-view=all]')");
         await Eval("hit('#hideScan');key('4');key('ArrowRight');key('5');key('ArrowRight');key('2');key('ArrowRight');key('4')");
         await Wait("document.querySelectorAll('#rating .lit').length===4 && q('#left').innerText.includes('116')");
         await Wait("Array.from(document.querySelectorAll('.tile img')).every(im=>im.naturalWidth>0) && q('#small').currentSrc===q('.tile.selected img').currentSrc");

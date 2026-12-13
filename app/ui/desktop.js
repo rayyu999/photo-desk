@@ -16,6 +16,8 @@ const src = (p, large=false) => '/'+(large?'large':'thumb')+'/'+p.id+'/'+p.versi
 // answer later. A failed request is never repeated for the same node.
 const image = (p, extra='') => '<img alt="" '+extra+' src="'+src(p)+'">';
 const photos = new Map(), history = [], preloaded = new Map();
+const pendingEdits = new Map();
+let editSequence=0;
 const albums = {all:'全部照片',none:'未评分',good:'四星及以上',trash:'待删除',bin:'回收站'};
 const icons = {all:'library',none:'unrated',good:'star',trash:'trash',bin:'bin'};
 const states = {ok:'回收站',missing:'文件缺失',offline:'离线',changed:'文件已变化',unverified:'无法核实'};
@@ -361,6 +363,41 @@ function step(n) {
   const next=rows[rows.findIndex(p=>p.id===selected)+n];
   if(next)choose(next.id);
 }
+function submitEdit(p,field,value,undoEntry) {
+  const editId=++editSequence;
+  const entry=undoEntry||{...key(p),field,value:p[field],album,filter,big,editId};
+  if(!undoEntry)history.push(entry);
+  pendingEdits.set(editId,{entry,value,undo:!!undoEntry});
+  send('edit',{...key(p),[field]:value,editId});
+  p[field]=value;
+}
+function mergePhoto(p) {
+  // A scan batch or a failed edit may arrive while newer edits are queued.
+  // Replay them in order and keep their undo values relative to the corrected row.
+  for(const {entry,value,undo} of pendingEdits.values()) {
+    if(entry.id!==p.id||entry.version!==p.version)continue;
+    if(!undo)entry.value=p[entry.field];
+    p[entry.field]=value;
+  }
+  photos.set(p.id,p);
+}
+function editResult({editId,error,photo}) {
+  const command=pendingEdits.get(editId);
+  pendingEdits.delete(editId);
+  if(!command||!error)return;
+  const {entry,undo}=command;
+  if(!undo) {
+    entry.failed=true;
+    const index=history.indexOf(entry);
+    if(index>=0)history.splice(index,1);
+  } else if(!entry.failed&&photo?.version===entry.version) {
+    history.push(entry);
+    history.sort((a,b)=>a.editId-b.editId);
+  }
+  if(photo)mergePhoto(photo);else photos.delete(entry.id);
+  draw(false,false);
+  dialog('操作未完成','<p class="path">'+esc(error)+'</p><p>请检查目录并刷新图库。</p>');
+}
 function edit(field,value) {
   const p=current();
   if(!p||p.trashed)return;
@@ -369,9 +406,7 @@ function edit(field,value) {
   if(p[field]===value){if(field==='stars'&&auto)step(1);return}
   lockOrder();
   const next=rows[rows.findIndex(q=>q.id===selected)+1];
-  history.push({...key(p),field,value:p[field],album,filter,big});
-  send('edit',{...key(p),[field]:value});
-  p[field]=value;
+  submitEdit(p,field,value);
   if(field==='stars'&&auto&&next)selected=next.id;
   if(big)showHint=false;
   draw();
@@ -384,8 +419,7 @@ function undo() {
   if(!h)return message('没有可撤销的操作');
   const p=photos.get(h.id);
   if(p?.version!==h.version||p.offline)return message('照片已变化或离线，无法撤销');
-  send('edit',{...key(p),[h.field]:h.value});
-  p[h.field]=h.value;
+  submitEdit(p,h.field,h.value,h);
   album=h.album;filter=h.filter;big=h.big;selected=p.id;
   draw();message('已撤销 · '+p.file);
 }
@@ -481,8 +515,9 @@ function reorder(){
 chrome.webview.addEventListener('message',({data:{type,data}})=>{
   switch(type) {
     case 'library':
-      photos.clear();history.length=0;
-      setFolders(data.folders);data.photos.forEach(p=>photos.set(p.id,p));
+      photos.clear();
+      for(let i=history.length-1;i>=0;i--)if(!pendingEdits.has(history[i].editId))history.splice(i,1);
+      setFolders(data.folders);data.photos.forEach(mergePhoto);
       if(refreshing){
         refreshing=false;$('toast').hidden=true;
         // A reconnect can leave the version unchanged. Retry once on explicit refresh.
@@ -490,6 +525,7 @@ chrome.webview.addEventListener('message',({data:{type,data}})=>{
       }
       draw();break;
     case 'chosen': importFolder(data);break;
+    case 'editResult': editResult(data);break;
     case 'scanning':
       scanning=true;importing=data.imported;refreshing=!!data.checking;setFolders(data.folders);issues=[];
       $('scan').hidden=$('stop').hidden=false;$('details').hidden=$('hideScan').hidden=true;
@@ -500,13 +536,7 @@ chrome.webview.addEventListener('message',({data:{type,data}})=>{
       }else draw(false,false);
       break;
     case 'batch':
-      data.photos.forEach(p=>{
-        // A same-version scan can race an edit that is still being verified.
-        // A new version or a full library snapshot remains authoritative.
-        const old=photos.get(p.id);
-        if(old?.version===p.version){p.stars=old.stars;p.marked=old.marked}
-        photos.set(p.id,p);
-      });
+      data.photos.forEach(mergePhoto);
       if(data.count!=null)$('progress').textContent='扫描中 · 已找到 '+data.count+' 张 · 跳过 '+(data.skipped+data.unsupported)+' 项';
       if(data.photos.length)draw(false,false);
       break;

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using System.Windows.Media;
@@ -112,6 +113,10 @@ internal static class Imaging
 // Only the consumer touches the scan counters, Seen and the current batch.
 internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? read = null)
 {
+    const int NetworkLimit = 4;
+    // A synchronous SMB call can outlive the scan that issued it. Its slot
+    // remains occupied until the read actually returns, even across F5.
+    static readonly SemaphoreSlim NetworkReads = new(NetworkLimit, NetworkLimit);
     public int FoundCount { get; private set; }
     public int Unsupported { get; private set; }
     public int Skipped { get; private set; }
@@ -171,22 +176,40 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
         return new(path, stamp, info, legacy);
     }
 
+    // The enumerator can block opening a directory too. Release the slot before
+    // yielding so a reader never has to acquire a second slot to process a file.
+    static async IAsyncEnumerable<Entry> Entries(Folder root, bool remote,
+        [EnumeratorCancellation] CancellationToken cancel)
+    {
+        using var files = Walk(root, cancel).GetEnumerator();
+        while (true)
+        {
+            if (remote) await NetworkReads.WaitAsync(cancel);
+            try { if (!files.MoveNext()) yield break; }
+            finally { if (remote) NetworkReads.Release(); }
+            yield return files.Current;
+        }
+    }
+
     async Task Produce(Folder root, IReadOnlyDictionary<string, Photo> known, ChannelWriter<Entry> writer,
                        CancellationToken cancel)
     {
         try
         {
+            bool remote = network ?? LocalFile.IsNetwork(root.Path);
             var options = new ParallelOptions
             {
-                MaxDegreeOfParallelism = (network ?? LocalFile.IsNetwork(root.Path)) ? 4 : 1,
+                MaxDegreeOfParallelism = remote ? NetworkLimit : 1,
                 CancellationToken = cancel
             };
-            await Parallel.ForEachAsync(Walk(root, cancel), options, async (entry, token) =>
+            await Parallel.ForEachAsync(Entries(root, remote, cancel), options, async (entry, token) =>
             {
                 if (entry.Photo)
                 {
+                    if (remote) await NetworkReads.WaitAsync(token);
                     try { entry = entry with { Result = (read ?? Read)(entry.Path, known.GetValueOrDefault(entry.Path)) }; }
                     catch (Exception ex) { entry = entry with { Error = ex }; }
+                    finally { if (remote) NetworkReads.Release(); }
                 }
                 await writer.WriteAsync(entry, token);
             });
@@ -198,6 +221,14 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
     public async Task Run(Folder root, IReadOnlyDictionary<string, Photo> known,
                           Func<List<Found>, Task> onBatch, CancellationToken cancel)
     {
+        // A root read from a v0.1 library never went through the current picker.
+        // Reject protected paths before even looking up the drive.
+        if (LocalFile.Excluded(root.Path))
+        {
+            Skipped++;
+            Issues.Add(new(root.Path, "已跳过系统或回收目录，可从图库移除此目录"));
+            return;
+        }
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         var channel = Channel.CreateBounded<Entry>(new BoundedChannelOptions(8) { SingleReader = true });
         // A stalled remote syscall may outlive Stop. It can only finish into this

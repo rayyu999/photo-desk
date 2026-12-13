@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using PhotoDesk;
 
 internal static class NetworkTests
@@ -125,6 +126,91 @@ internal static class NetworkTests
         Check(tail != fingerprint && Fingerprint() != tail, "both ends of photo contribute to fallback identity");
     }
 
+    static async Task StopAndRestart(Folder root)
+    {
+        using var stop = new CancellationTokenSource();
+        using var release = new ManualResetEventSlim();
+        var full = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0, peak = 0;
+        Found Read(string path, Photo? old)
+        {
+            var active = Interlocked.Increment(ref reads);
+            lock (release) peak = Math.Max(active, peak);
+            try
+            {
+                if (active == 4) full.TrySetResult();
+                release.Wait(TimeSpan.FromSeconds(10));
+                return Scan.Read(path, old);
+            }
+            finally { Interlocked.Decrement(ref reads); }
+        }
+        var known = new Dictionary<string, Photo>();
+        var old = new Scan(network: true, read: Read);
+        var first = old.Run(root, known, _ => Task.CompletedTask, stop.Token);
+        var fresh = new Scan(network: true, read: Read);
+        Task restarted;
+        try
+        {
+            await full.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            stop.Cancel();
+            try { await first.WaitAsync(TimeSpan.FromSeconds(1)); }
+            catch (OperationCanceledException) { }
+            restarted = fresh.Run(root, known, _ => Task.CompletedTask, default);
+            await Task.Delay(250);
+        }
+        finally { release.Set(); }
+        await restarted;
+        Check(peak == 4 && old.Cancelled && old.Seen.Count == 0 && fresh.Seen.Count == 40,
+            "restart shares four network slots while cancelled file reads drain");
+    }
+
+    static async Task ExcludedRoots(string home, Folder parent, string[] exclusions)
+    {
+        var store = Path.Combine(home, "excluded-db");
+        var roots = exclusions.Select(name => new Folder(Path.Combine(parent.Path, name), true)).ToList();
+        foreach (var root in roots.ToArray())
+        {
+            var child = Directory.CreateDirectory(Path.Combine(root.Path, "nested"));
+            roots.Add(new Folder(child.FullName, true));
+        }
+        using (var db = new Catalog(store))
+            foreach (var root in roots) Reject(() => db.Register(root));
+        var marked = new Photo("legacy", Path.Combine(roots[1].Path, "skip.jpg"), new Stamp("legacy", 1, 1),
+            new Details(1, 1, 1, "", null, null, false), "version", 4, true);
+        using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(store, "photos.db"), Pooling = false }.ToString()))
+        {
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "INSERT INTO photos VALUES ('legacy',$body)";
+            cmd.Parameters.AddWithValue("$body", JsonSerializer.Serialize(marked));
+            cmd.ExecuteNonQuery();
+            foreach (var root in roots)
+            {
+                cmd.CommandText = "INSERT INTO roots VALUES ($key,$body)";
+                cmd.Parameters.Clear();
+                cmd.Parameters.AddWithValue("$key", root.Path.ToUpperInvariant());
+                cmd.Parameters.AddWithValue("$body", JsonSerializer.Serialize(root));
+                cmd.ExecuteNonQuery();
+            }
+        }
+        using (var db = new Catalog(store))
+        {
+            Check(db.Folders.Count == roots.Count && !db.Active(marked), "legacy system roots remain detachable with hidden marked rows");
+            try { db.RequirePreview(Key(marked)); throw new Exception("Excluded photo was previewable"); }
+            catch (InvalidOperationException) { }
+            foreach (var root in db.Folders.ToArray())
+            {
+                var scan = await Rescan(db, root);
+                if (scan.FoundCount != 0 || scan.Skipped != 1) throw new Exception("Scanned a legacy system root");
+                db.Detach(root);
+            }
+        }
+        using var again = new Catalog(store);
+        Check(again.Folders.Count == 0 && again.Photos.Values.Single() == marked,
+            "direct and nested system roots rejected without reading or changing old photos");
+    }
+
     public static async Task BoundedScan(string home, string fixture)
     {
         var root = new Folder(Directory.CreateDirectory(Path.Combine(home, "bounded")).FullName, true);
@@ -175,6 +261,8 @@ internal static class NetworkTests
                 return Task.CompletedTask;
             }, default);
             Check(first == 1 && stalled.Seen.Count == 40, "slow second read cannot hold back the first thumbnail");
+            await StopAndRestart(root);
+            await ExcludedRoots(home, root, exclusions);
             using var db = new Catalog(Path.Combine(home, "bounded-db"));
             Reject(() => db.Register(new(junction, true)));
             db.Register(root);

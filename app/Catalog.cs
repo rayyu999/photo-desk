@@ -89,15 +89,17 @@ internal sealed partial class Catalog : IDisposable
     }
 
     public Dictionary<string, Photo> Snapshot() => new(byPath, StringComparer.OrdinalIgnoreCase);
-    public bool Active(Photo p) => !p.Trashed && Folders.Any(f => f.Contains(p.Path));
+    // Keep legacy rows intact, but never expose protected locations for preview or editing.
+    public bool Active(Photo p) => !p.Trashed && !LocalFile.Excluded(p.Path) && Folders.Any(f => f.Contains(p.Path));
 
     public void Register(Folder root) => RegisterChecked(LocalFile.Prepare(root));
 
     internal void RegisterChecked(Folder root)
     {
+        LocalFile.Validate(root.Path, importing: true);
         var index = Folders.FindIndex(f => string.Equals(f.Path, root.Path, StringComparison.OrdinalIgnoreCase));
         if (index >= 0 && !root.Recursive && Folders[index].Recursive &&
-            byPath.Values.Any(p => p.Marked && Folders[index].Contains(p.Path) && !root.Contains(p.Path)))
+            byPath.Values.Any(p => p.Marked && Active(p) && Folders[index].Contains(p.Path) && !root.Contains(p.Path)))
             throw new InvalidOperationException("请先处理子目录中的待删除照片，再更改导入范围");
         using var cmd = db.CreateCommand();
         cmd.CommandText = "INSERT INTO roots VALUES($key,$body) ON CONFLICT(key) DO UPDATE SET body=excluded.body";
@@ -110,7 +112,7 @@ internal sealed partial class Catalog : IDisposable
 
     public void Detach(Folder root)
     {
-        if (byPath.Values.Any(p => p.Marked && root.Contains(p.Path)))
+        if (byPath.Values.Any(p => p.Marked && Active(p) && root.Contains(p.Path)))
             throw new InvalidOperationException("请先恢复或处理此目录中的待删除照片");
         using var cmd = db.CreateCommand();
         cmd.CommandText = "DELETE FROM roots WHERE key=$key";
@@ -158,7 +160,8 @@ internal sealed partial class Catalog : IDisposable
     public List<Photo> Finish(Folder folder, Scan scan)
     {
         if (scan.Cancelled) return [];
-        var missing = byPath.Values.Where(p => !p.Offline && !reserved.Contains(p.Path) && folder.Contains(p.Path) && !scan.Seen.Contains(p.Path))
+        var missing = byPath.Values.Where(p => !p.Offline && !reserved.Contains(p.Path) && folder.Contains(p.Path) &&
+                !scan.Seen.Contains(p.Path) && !LocalFile.Excluded(p.Path))
             .Select(p => p with { Offline = true }).ToList();
         Save(missing);
         return missing;

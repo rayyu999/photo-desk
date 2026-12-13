@@ -39,6 +39,27 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
 
     void Library() => Post("library", new { folders = db.Folders, photos = db.Photos.Values.Where(p => p.Trashed || db.Active(p)).Select(Show) });
 
+    async Task Edit(JsonElement message)
+    {
+        var key = message.Deserialize<Ticket>(Json)!;
+        long editId = message.TryGetProperty("editId", out var id) ? id.GetInt64() : 0;
+        try
+        {
+            await db.EditAsync(key, message.TryGetProperty("stars", out var stars) ? stars.GetInt32() : null,
+                message.TryGetProperty("marked", out var marked) ? marked.GetBoolean() : null, lifetime);
+        }
+        catch (Exception ex)
+        {
+            // Only roll back this command. Other edits may already be visible
+            // in WebView2 while they are still waiting for verification.
+            var current = db.Photos.GetValueOrDefault(key.Id);
+            var photo = current != null && db.Active(current) ? Show(current) : null;
+            Post("editResult", new { editId, error = ex.Message, photo });
+            return;
+        }
+        Post("editResult", new { editId });
+    }
+
     async Task ScanFolders(Folder[] folders, bool imported)
     {
         if (folders.Length == 0) return;
@@ -145,9 +166,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
                     Library();
                     break;
                 case "edit":
-                    var key = m.Deserialize<Ticket>(Json)!;
-                    await db.EditAsync(key, m.TryGetProperty("stars", out var s) ? s.GetInt32() : null,
-                        m.TryGetProperty("marked", out var mark) ? mark.GetBoolean() : null, lifetime);
+                    await Edit(m);
                     break;
                 case "recycle" or "restore" or "undoBatch" or "purge" or "emptyBin" or "forgetMissing":
                     Recycling = true;

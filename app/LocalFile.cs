@@ -16,6 +16,8 @@ internal static class LocalFile
     static readonly char[] InvalidName = Path.GetInvalidFileNameChars();
 
     public static bool SkipDirectory(string name) => Ignored.Contains(name);
+    internal static bool Excluded(string path) =>
+        path.Split('\\', '/').Any(part => SkipDirectory(part.TrimEnd(' ', '.')));
     public static bool Supported(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png";
 
@@ -69,8 +71,8 @@ internal static class LocalFile
         {
             if (part.EndsWith('.') || part.EndsWith(' ') || part.IndexOfAny(InvalidName) >= 0)
                 throw new IOException("无效的目录或文件名");
-            if (importing && part.Equals(Trash.Bin, StringComparison.OrdinalIgnoreCase))
-                throw new IOException("不能导入回收目录");
+            if (importing && SkipDirectory(part))
+                throw new IOException("不能导入系统或回收目录");
         }
     }
 
