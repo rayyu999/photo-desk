@@ -1,6 +1,6 @@
 # Photo Desk 工作区交接
 
-**2026-12-13 · v0.4.3 Windows 桌面试用版源码**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
+**2026-12-13 · v0.4.4 Windows 桌面试用版源码**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
 
 桌面版支持真实目录导入、评分持久化、待删复核和软件回收站。**确认移入回收站会移动原文件。再次确认彻底删除或清空回收站会永久删除文件，不经过 Windows 回收站。** 测试继续使用独立临时图库和一次性副本。浏览器设计稿只操作离线样片，刷新后重置。v0.1.0 发布版保持不变，新版本另行发布。
 
@@ -12,6 +12,8 @@
 - 桌面试用版沿用确认后的网格、灯箱、评分分布和复核弹窗。原始反馈和私人参考图仅在本地保留。
 
 ## 桌面版进度
+
+- 评分菜单的「星级上限」提供低于二星至低于五星四档。桌面版和离线原型共用[筛选逻辑](design/selection.js)，只匹配已评分且严格低于所选星级的照片，未评照片单独筛选。
 
 - 评分和排序菜单共用[下拉样式](design/desk.css)。支持 `appearance:base-select` 的运行时显示左对齐的选项、浅灰选中行和右侧对勾，旧版保留系统菜单。菜单内的按键不会触发照片操作，改选后可直接用空格切换大图。
 
@@ -42,6 +44,8 @@
 - **删除保护**　逐项核对身份和版本，文件被替换或修改后，重扫会清除旧标记。只允许从软件回收站二次确认永久删除。离线、权限不足或无法核实的文件保留并说明原因。
 
 ## 已验证与待验证
+
+v0.4.4 通过 Windows `build.ps1 -Test`（451 条 PASS）和浏览器回归。用样片核对四档上限、未评分排除、文件夹范围、大图胶片条、批量改分和撤销。另核对全部 15 个评分选项与 0 到 5 星的 90 种组合。Windows 单文件包 SHA-256 为 `0b3b49bf483fa2a6e928e60779c61dcb7f8f66506103c56378adbb97b9dc2678`。
 
 v0.4.3 通过 Windows `build.ps1 -Test`（449 条 PASS）。在 WebView2 158 中用离屏窗口打开评分菜单并点击「仅四星」，核对弹层宽度、焦点释放和筛选结果。Chrome 覆盖网格和大图、按 Esc 保留筛选、选定后立即用空格切换视图，以及 320 × 380 窗口滚动到最后一项。旧版 WebView2 未实测。Windows 单文件包 SHA-256 为 `dc3c5058d72e92271db1f5887b271a04952c8d5dba3ef9dba73582356293b1b3`。
 

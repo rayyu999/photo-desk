@@ -67,6 +67,7 @@ class PhotoSelection {
   static matches(stars,filter) {
     if(filter==='-1')return true;
     if(filter.startsWith('only'))return stars===Number(filter.slice(4));
+    if(filter.startsWith('below'))return stars>0&&stars<Number(filter.slice(5));
     return filter==='0'?stars===0:stars>=Number(filter);
   }
 }

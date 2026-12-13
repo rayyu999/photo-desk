@@ -132,12 +132,29 @@ try{
  assert.equal(await count('#sortBy:open'),0,'点击外部收起菜单');
  await openPicker('#ratingFilter','rating-menu-small');
  await key('End');
- await p.locator('#ratingFilter option[value="4"]').waitFor({state:'visible'});
- assert.ok(await p.locator('#ratingFilter option[value="4"]').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight),
+ const lastRating=p.locator('#ratingFilter option').last();
+ assert.equal(await lastRating.textContent(),'低于五星');
+ assert.ok(await lastRating.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight),
    '短窗口可滚动到最后一项');
- await key('Enter');assert.equal(await count('.tile'),10);
+ await key('Enter');assert.equal(await count('.tile'),11);
  await p.setViewportSize({width:1440,height:930});
  await filter('-1');
+ // The samples start with no active one-star photos. Give the first photo one star.
+ await key('1');
+ for(const [limit,size] of [[2,1],[3,2],[4,7],[5,11]]){
+   await filter('below'+limit);
+   const ratings=await p.locator('.tile').evaluateAll(tiles=>tiles.map(t=>t.querySelectorAll('.mini .on').length));
+   assert.equal(ratings.length,size,'低于 '+limit+' 星');
+   assert.ok(ratings.every(stars=>stars>0&&stars<limit),'排除未评和边界星级');
+ }
+ await key('Space');await filter('below3');
+ assert.equal(await count('#strip button'),2);
+ await key('Control+a');await key('3');
+ assert.ok(await p.locator('#clearFilter').isVisible(),'批量升至三星后离开低于三星的结果');
+ await key('Control+z');
+ assert.equal(await p.locator('#ratingFilter').inputValue(),'below3');
+ assert.equal(await count('#strip .selected'),2);
+ await key('Control+z');assert.equal(await count('.tile'),24);
  assert.equal(await count('#ratingFilter option[value="only3"]'),1);
  await filter('only3');
  assert.equal(await count('.tile'),5);
@@ -178,7 +195,9 @@ try{
  await p.locator('#strip button').nth(2).click({modifiers:['Control']});
  assert.equal(await count('#strip .selected'),1);
  await key('Escape');
- await click('[data-view="d1"]');await filter('only1');await click('#clearFilter');
+ await click('[data-view="d1"]');await filter('below4');
+ assert.equal(await count('.tile'),1,'低于四星只筛选当前文件夹');
+ await filter('only1');await click('#clearFilter');
  assert.equal(await txt('#title'),'海岸线');assert.equal(await count('.tile'),4);
  await filter('1');await key('Control+a');await key('0');
  assert.equal(await count('.tile'),0);await key('Control+z');assert.equal(await count('.tile'),3);

@@ -312,7 +312,12 @@ internal static class DesktopSmoke
         }
         else await Eval("selectRating('only4')");
         await Wait("q('#amount').textContent==='2 张' && !q('.tile[data-stars=\"5\"]')");
-        await Eval("key(' ');selectRating('4')");
+        await Eval("selectRating('below4')");
+        await Wait("q('#ratingFilter').value==='below4' && q('#clearFilter') && !q('#empty').hidden");
+        await Eval("selectRating('below5');key(' ')");
+        await Wait("!q('#bigView').hidden && q('#amount').textContent==='2 张' && " +
+                   "document.querySelectorAll('#strip button[data-stars=\"4\"]').length===2");
+        await Eval("selectRating('4')");
         await Wait("!q('#bigView').hidden && q('#ratingFilter').offsetWidth>0 && q('#amount').textContent==='3 张'");
         await Eval("key('a',true);key('Delete')");
         await Wait("q('[data-view=trash] .qty').textContent==='3' && q('#clearFilter') && !q('#empty').hidden");
