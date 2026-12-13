@@ -228,7 +228,7 @@ internal sealed partial class Catalog
         // A matching purge source means the purge did not finish. A new
         // explicit request may proceed. Unknown outcomes need another probe.
         bool uncertain = source is "offline" or "unverified" ||
-            source == "missing" && target is "offline" or "unverified" ||
+            target is "offline" or "unverified" ||
             source == "changed" && target == "ok";
         Commit(op, before with { Offline = source != "ok" }, "interrupted", uncertain);
         if (before.Trashed) availability[before.Id] = source;

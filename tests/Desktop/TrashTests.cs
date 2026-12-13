@@ -395,6 +395,41 @@ internal static class TrashTests
                 db.Snapshot()[photo.Path].Stars == 4 && Hash(photo.Path + ".away") == Hash(fixture),
                 "restored ID owns vacated path after reopening without touching displaced file");
         }
+
+        string pending;
+        using (var db = new Catalog(dir))
+        {
+            photo = AddMarked(db, root, fixture, "replaced-while-offline");
+            move = Trash.Plan(photo, [root], Trash.NewBatch());
+            pending = db.Begin(move);
+            Trash.Execute(move);
+        }
+        var newer = Sample(fixture, photo.Path);
+        var found = new Found(newer.Path, newer.Stamp, newer.Info);
+        stored = move.After!;
+        // Deny the probe read access to the destination until the next reopen.
+        using (var locked = File.Open(stored.ReadPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        using (var db = new Catalog(dir))
+        {
+            await db.ReconcileAsync(default);
+            Check(State(dir, pending) == "interrupted" && db.Photos[photo.Id].Offline &&
+                db.Merge([found]).Count == 0 && db.Photos[photo.Id].Stamp == photo.Stamp,
+                "inaccessible destination reserves changed source against scan");
+        }
+        using (var db = new Catalog(dir))
+        {
+            await db.ReconcileAsync(default);
+            Check(State(dir, pending) == "interrupted" && db.Merge([found]).Count == 0 &&
+                File.Exists(photo.Path) && File.Exists(stored.ReadPath),
+                "readable destination with occupied original remains unresolved");
+            File.Move(photo.Path, photo.Path + ".away");
+            await db.ReconcileAsync(default);
+            using var oldFile = LocalFile.Verified(stored);
+            using var newFile = LocalFile.Verified(newer with { Path = photo.Path + ".away" });
+            Check(State(dir, pending) == "trashed" && db.RequireTrash(Key(photo)) == stored &&
+                oldFile.Length == photo.Stamp.Bytes && newFile.Length == newer.Stamp.Bytes,
+                "vacating changed source resolves pending move and preserves both identities");
+        }
     }
 
     public static async Task UndoOnce(string home, string fixture)
