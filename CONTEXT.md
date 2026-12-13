@@ -1,6 +1,6 @@
 # Photo Desk 工作区交接
 
-**2026-12-13 · v0.2.0 Windows 桌面试用版源码**　[使用及构建](README.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
+**2026-12-13 · v0.3.0 Windows 桌面试用版源码**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
 
 桌面版支持真实目录导入、评分持久化、待删复核和软件回收站。**确认移入回收站会移动原文件。再次确认彻底删除或清空回收站会永久删除文件，不经过 Windows 回收站。** 测试继续使用独立临时图库和一次性副本。浏览器设计稿只操作离线样片，刷新后重置。v0.1.0 发布版保持不变，新版本另行发布。
 
@@ -15,9 +15,10 @@
 
 - [原生工程](app/PhotoDesk.csproj)采用 .NET 10、WPF 和 WebView2，复用设计稿的 HTML 与基础样式，桌面交互见 [desktop.js](app/ui/desktop.js)。界面资源内嵌，运行不启动本地服务器。独立发布包需要本机已有 WebView2。
 - [图库](app/Catalog.cs)与[读图模块](app/Photos.cs)负责路径去重、版本校验、分批扫描、WIC 解码和 SQLite 落盘。文件夹选择、评分、待删标记和恢复均已接入。按 F5 重新扫描。用户数据目录为 `%LOCALAPPDATA%\PhotoDesk`。
+- [RAW 读取](app/RawImage.cs)优先选用[富士 RAF](app/RafPreview.cs)或 [TIFF 系列](app/TiffPreview.cs)容器中的相机预览。CR3 依赖 Windows 编解码器。预览区间随照片信息入库，解码仍校验原文件身份和版本。旧图库按 F5 即可发现原片。RAW 和 JPEG 独立评分与回收，忽略 XMP。后续如需配对操作，需先确认如何处理同名文件。
 - [路径与身份](app/LocalFile.cs)支持本机固定盘、可移动盘、UNC 与映射盘。网络盘转换到 UNC 后去重，只用 Windows 当前会话凭据。网络扫描最多四路读取，跳过系统目录、回收目录与当前图库缓存。预览副本保存在 `%LOCALAPPDATA%\PhotoDesk\cache`，默认上限 1 GiB。详见[缓存模块](app/PreviewCache.cs)。
 - [回收模块](app/Trash.cs)按最长匹配根把已复核文件移入各自的 `.photodesk-trash`，按批次写入清单并保存本机回执。建议在群晖排除该目录的照片索引。可在完成提示中整批撤销，也可在回收站逐张恢复。冲突不覆盖。[日志核对](app/Catalog.Trash.cs)只检查中断操作的结果，不自动重试。兼容旧图库，旧版 Windows 回收站内容仍由系统管理。
-- 查看[早期桌面网格](docs/desktop/grid.png)、[大图](docs/desktop/big.png)和[当前验证记录](docs/desktop/verification.md)。下方「接着看设计」介绍仍可独立运行的离线原型。
+- 查看[早期桌面网格](docs/desktop/grid.png)、[大图](docs/desktop/big.png)、[v0.2 NAS 与回收站验证](docs/desktop/verification.md)和 [v0.3 RAW 实测](docs/desktop/raw-verification.md)。下方「接着看设计」介绍仍可独立运行的离线原型。
 
 ## 接着看设计
 
@@ -28,7 +29,7 @@
 
 ## 提案中的选择，仍可调整
 
-当前以 Windows 11 x64、单次导入 2,000 张以内的静态 JPEG 和 PNG 为主。若以手机照片或相机原片为主，需重新评估 HEIC 和 RAW 的优先级。[初版提案](docs/superpowers/specs/2026-12-12-photo-desk-design.md)关于本机目录和系统回收的限制已由 v0.2 设计更新。
+当前以 Windows 11 x64、单次导入 2,000 张以内为目标。支持静态 JPEG、PNG 和十种相机 RAW，用户主要使用富士 RAF。未支持 HEIC 和 RAW 显影。[初版提案](docs/superpowers/specs/2026-12-12-photo-desk-design.md)关于本机目录和系统回收的限制已由 v0.2 设计更新。
 
 - **导入和浏览**　原地索引，默认包含子目录。后台增量扫描，优先显示首批缩略图。选片期间新发现的照片追加到末尾，手动重排之前保持当前顺序和焦点。网格只绘制可见行，大图预取相邻照片。
 - **持久化**　评分只写入本地图库数据库，保留原图与 EXIF。目录失联时保留索引和评分。相同路径换成新文件后不继承原评分。原文件内容修改时保留评分并刷新预览。
@@ -40,6 +41,6 @@
 
 桌面版已做小规模样片抽测，完整性能门槛尚未验收。建议以 1 万张 JPEG 验证首批 12 张缩略图 ≤ 2 秒、热启动 ≤ 1 秒、已预取切片 P95 ≤ 100 毫秒、评分与标记反馈 P95 ≤ 50 毫秒、滚动帧间隔 P95 ≤ 20 毫秒、稳态私有工作集 ≤ 600 MiB。测试环境和口径见[方案第 4 节](docs/superpowers/specs/2026-12-12-photo-desk-design.md)。
 
-普通 `build.ps1 -Test` 和 `-Scale` 仅使用本机测试数据，自动用 `--smoke-test` 启动离屏单文件包。真实共享测试由调用方显式传入 `-Test -NasTestRoot`，只使用专用目录下独占创建的随机子目录。最终版本在群晖 UNC 上实测 1,000 份 JPEG 副本，首批 12 张缩略图用时 384 毫秒，冷扫描写库 3,079 毫秒，热扫描 384 毫秒，跨根回收、恢复、单删和清空通过，测试子目录已清理。详见[测试口径及限制](docs/desktop/verification.md)。
+普通 `build.ps1 -Test` 和 `-Scale` 仅使用本机测试数据，自动用 `--smoke-test` 启动离屏单文件包。真实共享测试由调用方显式传入 `-Test -NasTestRoot`，只使用专用目录下独占创建的随机子目录。v0.2 在群晖 UNC 上实测 1,000 份 JPEG 副本，首批 12 张缩略图用时 384 毫秒，冷扫描写库 3,079 毫秒，热扫描 384 毫秒，跨根回收、恢复、单删和清空通过，测试子目录已清理。详见[测试口径及限制](docs/desktop/verification.md)。v0.3 另测 14 份公开 RAW 和群晖上的 X100VI 样片与同名 JPG，未进行大批量 RAW 性能测试。
 
 本次群晖返回 64 位文件索引，重开图库及模拟相册失联后仍能核对身份。现有映射盘和跨真实 SMB 会话重连尚未实测。`@eaDir` 在该共享无法创建，排除检查只在本机执行。后续优先覆盖上述项目和大尺寸照片，不改用户网络、权限或 NAS 配置。

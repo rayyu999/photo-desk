@@ -12,18 +12,18 @@
 
 ## 任务一　富士与只读视图
 
-- [ ] 用项目 JPEG 构造带偏移、尾部原始数据、错误长度与截断的 RAF。先确认旧代码缺少接口。
-- [ ] 实现 app/RafPreview.cs 和 app/PreviewSlice.cs，按大端指针定位 JPEG，限定可读区间，不关闭调用方的流。
-- [ ] tests/Desktop/RafPreviewTests.cs 复验随机访问、越界与不读取尾部原始数据。
+- [x] 用项目 JPEG 构造带偏移、尾部原始数据、错误长度与截断的 RAF。先确认旧代码缺少接口。
+- [x] 实现 app/RafPreview.cs 和 app/PreviewSlice.cs，按大端指针定位 JPEG，限定可读区间，不关闭调用方的流。
+- [x] tests/Desktop/RafPreviewTests.cs 复验随机访问、越界与不读取尾部原始数据。
 
 ## 任务二　TIFF 系列相机
 
-- [ ] tests/Desktop/TiffPreviewTests.cs 覆盖大小端、多预览、循环、越界、伪装与无预览。
-- [ ] app/TiffPreview.cs 有界遍历 IFD 与 SubIFD，优选可用的较大 JPEG，排除传感器数据。
-- [ ] 单独执行容器测试，检查读取量与损坏文件回退。
+- [x] tests/Desktop/TiffPreviewTests.cs 覆盖大小端、多预览、循环、越界、伪装与无预览。
+- [x] app/TiffPreview.cs 有界遍历 IFD 与 SubIFD，优选可用的较大 JPEG，排除传感器数据。
+- [x] 单独执行容器测试，检查读取量与损坏文件回退。
 
 ## 任务三　桌面集成与交付
 
-- [ ] tests/Desktop/RawPhotoTests.cs 先复现格式被跳过，再覆盖扫描、方向、预览缩放、缓存、恢复和同名文件独立性。
-- [ ] 接入 LocalFile、Photos、PreviewCache 和桌面提示。错误逐项上报，保留现有 JPG、PNG 路径。
-- [ ] 用公开 RAF 样片和临时 SQLite 验证，运行 build.ps1 -Test 和浏览器回归，核对发布包及说明。
+- [x] tests/Desktop/RawPhotoTests.cs 先复现格式被跳过，再覆盖扫描、方向、预览缩放、缓存、恢复和同名文件独立性。
+- [x] 接入 LocalFile、Photos、PreviewCache 和桌面提示。错误逐项上报，保留现有 JPG、PNG 路径。
+- [x] 用公开 RAF 样片和临时 SQLite 验证，运行 build.ps1 -Test 和浏览器回归，核对发布包及说明。
