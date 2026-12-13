@@ -263,7 +263,8 @@ internal static class DesktopSmoke
             window.previousMax=q('.tile.current').offsetWidth;
             zoomGrid(150);
             """);
-        await Wait("q('.tile.current').offsetWidth>window.previousMax && Math.abs(q('.tile.current').offsetWidth-q('#tiles').clientWidth)<=1 && " +
+        await Wait("q('.tile.current').offsetWidth>=window.previousMax && q('#size').getAttribute('aria-valuetext')==='每行 2 张' && " +
+                   "Array.from(document.querySelectorAll('.tile')).filter(t=>t.offsetTop===q('.tile.current').offsetTop).length===2 && " +
                    "q('#name').textContent==='DSC_8420.RAF' && q('.tile.current img').naturalHeight===1200 && q('#size').style.getPropertyValue('--fill')==='100%'");
         await Eval("key('ArrowRight')");
         await Wait("q('#name').textContent==='DSC_8417.JPG' && q('.tile.current img').naturalWidth>512 && " +
