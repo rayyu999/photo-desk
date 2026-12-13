@@ -9,6 +9,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace PhotoDesk;
 
+internal sealed record ManifestReceipt(string Root, string Batch, string Digest);
 internal sealed record TrashPlan(string Action, Photo Before, Photo? After);
 
 internal static class Trash
@@ -79,18 +80,19 @@ internal static class Trash
         return new("purge", photo, null);
     }
 
-    public static void Execute(TrashPlan plan)
+    public static void Execute(TrashPlan plan, ManifestReceipt? receipt = null)
     {
         using var batch = new Batch();
-        batch.Execute(plan);
+        batch.Execute(plan, receipt);
     }
 
     // Keep each exclusively created batch directory pinned across all moves for that root.
     internal sealed class Batch : IDisposable
     {
         readonly Dictionary<string, SafeFileHandle> created = new(StringComparer.OrdinalIgnoreCase);
+        internal Action? BeforeRename { get; init; }
 
-        public void Execute(TrashPlan plan)
+        public void Execute(TrashPlan plan, ManifestReceipt? receipt = null)
         {
             var (action, before, after) = plan;
             var stored = action == "trash" ? after ?? throw new IOException("缺少回收目标") : before;
@@ -131,13 +133,13 @@ internal static class Trash
                             created.Add(folder, PinDirectory(folder));
                         }
                     }
-                    dirs.Pin(Path.GetDirectoryName(after!.ReadPath)!, create: true);
-                    Rename(file, after.ReadPath);
+                    var target = dirs.Pin(Path.GetDirectoryName(after!.ReadPath)!, create: true);
+                    Rename(file, target, after.ReadPath, BeforeRename);
                     if (LocalFile.Inspect(file, after.ReadPath) != after.Stamp)
                         throw new IOException("移动后无法确认照片身份");
                 }
             }
-            if (action != "trash") Cleanup(before);
+            if (action != "trash") Cleanup(before, receipt);
         }
 
         public void Dispose()
@@ -176,14 +178,16 @@ internal static class Trash
     {
         readonly Dictionary<string, SafeFileHandle> handles = new(StringComparer.OrdinalIgnoreCase);
 
-        public void Pin(string path, bool create = false)
+        public SafeFileHandle Pin(string path, bool create = false)
         {
             path = Path.TrimEndingDirectorySeparator(path);
-            if (handles.ContainsKey(path)) return;
+            if (handles.TryGetValue(path, out var handle)) return handle;
             if (Path.GetDirectoryName(path) is string parent) Pin(parent, create);
             if (create && !CreateDirectory(path, 0) && Marshal.GetLastWin32Error() != 183)
                 throw new Win32Exception();
-            handles.Add(path, PinDirectory(path));
+            handle = PinDirectory(path);
+            handles.Add(path, handle);
+            return handle;
         }
 
         public void Dispose()
@@ -192,15 +196,34 @@ internal static class Trash
         }
     }
 
-    static void Rename(SafeFileHandle handle, string destination)
+    [DllImport("ntdll.dll")]
+    static extern int NtSetInformationFile(SafeFileHandle file, out IoStatus status, byte[] data, int size, int kind);
+    [DllImport("ntdll.dll")]
+    static extern int RtlNtStatusToDosError(int status);
+    [StructLayout(LayoutKind.Sequential)]
+    struct IoStatus { public nint Status, Information; }
+
+    static void Rename(SafeFileHandle handle, SafeFileHandle parent, string destination, Action? beforeRename = null)
     {
-        // FILE_RENAME_INFO: zero flags (never replace), null RootDirectory and UTF-16 byte count.
+        // Native FileRenameInformation accepts a directory handle plus a single leaf name.
+        // Never resolve the destination through the full path again or replace another file.
+        LocalFile.Inspect(parent, Path.GetDirectoryName(destination)!, directory: true);
+        string leaf = Path.GetFileName(destination);
         int offset = IntPtr.Size * 2;
-        int bytes = Encoding.Unicode.GetByteCount(destination);
+        int bytes = Encoding.Unicode.GetByteCount(leaf);
         var data = new byte[offset + 4 + bytes + 2];
         BitConverter.TryWriteBytes(data.AsSpan(offset), bytes);
-        Encoding.Unicode.GetBytes(destination, data.AsSpan(offset + 4));
-        if (!SetFileInformationByHandle(handle, 3, data, data.Length)) throw new Win32Exception();
+        Encoding.Unicode.GetBytes(leaf, data.AsSpan(offset + 4));
+        bool added = false;
+        try
+        {
+            parent.DangerousAddRef(ref added);
+            BitConverter.TryWriteBytes(data.AsSpan(IntPtr.Size), parent.DangerousGetHandle());
+            beforeRename?.Invoke();
+            int status = NtSetInformationFile(handle, out _, data, data.Length, 10);
+            if (status != 0) throw new Win32Exception(RtlNtStatusToDosError(status));
+        }
+        finally { if (added) parent.DangerousRelease(); }
     }
 
     static void Delete(SafeFileHandle handle)
@@ -213,7 +236,7 @@ internal static class Trash
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     static Entry Item(Photo p) => new(p.Id, p.Path, p.ReadPath, p.Stamp, p.Stars);
 
-    public static List<Issue> WriteManifest(IEnumerable<Photo> moved)
+    public static List<Issue> WriteManifest(IEnumerable<Photo> moved, Action<ManifestReceipt>? published = null)
     {
         var warnings = new List<Issue>();
         foreach (var group in moved.GroupBy(p => (p.TrashRoot, p.TrashBatch)))
@@ -227,26 +250,30 @@ internal static class Trash
                 var directory = Path.Combine(root, Bin, batch);
                 LocalFile.CheckPath(directory);
                 using var dirs = new Parents();
-                dirs.Pin(directory);
+                var target = dirs.Pin(directory);
                 // Every batch is new. Publish once, never overwrite a pre-existing manifest.
                 var temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
                 using var handle = Open(temporary, Write | DeleteAccess, FileMode.CreateNew);
+                ManifestReceipt receipt;
                 try
                 {
                     var index = new Index(batch, root, first.TrashAt!.Value,
                         LocalFile.Inspect(handle, temporary).Identity, group.Select(Item).ToArray());
-                    RandomAccess.Write(handle, JsonSerializer.SerializeToUtf8Bytes(index, Json), 0);
+                    var json = JsonSerializer.SerializeToUtf8Bytes(index, Json);
+                    receipt = new(root, batch, Convert.ToHexString(SHA256.HashData(json)));
+                    RandomAccess.Write(handle, json, 0);
                     RandomAccess.FlushToDisk(handle);
-                    Rename(handle, Path.Combine(directory, Manifest));
+                    Rename(handle, target, Path.Combine(directory, Manifest));
                 }
                 catch { Delete(handle); throw; }
+                published?.Invoke(receipt);
             }
             catch (Exception ex) { warnings.Add(new(first.TrashRoot ?? first.Path, "回收清单写入失败：" + ex.Message)); }
         }
         return warnings;
     }
 
-    static void Cleanup(Photo photo)
+    static void Cleanup(Photo photo, ManifestReceipt? receipt)
     {
         try
         {
@@ -264,10 +291,13 @@ internal static class Trash
                     var contents = Directory.EnumerateFileSystemEntries(part).Take(2).ToArray();
                     if (contents.Length == 1 && contents[0] == manifest)
                     {
+                        if (receipt == null || receipt.Root != photo.TrashRoot || receipt.Batch != photo.TrashBatch) return;
                         using var handle = Open(manifest, Read | DeleteAccess);
                         var stamp = LocalFile.Inspect(handle, manifest);
                         if (stamp.Bytes > 32 * 1024 * 1024) return;
                         using var stream = new FileStream(handle, FileAccess.Read);
+                        if (Convert.ToHexString(SHA256.HashData(stream)) != receipt.Digest) return;
+                        stream.Position = 0;
                         var index = JsonSerializer.Deserialize<Index>(stream, Json);
                         if (index?.Identity != stamp.Identity || index.Batch != photo.TrashBatch ||
                             index.Root != photo.TrashRoot || !index.Items.Contains(Item(photo))) return;

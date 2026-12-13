@@ -1,4 +1,7 @@
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
@@ -126,10 +129,11 @@ internal static class TrashTests
         var plans = folders.Select(dir => Trash.Plan(
             Sample(fixture, Path.Combine(dir, "风景.jpg")), [root, child], id)).ToArray();
         var expected = Hash(fixture);
+        var receipts = new Dictionary<string, ManifestReceipt>();
         using (var batch = new Trash.Batch())
         {
             foreach (var plan in plans) batch.Execute(plan);
-            Check(Trash.WriteManifest(plans.Select(p => p.After!)).Count == 0, "manifest per root");
+            Check(Trash.WriteManifest(plans.Select(p => p.After!), r => receipts.Add(r.Root, r)).Count == 0, "manifest per root");
         }
         var scan = new Scan();
         scan.Run(root, new Dictionary<string, Photo>(), _ => Task.CompletedTask, default).GetAwaiter().GetResult();
@@ -154,14 +158,14 @@ internal static class TrashTests
         var hash = Hash(newOriginal);
         Refused(() => Trash.Execute(Trash.PlanRestore(second)));
         Check(Hash(newOriginal) == hash && Hash(second.ReadPath) == expected, "restore conflict preserves both files");
-        Trash.Execute(Trash.PlanPurge(second));
+        Trash.Execute(Trash.PlanPurge(second), receipts[child.Path]);
         Check(File.Exists(newOriginal) && Hash(newOriginal) == hash && !File.Exists(second.ReadPath) &&
             !Directory.Exists(Path.GetDirectoryName(json)), "purge leaves replacement and cleans empty batch");
         var third = plans[2].After!;
         var other = Path.GetDirectoryName(third.ReadPath)!;
         var sentinel = Path.Combine(other, "unknown.txt");
         File.WriteAllText(sentinel, "keep");
-        Trash.Execute(Trash.PlanPurge(third));
+        Trash.Execute(Trash.PlanPurge(third), receipts[root.Path]);
         Check(File.ReadAllText(sentinel) == "keep", "unregistered sentinel preserved");
     }
 
@@ -213,5 +217,65 @@ internal static class TrashTests
         Check(Hash(moved.ReadPath) == Hash(fixture), "fake prefix and junction refused");
         Trash.Execute(purge);
         Check(File.ReadAllText(manifest) == "unrelated", "unknown manifest preserved");
+
+        photo = Sample(fixture, photo.Path);
+        var edited = Plan();
+        Trash.Execute(edited);
+        ManifestReceipt? receipt = null;
+        Check(Trash.WriteManifest([edited.After!], r => receipt = r).Count == 0 && receipt != null, "publish manifest for tamper test");
+        manifest = Path.Combine(Path.GetDirectoryName(edited.After!.ReadPath)!, "manifest.json");
+        var text = File.ReadAllText(manifest).Insert(1, "\"external\":123,");
+        File.WriteAllText(manifest, text);
+        Trash.Execute(Trash.PlanRestore(edited.After), receipt);
+        Check(File.Exists(manifest) && File.ReadAllText(manifest) == text, "in-place JSON edit preserved");
+
+        var race = Plan();
+        var external = Directory.CreateDirectory(Path.Combine(home, "outside")).FullName;
+        var target = Path.GetDirectoryName(race.After!.ReadPath)!;
+        bool changed = false;
+        var batch = new Trash.Batch { BeforeRename = () =>
+        {
+            Junction(target, external);
+            changed = true;
+        }};
+        try
+        {
+            Refused(() => batch.Execute(race));
+            Check(changed && File.Exists(photo.Path) && !Directory.EnumerateFileSystemEntries(external).Any(),
+                "in-place junction after pin leaves photo at source");
+        }
+        finally
+        {
+            batch.Dispose();
+            if (changed) Directory.Delete(target);
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, nint security,
+        FileMode mode, uint flags, nint template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(SafeFileHandle file, uint code, byte[] input, int size,
+        nint output, int outSize, out int returned, nint overlapped);
+
+    static void Junction(string path, string target)
+    {
+        // FSCTL_SET_REPARSE_POINT turns an existing empty directory into a mount point in place.
+        using var file = CreateFile(path, 0x40000000, FileShare.ReadWrite | FileShare.Delete, 0, FileMode.Open, 0x02200000, 0);
+        if (file.IsInvalid) throw new System.ComponentModel.Win32Exception();
+        var name = @"\??\" + target;
+        var paths = Encoding.Unicode.GetBytes(name + "\0" + target + "\0");
+        using var data = new MemoryStream();
+        using var writer = new BinaryWriter(data);
+        writer.Write(0xA0000003u);
+        writer.Write((ushort)(8 + paths.Length));
+        writer.Write((ushort)0);
+        writer.Write((ushort)0);
+        writer.Write((ushort)(name.Length * 2));
+        writer.Write((ushort)(name.Length * 2 + 2));
+        writer.Write((ushort)(target.Length * 2));
+        writer.Write(paths);
+        if (!DeviceIoControl(file, 0x900A4, data.ToArray(), (int)data.Length, 0, 0, out _, 0))
+            throw new System.ComponentModel.Win32Exception();
     }
 }
