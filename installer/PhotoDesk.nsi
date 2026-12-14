@@ -1,9 +1,10 @@
 Unicode true
 RequestExecutionLevel user
 SetCompress off
-!include "MUI2.nsh"
+!include "LogicLib.nsh"
 !include "x64.nsh"
 !include "WordFunc.nsh"
+!include "FileFunc.nsh"
 
 Name "Photo Desk"
 OutFile "${OUTPUT}"
@@ -13,8 +14,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "Photo Desk 安装程序"
 VIAddVersionKey "LegalCopyright" "Photo Desk contributors"
-!define MUI_ICON "..\app\PhotoDesk.ico"
-!define MUI_UNICON "..\app\PhotoDesk.ico"
+Icon "..\app\PhotoDesk.ico"
+UninstallIcon "..\app\PhotoDesk.ico"
 
 ; The smoke build redirects every persistent change to its own test namespace.
 !ifdef TEST_ID
@@ -29,24 +30,33 @@ VIAddVersionKey "LegalCopyright" "Photo Desk contributors"
   !define MUTEX "Local\PhotoDesk.LocalLibrary.v1"
 !endif
 
-!define MUI_WELCOMEPAGE_TITLE "安装 Photo Desk v${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "将为当前用户安装 Photo Desk，并在开始菜单中创建快捷方式。$\r$\n$\r$\n升级将保留图库、评分和回收站。请先退出正在运行的 Photo Desk。$\r$\n$\r$\n运行需要 Microsoft Edge WebView2。"
-!insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\PhotoDesk.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "启动 Photo Desk"
-!insertmacro MUI_PAGE_FINISH
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "将移除 Photo Desk 和开始菜单快捷方式。图库、评分、缓存、回收站和原图均会保留。"
-!insertmacro MUI_UNPAGE_CONFIRM
-!insertmacro MUI_UNPAGE_INSTFILES
-!insertmacro MUI_LANGUAGE "SimpChinese"
+InstallDirRegKey HKCU "${KEY}" "InstallLocation"
+Var Previous
+Var OldDir
+Var OldUninstall
+
+; Only the interactive entry point extracts the UI. The same executable runs
+; /S as the worker. For removal NSIS has already copied itself to a temp path.
+!macro Wizard mode
+  IfSilent worker
+  SetSilent silent
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\Wizard.exe" "${WIZARD}"
+  ClearErrors
+  ExecWait '"$PLUGINSDIR\Wizard.exe" ${mode} "$EXEPATH" "$INSTDIR" "$Previous" "${VERSION}"' $0
+  IfErrors 0 +2
+    StrCpy $0 5
+  SetErrorLevel $0
+  Quit
+  worker:
+!macroend
 
 !macro CheckClosed
-  retry:
-  System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "${MUTEX}") p.r0'
-  ${If} $0 != 0
-    System::Call 'kernel32::CloseHandle(p r0)'
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "请退出 Photo Desk，再点击「重试」。" /SD IDCANCEL IDRETRY retry
+  ; Hold the same mutex as the desktop app until the worker exits.
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "${MUTEX}") p.r0 ?e'
+  Pop $1
+  ${If} $0 == 0
+  ${OrIf} $1 == 183
     SetErrorLevel 2
     Quit
   ${EndIf}
@@ -59,20 +69,36 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
-  ReadRegStr $0 HKCU "${KEY}" "DisplayVersion"
-  ${If} $0 != ""
-    ${VersionCompare} $0 "${VERSION}" $1
+  ReadRegStr $Previous HKCU "${KEY}" "DisplayVersion"
+  ReadRegStr $OldDir HKCU "${KEY}" "InstallLocation"
+  ReadRegStr $OldUninstall HKCU "${KEY}" "UninstallString"
+  !insertmacro Wizard install
+  ${If} $Previous != ""
+    ${VersionCompare} $Previous "${VERSION}" $1
     ${If} $1 == 1
-      MessageBox MB_ICONSTOP "已安装更高版本 v$0，已取消安装。" /SD IDOK
-      SetErrorLevel 2
-      Abort
+      SetErrorLevel 4
+      Quit
     ${EndIf}
   ${EndIf}
+FunctionEnd
+
+Function un.onInit
+  SetRegView 64
+  !insertmacro Wizard remove
 FunctionEnd
 
 Section "Photo Desk"
   !insertmacro CheckClosed
   SetShellVarContext current
+  ; Accept the registered directory for repairs. Never take over another
+  ; application's executable or uninstaller in a newly selected folder.
+  ${If} $OldDir != $INSTDIR
+    ${If} ${FileExists} "$INSTDIR\PhotoDesk.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\Uninstall.exe"
+      SetErrorLevel 3
+      Quit
+    ${EndIf}
+  ${EndIf}
   ClearErrors
   SetOutPath "$INSTDIR"
   IfErrors failed
@@ -98,11 +124,31 @@ Section "Photo Desk"
   WriteRegDWORD HKCU "${KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
   IfErrors failed
+  ; Retire the previous pair only after the new installation is registered.
+  ; If the old files no longer match the registration, leave them in place.
+  ${If} $OldDir != ""
+  ${AndIf} $OldDir != $INSTDIR
+    GetFullPathName $0 "$OldDir"
+    StrCmp $0 "$OldDir" 0 retained
+    StrCmp $OldUninstall '"$OldDir\Uninstall.exe"' 0 retained
+    ${GetFileVersion} "$OldDir\PhotoDesk.exe" $0
+    StrCmp $0 "$Previous.0" 0 retained
+    ${GetFileVersion} "$OldDir\Uninstall.exe" $0
+    StrCmp $0 "$Previous.0" 0 retained
+    ClearErrors
+    Delete "$OldDir\PhotoDesk.exe"
+    IfErrors retained
+    Delete "$OldDir\Uninstall.exe"
+    IfErrors retained
+    RMDir "$OldDir"
+  ${EndIf}
   Goto done
+  retained:
+    SetErrorLevel 6
+    Quit
   failed:
-    MessageBox MB_ICONSTOP "安装失败。请检查磁盘空间和写入权限，退出 Photo Desk 后再试。" /SD IDOK
-    SetErrorLevel 2
-    Abort
+    SetErrorLevel 5
+    Quit
   done:
 SectionEnd
 
@@ -117,10 +163,9 @@ Section "Uninstall"
   !insertmacro CheckClosed
   ClearErrors
   Delete "$INSTDIR\PhotoDesk.exe"
-  IfErrors 0 +4
-    MessageBox MB_ICONSTOP "无法移除程序，请退出 Photo Desk 后重试。" /SD IDOK
-    SetErrorLevel 2
-    Abort
+  IfErrors 0 +3
+    SetErrorLevel 5
+    Quit
   Delete "${SHORTCUT}"
   DeleteRegKey HKCU "${KEY}"
   Delete "$INSTDIR\Uninstall.exe"

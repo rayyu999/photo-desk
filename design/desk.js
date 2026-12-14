@@ -260,14 +260,6 @@ function dialog(title,body,ok,execute,alert=false){
   box.showModal();
   if(ok)$('cancel').focus();
 }
-function help(){
-  const row=(name,keys)=>'<div><span>'+name+'</span><span>'+keys.map(k=>'<kbd>'+k+'</kbd>').join('')+'</span></div>';
-  dialog('选片快捷键','<div class="keyList">'+
-    row('导入目录',['Ctrl','I'])+row('增减选择',['Ctrl','单击'])+row('连续选择',['Shift','单击'])+row('全选当前结果',['Ctrl','A'])+row('上一张 / 下一张',['←','→'])+row('网格 / 大图',['空格'])+
-    row('评星 / 清空',['1 – 5','0'])+row('移入回收站',['Delete'])+row('撤销',['Ctrl','Z'])+
-    row('照片信息',['I'])+row('关闭 / 返回',['Esc'])+row('显示本窗口',['?'])+
-    '</div><p>单张按 Delete 直接移入回收站，多选时先确认清单。Ctrl+Z 撤销评分或回收，Esc 取消多选。点击已选星级可清空评分。开启「评分后前进」即可连续选片。回收站内评分和 Delete 不生效，可恢复单张或彻底删除。</p><p class="note">这是交互设计稿。仅操作样片，刷新可重置。</p>');
-}
 function importDemo(){
   dialog('导入目录','<p>设计稿使用预设目录演示，只建立索引，保留原图位置。</p>'+
     '<div class="importFolder">'+icon('folder')+'<div><b>春日漫游</b><small>D:/Photos/春日漫游</small></div></div>'+
@@ -394,7 +386,6 @@ $('size').oninput=()=>{
 };
 $('size').onchange=e=>{e.target.blur();update()};
 $('import').onclick=importDemo;
-$('keys').onclick=help;
 $('demo').onclick=()=>dialog('重置样片演示？','<p>恢复初始的 24 张图库样片和 2 张回收站样片，本次模拟操作将被清空。</p>','重置演示',()=>{initial();$('layout').classList.remove('open')});
 $('toast').onclick=e=>{if(e.target.id==='undo')undo()};
 document.addEventListener('click',e=>{
@@ -403,7 +394,7 @@ document.addEventListener('click',e=>{
 });
 setupFrames({
   library:()=>list.filter(p=>!p.trashed).map(p=>({...p,path:pathOf(p)})),
-  source:p=>p.src,dialog
+  source:p=>p.src
 });
 window.addEventListener('keydown',e=>{
   if(!$('framePage').hidden)return;
@@ -426,7 +417,6 @@ window.addEventListener('keydown',e=>{
     e.preventDefault();selection.all(rows,current.i);update();return;
   }
   if(e.ctrlKey||e.metaKey){if(e.key.toLowerCase()==='z'&&!e.shiftKey){e.preventDefault();undo()}return}
-  if(e.key==='?'){help();return}
   if(failed()||e.target.closest('button')&&[' ','Enter'].includes(e.key))return;
   if(e.target.closest('button')&&/^[0-5]$|^Delete$/.test(e.key))return;
   if(e.key==='ArrowRight'||e.key==='ArrowLeft'){

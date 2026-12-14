@@ -51,7 +51,7 @@ aside{
 aside svg.ico,#menu .ico{width:18px;height:18px;stroke-width:1.5}
 aside .iconbtn{color:var(--nav-dim)}
 aside button:hover:not(:disabled),aside summary:hover{color:#171717;background:var(--nav-hover)}
-#import,nav button,#keys,#settings,nav summary{
+#import,nav button,#settings,nav summary{
   min-height:40px;width:100%;padding:0 12px;border-radius:8px;
   display:flex;gap:10px;align-items:center;justify-content:flex-start;
   color:var(--nav-text);font-size:14px;font-weight:400;line-height:1.45;
@@ -281,6 +281,7 @@ dd{margin:0;text-align:right}
 #empty p{margin:0;color:var(--faint);font-size:13px}
 #empty .secondary{margin-top:10px;padding:0 18px}
 dialog{background:var(--surface);color:var(--text);border:1px solid var(--line);width:min(440px,calc(100vw - 32px));max-height:85vh;padding:24px 26px 26px;box-shadow:0 24px 72px #00000038,0 2px 10px #00000014;border-radius:20px}
+#settingsDialog{width:min(560px,calc(100vw - 32px))}
 #settingsDialog .versionRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 0 16px;margin-bottom:14px;border-bottom:1px solid var(--hair)}
 #settingsDialog strong{font-size:16px;font-weight:600}
 #appVersion{margin-top:3px}
@@ -315,10 +316,13 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
 .reviewItem>div{min-width:0;flex:1}
 .reviewItem b{font-weight:600}
 .reviewItem .size{color:var(--faint);font-size:12px;white-space:nowrap}
-.keyList{margin:4px 0 14px}
-.keyList>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--hair);font-size:13px}
-.keyList>div:last-child{border-bottom:0}
-.keyList>div>span:last-child{display:flex;gap:5px;align-items:center}
+.shortcuts{margin-top:20px;border-top:1px solid var(--hair);padding-top:16px}
+.shortcuts h4{margin:0 0 6px;font-weight:600;font-size:15px;outline:none}
+#shortcutNote{margin:12px 0 0}
+.keyList{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}
+.keyList>div{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 0;font-size:13px}
+.keyList kbd{white-space:nowrap}
+@media(max-width:540px){.keyList{grid-template-columns:minmax(0,1fr)}}
 #toast{position:absolute;left:50%;transform:translateX(-50%);bottom:16px;background:var(--accent);color:#fff;border-radius:12px;padding:9px 10px 9px 16px;box-shadow:0 10px 30px #00000033;z-index:9;font-size:13px;max-width:94%;width:max-content;display:flex;align-items:center;gap:12px}
 .lightbox #toast{bottom:4px;padding:3px 4px 3px 12px;border-radius:10px;box-shadow:none}
 .lightbox:has(#toast:not([hidden])) :is(#pos,#hint){visibility:hidden}
@@ -417,7 +421,7 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
 @media(max-height:670px){
   .brand{height:58px}
   #import{margin:0 0 6px}
-  nav button,#import,#keys,#settings{min-height:36px}
+  nav button,#import,#settings{min-height:36px}
   #folders{margin-top:10px}
   .asidefoot{padding:6px 0 9px}
   #settings{margin-bottom:1px}

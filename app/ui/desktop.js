@@ -583,11 +583,6 @@ function forgetDialog(){
     '回收目录中已经找不到这个文件。这里只移除图库记录，不会删除任何磁盘文件。</p>',
     '移除记录',()=>{lock('正在移除记录…');send('forgetMissing',{item:key(p)});});
 }
-function help(){
-  const keys=[['导入目录','Ctrl + I'],['增减选择','Ctrl + 单击'],['连续选择','Shift + 单击 / ← →'],['全选当前结果','Ctrl + A'],['上一张 / 下一张','← →'],['网格 / 大图','空格'],['评分 / 清空','1 – 5 / 0'],['移入回收站','Delete'],['撤销','Ctrl + Z'],['照片信息','I'],['刷新图库','F5'],['关闭 / 返回','Esc']];
-  dialog('选片快捷键','<div class="keyList">'+keys.map(([name,k])=>'<div><span>'+name+'</span><kbd>'+k+'</kbd></div>').join('')+
-    '</div><p class="note">单张按 Delete 直接移入回收站，多选时先确认清单。Ctrl+Z 撤销评分或本次回收，Esc 取消多选。回收站内不能评分，Delete 不生效。右键点击目录可移除关联。</p>');
-}
 function reorder(){
   pinned=false;pending=0;
   if(!scanning&&!issues.length)$('scan').hidden=true;
@@ -676,7 +671,6 @@ $('nav').onclick=e=>{
 };
 $('folderList').oncontextmenu=e=>{e.preventDefault();if($('modal').open||recycling)return;const btn=e.target.closest('button');if(btn)manage(folders[+btn.dataset.view.slice(1)])};
 $('import').onclick=addFolder;
-$('keys').onclick=help;
 $('demo').onclick=()=>refresh();
 $('menu').onclick=()=>sidebar(true);
 $('fold').onclick=$('veil').onclick=()=>sidebar(false);
@@ -729,7 +723,7 @@ document.addEventListener('click',e=>{
   const btn=e.target.closest('button');
   if(btn&&e.detail&&!btn.closest('dialog'))btn.blur();
 },true);
-setupFrames({library:()=>galleryPhotos().sort(byDate),source:src,send,dialog});
+setupFrames({library:()=>galleryPhotos().sort(byDate),source:src,send});
 window.addEventListener('keydown',e=>{
   if(!$('framePage').hidden)return;
   if($('modal').open){if(e.key==='Escape'){e.preventDefault();$('modal').close()}return}
@@ -748,7 +742,6 @@ window.addEventListener('keydown',e=>{
     e.preventDefault();lockOrder();selection.all(rows,selected);update(false);return;
   }
   if(e.ctrlKey){if(e.key.toLowerCase()==='z'&&!e.shiftKey){e.preventDefault();undo()}return}
-  if(e.key==='?'){help();return}
   if(!current()||e.target.closest('button'))return;
   if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();step(e.key==='ArrowRight'?1:-1,e);return}
   if(e.repeat)return;

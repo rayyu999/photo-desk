@@ -1,7 +1,7 @@
 'use strict';
 // The framing workspace owns its own queue, filters and focus. Gallery entries
 // are snapshots, never modifications to the selection or the library.
-function setupFrames({library,source,send,dialog}) {
+function setupFrames({library,source,send}) {
   const $=id=>document.getElementById(id);
   const page=$('framePage'), picker=$('framePicker'), status=$('frameStatus');
   const canvas=$('frameCanvas'), ctx=canvas.getContext('2d');
@@ -16,15 +16,6 @@ function setupFrames({library,source,send,dialog}) {
   const pressed=(button,yes)=>button.setAttribute('aria-pressed',String(yes));
 
   const importTitle=$('import').title;
-  function help(){
-    dialog('相框快捷键','<div class="keyList">'+
-      '<div>添加图片<kbd>Ctrl + I</kbd></div><div>上一张 / 下一张<kbd>← →</kbd></div>'+
-      '<div>返回选片<kbd>Esc</kbd></div></div><p class="note">添加的图片仅在本次相框列表中使用。移除或清空列表不会删除文件。</p>');
-  }
-  $('keys').addEventListener('click',e=>{
-    if(page.hidden)return;
-    e.stopImmediatePropagation();help();
-  },true);
   function enter(){
     if($('modal').open)return;
     $('layout').classList.remove('open');
@@ -68,7 +59,6 @@ function setupFrames({library,source,send,dialog}) {
       return;
     }
     if(e.ctrlKey&&e.key.toLowerCase()==='i'){e.preventDefault();if(!e.repeat)$('frameFiles').click();return}
-    if(e.key==='?'){help();return}
     if(e.key==='F5')e.preventDefault();
     if(e.ctrlKey||e.metaKey||e.altKey||e.target.closest('input,select,aside'))return;
     if(e.key==='ArrowRight'||e.key==='ArrowLeft'){

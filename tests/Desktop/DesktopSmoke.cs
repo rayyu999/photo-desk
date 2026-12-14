@@ -308,7 +308,10 @@ internal static class DesktopSmoke
         await Wait("document.querySelectorAll('.tile').length < 60 && document.querySelectorAll('.tile').length > 2");
         await Eval("hit('#settings');key('5');key('Delete');key('ArrowRight')");
         await Wait("q('#settingsDialog').open && !q('#checkUpdate').disabled && q('#appVersion').textContent==='当前版本 v" + Updates.Current + "'");
+        await Wait("!q('#keys') && q('#shortcutsTitle').textContent==='选片快捷键' && document.querySelectorAll('#shortcutList kbd').length===12");
         await Shot("settings");
+        await Eval("key('Escape');key('?')");
+        await Wait("q('#settingsDialog').open && document.activeElement.id==='shortcutsTitle'");
         await checkUpdates();
         await Wait("!q('#settingsDialog').open && q('#name').textContent==='DSC_8426.JPG' && !q('#rating .lit')");
         await Eval("key('ArrowRight');key('ArrowRight')");
@@ -352,7 +355,9 @@ internal static class DesktopSmoke
         await Wait("document.querySelectorAll('.tile[data-stars=\"4\"]').length===2 && q('#advance').hidden");
         await Refresh();
         // Framing keeps the current gallery selection and has a private, mixed-source queue.
-        await Eval("key(' ');hit('#frameEntry');hit('#settings');key('Escape')");
+        await Eval("key(' ');hit('#frameEntry');key('?')");
+        await Wait("q('#settingsDialog').open && q('#shortcutsTitle').textContent==='相框快捷键' && !q('#shortcutList').textContent.includes('Delete')");
+        await Eval("key('Escape')");
         await Wait("!q('#settingsDialog').open && !q('#framePage').hidden");
         await Eval("key('Delete');key('1');key('z',true);hit('#frameLibrary')");
         await Wait("!q('#framePage').hidden && q('#galleryPage').hidden && q('#framePicker').open && document.querySelectorAll('#frameGrid button').length===120");

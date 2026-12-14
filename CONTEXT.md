@@ -1,6 +1,6 @@
 # Photo Desk 工作区交接
 
-**2026-12-14 · v0.7.0 Windows 桌面试用版源码**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
+**2026-12-14 · v0.7.1 Windows 桌面试用版源码**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
 
 桌面版支持真实目录导入、评分持久化、软件回收站和独立的相框导出。**单张按 Delete 会直接移动原文件，多选时只确认一次。彻底删除或清空需在回收站内另行确认，永久删除不经过 Windows 回收站。** 测试继续使用独立临时图库和一次性副本。浏览器设计稿只操作离线样片，刷新后重置。v0.1.0 发布版保持不变，新版本另行发布。
 
@@ -8,10 +8,13 @@
 
 - 围绕一批照片的快速浏览、评分和回收设计。保留离线交互稿与公开样片，方便单独验证界面。
 - 网格和大图均使用浅色黑白灰，照片保留原色。用黑框和勾选标识当前照片，评分和回收操作固定在底栏。
-- [侧栏](design/sidebar.png)使用细线图标、单行文字、右对齐的数量和可折叠分组。相框导出、快捷键、设置及图库状态位于底部。
+- [侧栏](design/sidebar.png)使用细线图标、单行文字、右对齐的数量和可折叠分组。相框导出、设置及图库状态位于底部。快捷键已收进设置，按 ? 直达当前页面的快捷键。
 - 桌面试用版沿用确认后的网格、灯箱、评分分布和复核弹窗。原始反馈和私人参考图仅在本地保留。
 
 ## 桌面版进度
+
+- v0.7.1 的[安装窗口](docs/screenshots/install.png)采用 [WPF](installer/Wizard.xaml)。左侧展示[公开样片](design/credits.md) p01，右侧可直接编辑安装位置或使用[系统目录选择器](installer/FolderPicker.cs)。[窗口逻辑](installer/Wizard.cs)调用同一安装包的静默模式，文件与注册表操作统一由 NSIS 完成。升级默认使用已注册目录。改选位置后，只有旧路径、卸载命令和文件版本均通过核对时才移除旧版的两个文件。
+- [设置](design/settings.js)统一展示版本、更新状态和当前页面的快捷键。选片页与相框页共用一个弹窗，按 Esc 仅关闭弹窗。离线原型保留快捷键，不请求网络。
 
 - v0.7.0 在免安装版之外提供[当前用户安装包](installer/PhotoDesk.nsi)。使用 `build.ps1 -Installer -Test` 构建验证。安装位置与图库分开，两个版本共享图库，卸载保留数据。发布时同时提供 `PhotoDesk-Setup.exe` 和 `PhotoDesk.exe`。应用版本统一来自[工程文件](app/PhotoDesk.csproj)。
 - 侧栏底部的[设置](docs/screenshots/settings.png)可手动检查更新。[原生检查](app/Updates.cs)读取 GitHub 最新发布页的跳转头，仅接受当前仓库的三段数字正式标签，可带前缀 v。由系统浏览器打开对应发布页。WebView2 仍禁止外部导航和下载。[离线设计稿](design/settings.js)只展示说明。
@@ -51,6 +54,8 @@
 - **删除保护**　逐项核对身份和版本，文件被替换或修改后，原版本的回收请求会被拒绝。只允许从软件回收站二次确认永久删除。离线、权限不足或无法核实的文件保留并说明原因。
 
 ## 已验证与待验证
+
+v0.7.1 通过 Windows `build.ps1 -Installer -Test`（525 条 PASS）与 Chrome 离线回归。用独立目录和注册表项验证默认静默安装、取消、自选中文路径、同名文件冲突、升级沿用路径、改装到另一目录、卸载和无关文件保留。另在隔离桌面验证系统选目录对话框的确认与取消。用 WebView2 验证选片和相框的设置快捷键、Esc 关闭与更新检查。测试安装窗口的截图使用示例路径。
 
 v0.7.0 通过 Windows `build.ps1 -Installer -Test`（519 条 PASS）和 Chrome 离线回归。用 NSIS 3.13 在隔离路径验证首次安装、升级、运行中拦截、阻止降级、快捷方式、卸载登记、安装后启动及保留无关文件。WebView2 模拟断网、重试、发现新版和版本相同，拦截浏览器调用核对目标地址。另在 Windows 用真实更新模块读取 GitHub 最新标签 v0.5.0，正确提示本地版本较新。未在日常用户目录安装。
 

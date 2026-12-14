@@ -18,7 +18,6 @@
 <symbol id="bin" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4.6" rx="1.3"/><path d="M4.8 8.6V19a1.6 1.6 0 0 0 1.6 1.6h11.2a1.6 1.6 0 0 0 1.6-1.6V8.6M9.8 12.6h4.4"/></symbol>
 <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6.5h18M9 6V3h6v3M5.5 7l.9 12a2 2 0 0 0 2 2h7.2a2 2 0 0 0 2-2l.9-12M10 10.5v6M14 10.5v6"/></symbol>
 <symbol id="gear" viewBox="0 0 24 24"><path d="M10 2h4l.6 2.6 2.1 1.2 2.6-.7 2 3.5-1.9 1.9v3l1.9 1.9-2 3.5-2.6-.7-2.1 1.2L14 22h-4l-.6-2.6-2.1-1.2-2.6.7-2-3.5 1.9-1.9v-3L2.7 8.6l2-3.5 2.6.7 2.1-1.2Z"/><circle cx="12" cy="12" r="3.3"/></symbol>
-<symbol id="key" viewBox="0 0 24 24"><rect x="1.7" y="5" width="20.6" height="14" rx="2.6"/><path d="M5.5 9h.1M10 9h.1M14 9h.1M18.5 9h.1M5.5 12h.1M10 12h.1M14 12h.1M18.5 12h.1M8.5 15.4h7"/></symbol>
 <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4.2 4.5L19 7"/></symbol>
 <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
 <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.2"/></symbol>
@@ -58,8 +57,7 @@
   </nav>
   <div class="asidefoot">
     <button id="frameEntry" title="相框导出"><svg class="ico"><use href="#frameIcon"/></svg>相框导出<span id="frameCount"></span></button>
-    <button id="keys"><svg class="ico"><use href="#key"/></svg>快捷键<kbd>?</kbd></button>
-    <button id="settings" aria-haspopup="dialog" aria-controls="settingsDialog"><svg class="ico"><use href="#gear"/></svg>设置</button>
+    <button id="settings" title="设置与快捷键 · ?" aria-keyshortcuts="?" aria-haspopup="dialog" aria-controls="settingsDialog"><svg class="ico"><use href="#gear"/></svg>设置<kbd>?</kbd></button>
     <div class="libraryStatus">
       <img id="libraryCover" alt="" width="30" height="30">
       <span>本地图库</span><small>演示</small>
@@ -245,6 +243,11 @@
     <button class="secondary" id="later" hidden>稍后</button>
     <button class="secondary" id="openRelease">打开 GitHub 发布页</button>
   </div>
+  <section class="shortcuts" aria-labelledby="shortcutsTitle">
+    <h4 id="shortcutsTitle" tabindex="-1"></h4>
+    <div id="shortcutList" class="keyList"></div>
+    <p id="shortcutNote" class="note"></p>
+  </section>
 </dialog>
 <dialog id="modal" aria-labelledby="dialogTitle"></dialog>
 <div id="toast" role="status" hidden></div>

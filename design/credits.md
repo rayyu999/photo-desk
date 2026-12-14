@@ -1,6 +1,6 @@
 # 设计稿样片
 
-样片来自 [Unsplash](https://unsplash.com/)，按 [Unsplash License](https://unsplash.com/license) 用于本地界面演示。下表列出来源。界面中的相机参数、文件名、日期、目录和评分用于展示交互，与样片的原始信息无关。
+样片来自 [Unsplash](https://unsplash.com/)，按 [Unsplash License](https://unsplash.com/license) 用于界面演示。安装窗口使用下表中的 p01 作为封面。下表列出来源。界面中的相机参数、文件名、日期、目录和评分用于展示交互，与样片的原始信息无关。
 
 | 本地样片 | 来源 |
 | --- | --- |

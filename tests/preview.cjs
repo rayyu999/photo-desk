@@ -63,7 +63,7 @@ try{
    const a=lum(rgb(sel,key)),b=lum(rgb(back,'backgroundColor'));
    return Math.round((Math.max(a,b)+.05)/(Math.min(a,b)+.05)*100)/100;
   }
-  const textRatios=[['.caption','body'],['#amount','#amount'],['#demo','aside'],['#folders summary','aside'],['#keys','aside'],['nav button.active','nav button.active'],['#import','aside'],['#advance','footer']].map(([sel,b])=>[sel,contrast(sel,b)]);
+  const textRatios=[['.caption','body'],['#amount','#amount'],['#demo','aside'],['#folders summary','aside'],['#settings','aside'],['nav button.active','nav button.active'],['#import','aside'],['#advance','footer']].map(([sel,b])=>[sel,contrast(sel,b)]);
   return {canvas:rgb('body','backgroundColor'),scheme:rgb('body','colorScheme'),sidebar:rgb('aside','backgroundColor'),textRatios,star:contrast('.selected .mini svg','.tile.selected','fill'),selected:contrast('.check','.tile.selected','backgroundColor')};
  });
  console.log(theme);
@@ -87,7 +87,12 @@ try{
  await click('#menu');await key('Escape');assert.equal(await p.locator('aside').isVisible(),false);
  await p.setViewportSize({width:1440,height:930});
  assert.equal(await p.locator('#libraryCover').evaluate(img=>img.naturalWidth>0),true);
- await click('#keys');assert.equal(await p.locator('#modal').isVisible(),true);await click('#accept');
+ assert.equal(await count('#keys'),0);
+ await key('?');assert.equal(await txt('#shortcutsTitle'),'选片快捷键');
+ assert.equal(await p.evaluate(()=>document.activeElement.id),'shortcutsTitle');
+ assert.equal(await count('#shortcutList kbd'),12);await key('Escape');
+ await click('#settings');assert.ok(await p.locator('#settingsDialog').isVisible());
+ assert.equal(await txt('#shortcutsTitle'),'选片快捷键');await click('#closeSettings');
  await click('#demo');await click('#cancel');
  await click('#infoButton'); await snap('info-light');await checkMono(); await click('#infoButton');
  await click('#import'); await snap('import-light');await checkMono(); await click('#cancel');
@@ -171,7 +176,9 @@ try{
  assert.equal(await p.locator('#frameEmpty').isVisible(),true);
  await snap('frames-empty');
  await key('?');
- assert.equal(await txt('#dialogTitle'),'相框快捷键');
+ assert.equal(await txt('#shortcutsTitle'),'相框快捷键');
+ assert.equal(await count('#shortcutList kbd'),3);
+ assert.ok((await txt('#shortcutList')).includes('添加图片'));
  await key('Escape');
  assert.ok(await p.locator('#framePage').isVisible());
  await click('#frameLibrary');
