@@ -170,7 +170,18 @@ try{
  await filter('-1');
  const choose=(n,modifiers=[])=>p.locator('#tiles .tile').nth(n).click({modifiers});
  // Framing has its own gallery picker, shortcuts and temporary list.
+ assert.ok(await p.locator('#frameCurrent').isHidden());
  await choose(0);await choose(1,['Control']);await key('Space');
+ const focused=await txt('#name');
+ await click('#frameCurrent');
+ assert.equal(await txt('#frameName'),focused);
+ assert.equal(await count('#frameStrip button'),1);
+ await click('#frameBack');
+ assert.equal(await count('#strip .selected'),2);
+ assert.equal(await p.locator('#frameCurrent').getAttribute('aria-pressed'),'true');
+ await click('#frameCurrent');
+ assert.equal(await count('#frameStrip button'),1);
+ await click('#frameClear');await click('#frameBack');
  await click('#frameEntry');
  assert.equal(await p.locator('#galleryPage').isHidden(),true);
  assert.equal(await p.locator('#frameEmpty').isVisible(),true);
@@ -216,7 +227,16 @@ try{
  await click('#frameReset');
  assert.equal(await txt('#frameBorderText'),'无');
  await click('#frameRemove');assert.equal(await count('#frameStrip button'),5);
+ await click('#frameDestination');await click('#framePinned');
+ assert.equal(await txt('#frameFolderMode'),'固定默认');
+ await click('#frameDestination');await click('#frameOnce');
+ assert.equal(await txt('#frameFolderMode'),'仅本次另选');
  await click('#frameOne');assert.equal(await txt('#frameStatusTitle'),'已模拟导出 1 张');await click('#frameFinish');
+ assert.equal(await txt('#frameFolderMode'),'固定默认');
+ await click('#frameDestination');await click('#frameLast');
+ assert.equal(await txt('#frameFolderName'),'示例图片 / 导出');
+ await click('#frameDestination');await key('Escape');
+ assert.ok(await p.locator('#framePage').isVisible());
  await click('#frameExport');assert.equal(await txt('#frameStatusTitle'),'已模拟导出 5 张');await click('#frameFinish');
  for(const [width,height] of [[1440,930],[1061,720],[821,580],[700,500],[560,462],[390,812],[320,600]]){
    await p.setViewportSize({width,height});
@@ -231,6 +251,9 @@ try{
    }), '方形画布和控件适配 '+width);
    if(width===560||width===390)await snap('frames-'+width);
    if(width===320||width===560){
+     await click('#frameDestination');
+     assert.ok(await p.locator('#frameFolderDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+     await click('#frameFolderClose');
      await click('#frameLibrary');
      assert.ok(await p.locator('#framePicker').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'相框选择器宽度 '+width);
      await click('#frameCancel');

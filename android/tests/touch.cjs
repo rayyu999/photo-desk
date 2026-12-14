@@ -20,6 +20,7 @@ const assert=require('node:assert/strict');
       const channel=new MessageChannel();
       window.sent=[];
       const reply=(type,data)=>channel.port1.postMessage(JSON.stringify({type,data}));
+      window.frameReply=reply;
       window.publish=(access,photos=[],folders=[])=>reply('library',{albumAccess:access,photos,folders});
       channel.port1.onmessage=e=>{
         const m=JSON.parse(e.data);window.sent.push(m);
@@ -68,8 +69,21 @@ const assert=require('node:assert/strict');
     await tap('[data-view=all]');
     assert.equal(await p.locator(tile).count(),2);
     await tap('#menu');await tap('#systemAlbum');
-    await tap('#menu');await tap('#frameEntry');await tap('#frameLibrary');
-    await p.locator('#frameGrid button').first().tap();await tap('#frameConfirm');
+    assert.ok(!await visible('#frameCurrent'));
+    await p.locator(tile).first().tap();
+    for(const width of [320,360,390]){
+      await p.setViewportSize({width,height:720});
+      assert.ok(await p.locator('#frameCurrent').evaluate(b=>b.offsetWidth>=44&&b.getBoundingClientRect().right<=innerWidth));
+      assert.ok(await p.locator('header').evaluate(h=>h.scrollWidth<=h.clientWidth+1));
+    }
+    await p.setViewportSize({width:360,height:720});
+    await tap('#frameCurrent');
+    await p.waitForFunction(()=>!document.getElementById('frameCanvas').hidden);
+    assert.equal(await p.locator('#frameName').textContent(),'0.jpg');
+    assert.ok(await back());
+    assert.ok(await visible('#bigView'));
+    await tap('#frameCurrent');
+    assert.equal(await p.locator('#frameStrip button').count(),1);
     await p.waitForFunction(()=>!document.getElementById('frameCanvas').hidden);
     await tap('#frameLibrary');
     await p.evaluate(()=>publish('denied',[samples[1]],[{root:'tree',path:'照片',recursive:true}]));
@@ -168,6 +182,34 @@ const assert=require('node:assert/strict');
     await p.waitForFunction(()=>sent.some(m=>m.action==='exportFrames'&&m.items.length===1));
     assert.deepEqual(await p.evaluate(()=>sent.find(m=>m.action==='exportFrames').options),
       {size:4096,margin:12,border:23,background:'white',borderAt:'canvas',format:'png'});
+    await p.evaluate(()=>{
+      frameReply('frameFolders',{last:'内部存储/相框/假期 <&> 导出'});
+      frameReply('frameResult',{saved:['已导出.jpg']});
+    });
+    await p.waitForFunction(()=>document.getElementById('frameFinish').textContent==='完成');
+    await tap('#frameFinish');
+    assert.equal(await p.locator('#frameFolderName').innerText(),'内部存储/相框/假期 <&> 导出');
+    await tap('#frameDestination');await tap('#framePinned');
+    await p.waitForFunction(()=>sent.some(m=>m.action==='setFrameFolder'&&m.mode==='pick'));
+    await p.evaluate(()=>{
+      frameReply('frameFolders',{pinned:'相框专用',last:'上次导出'});
+      frameReply('frameResult',{dismissed:true});
+    });
+    await tap('#frameDestination');await tap('#frameOnce');await tap('#frameExport');
+    await p.waitForFunction(()=>sent.some(m=>m.action==='exportFrames'&&m.chooseFolder));
+    await p.evaluate(()=>frameReply('frameResult',{dismissed:true}));
+    await p.locator('#frameStatus').waitFor({state:'hidden'});
+    assert.equal(await p.locator('#frameFolderName').innerText(),'相框专用');
+    await tap('#frameExport');
+    await p.waitForFunction(()=>sent.filter(m=>m.action==='exportFrames').length===3);
+    const autoExport=await p.evaluate(()=>sent.filter(m=>m.action==='exportFrames').at(-1));
+    assert.equal(autoExport.chooseFolder,false);
+    assert.deepEqual(Object.keys(autoExport).sort(),['action','chooseFolder','items','options']);
+    await p.evaluate(()=>frameReply('frameResult',{folderError:true,issues:[{reason:'没有权限'}]}));
+    await tap('#frameRetry');
+    await p.waitForFunction(()=>sent.filter(m=>m.action==='exportFrames'&&m.chooseFolder).length===2);
+    assert.deepEqual(await p.evaluate(()=>sent.filter(m=>m.action==='exportFrames').at(-1).items),autoExport.items);
+    console.log('PASS current photo to frames, remembered destination, one-off, cancellation and reselect');
     await reopenFrames();
     await tap('#frameReset');await reopenFrames();
     assert.equal(await p.locator('#frameMargin').inputValue(),'6');

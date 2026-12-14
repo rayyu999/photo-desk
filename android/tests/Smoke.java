@@ -124,6 +124,23 @@ public final class Smoke extends Activity implements Library.Host {
         action("undoBatch",json("token",token),2);
         expect(Arrays.equals(jpeg,Files.readAllBytes(jpg.toPath()))&&Arrays.equals(raw.array(),Files.readAllBytes(raf.toPath())),"batch undo exact bytes");
         JSONObject options=json("size",1080,"margin",10,"border",10,"borderAt","photo","background","white","format","png");
+        // The private fixture provider needs no external intent grant. Seed
+        // preferences to model two locations from a previous activity.
+        getSharedPreferences("frame-folders",MODE_PRIVATE).edit().clear()
+            .putString("pinned",tree(output).toString()).putString("pinnedLabel",output.getName())
+            .putString("last",tree(folder).toString()).putString("lastLabel",folder.getName()).commit();
+        lib.close();start();
+        expect(tree(output).equals(lib.outputs.current()),"saved pinned output after restart");
+        lib.configureOutput(json("mode","last"),null);
+        expect(tree(folder).equals(lib.outputs.current()),"use last while retaining pinned output");
+        lib.configureOutput(json("mode","pinned"),null);
+        Fixtures.readOnly=true;
+        lib.export(lib.outputs.current(),json("items",items,"options",options));
+        Fixtures.readOnly=false;
+        expect(result.getBoolean("folderError")&&output.list().length==0&&tree(folder).equals(lib.outputs.initial()),
+            "read-only output requires reselect and preserves last success");
+        lib.configureOutput(json("mode","clear"),null);
+        expect(lib.outputs.current()==null&&lib.outputs.initial()==null,"clear both locations");
         lib.export(tree(output),json("items",items,"options",options));
         expect(result.getJSONArray("saved").length()==2&&output.list().length==2,"export with name collision");
         for(File file:output.listFiles()){

@@ -349,6 +349,7 @@ function lightbox(p) {
   });
 }
 function update(follow=true) {
+  syncFrameShortcut();
   $('infoPanel').hidden=!infoVisible;$('infoButton').setAttribute('aria-pressed',infoVisible);
   const p=current(), items=selection.items(rows,p);
   const rating=selection.footer(items);
@@ -749,7 +750,7 @@ document.addEventListener('click',e=>{
   const btn=e.target.closest('button');
   if(btn&&e.detail&&!btn.closest('dialog'))btn.blur();
 },true);
-setupFrames({library:()=>galleryPhotos().sort(byDate),source:src,send});
+const syncFrameShortcut=setupFrames({library:()=>galleryPhotos().sort(byDate),source:src,send,getCurrent:current});
 window.addEventListener('keydown',e=>{
   if(!$('framePage').hidden)return;
   if($('modal').open){if(e.key==='Escape'){e.preventDefault();$('modal').close()}return}

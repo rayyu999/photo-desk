@@ -99,8 +99,9 @@ internal sealed class DeskWindow : Window
         this.home = home;
         this.updates = updates;
         this.picker = picker ?? (() => PickFolder("选择照片目录"));
-        framePickers = frames ?? new FramePickers(home, PickFrameFiles, () => PickFolder("选择相框导出文件夹"));
         catalog = new Catalog(home);
+        framePickers = frames ?? new FramePickers(home, PickFrameFiles,
+            () => PickFolder("选择相框导出文件夹", catalog.FrameFolders.Last ?? catalog.FrameFolders.Pinned));
         assets = new Assets(catalog, new PreviewCache(home, liveIds: catalog.Photos.Keys.ToHashSet()));
         Title = "Photo Desk  ·  选片台";
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -141,9 +142,10 @@ internal sealed class DeskWindow : Window
         return dialog.ShowDialog(this) == true ? dialog.FileNames : [];
     }
 
-    string? PickFolder(string title)
+    string? PickFolder(string title, string? initial = null)
     {
         var dialog = new OpenFolderDialog { Title = title, Multiselect = false };
+        if (initial != null) dialog.InitialDirectory = initial;
         return dialog.ShowDialog(this) == true ? Path.TrimEndingDirectorySeparator(dialog.FolderName) : null;
     }
 

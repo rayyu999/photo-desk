@@ -28,14 +28,41 @@ internal sealed partial class Session
         var added = new List<object>();
         var saved = new List<string>();
         string? directory = null;
-        bool dismissed = false;
+        bool dismissed = false, folderError = false;
+        string? warning = null;
+        async Task<string?> PickDirectory()
+        {
+            var path = await dispatcher.InvokeAsync(framePickers.Directory, DispatcherPriority.Normal, job.Token);
+            if (path == null) return null;
+            return await Task.Run(() => FrameExport.Destination(path, framePickers.Home), job.Token);
+        }
         void Progress(int current, int total)
         {
             Post("frameProgress", new { current, total });
         }
         try
         {
-            if (action == "pickFrames")
+            if (action == "setFrameFolder")
+            {
+                var folders = db.FrameFolders;
+                switch (message.GetProperty("mode").GetString())
+                {
+                    case "pick":
+                        var path = await PickDirectory();
+                        if (path != null) db.SaveFrameFolders(folders with { Pinned = path, PreferLast = false });
+                        break;
+                    case "pinned" when folders.Pinned != null:
+                        db.SaveFrameFolders(folders with { PreferLast = false });
+                        break;
+                    case "last":
+                        db.SaveFrameFolders(folders with { PreferLast = true });
+                        break;
+                    case "clear": db.SaveFrameFolders(new()); break;
+                    default: throw new InvalidOperationException("请重新选择导出位置");
+                }
+                dismissed = true;
+            }
+            else if (action == "pickFrames")
             {
                 var paths = await dispatcher.InvokeAsync(framePickers.Files, DispatcherPriority.Normal, job.Token);
                 dismissed = paths.Length == 0;
@@ -63,9 +90,13 @@ internal sealed partial class Session
                 var items = message.GetProperty("items").Deserialize<Ticket[]>(Json)!;
                 if (items.Length == 0 || items.Select(t => t.Id).Distinct().Count() != items.Length)
                     throw new InvalidOperationException("请重新选择要导出的照片");
-                var path = await dispatcher.InvokeAsync(framePickers.Directory, DispatcherPriority.Normal, job.Token);
-                if (path == null) { dismissed = true; return; }
-                directory = await Task.Run(() => FrameExport.Destination(path, framePickers.Home), job.Token);
+                var remembered = db.FrameFolders.Current;
+                folderError = true;
+                directory = remembered == null || message.TryGetProperty("chooseFolder",out var choose) && choose.GetBoolean()
+                    ? await PickDirectory()
+                    : await Task.Run(() => FrameExport.Destination(remembered, framePickers.Home), job.Token);
+                folderError = false;
+                if (directory == null) { dismissed = true; return; }
                 // One file at a time bounds peak memory even at 4096 × 4096.
                 for (int i = 0; i < items.Length; i++)
                 {
@@ -82,6 +113,7 @@ internal sealed partial class Session
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         issues.Add(new(photo?.Path ?? $"第 {i+1} 张", ex.Message));
+                        if (ex is FrameDirectoryException && saved.Count == 0) { folderError = true; break; }
                     }
                     Progress(i + 1, items.Length);
                 }
@@ -92,7 +124,13 @@ internal sealed partial class Session
         finally
         {
             frameJob = null;
-            Post("frameResult", new { added, saved, directory, issues, dismissed, cancelled = job.IsCancellationRequested });
+            if (saved.Count > 0)
+            {
+                try { db.SaveFrameFolders(db.FrameFolders with { Last = directory }); }
+                catch (Exception) { warning = "本次已导出，但未能记住此目录。"; }
+            }
+            Post("frameFolders", db.FrameFolders);
+            Post("frameResult", new { added, saved, directory, issues, dismissed, folderError, warning, cancelled = job.IsCancellationRequested });
         }
     }
 }

@@ -52,7 +52,13 @@ internal static class DesktopSmoke
             var external = new[]{ Path.Combine(direct,"海岸 & 山野.jpg"), Path.Combine(direct,"DSC_8426.JPG") };
             File.Copy(files[8], external[0]); File.Copy(files[5], external[1]);
             int folderChoices = 0;
-            var framePickers = new FramePickers(home, () => external, () => ++folderChoices==1 ? null : output);
+            var pinned = Directory.CreateDirectory(Path.Combine(testDir,"默认 & 输出")).FullName;
+            var once = Directory.CreateDirectory(Path.Combine(testDir,"只用一次")).FullName;
+            var framePickers = new FramePickers(home, () => external, () => ++folderChoices switch
+            {
+                1 or 5 => null, 2 or 6 => output, 3 => pinned, 4 => once,
+                _ => throw new Exception("Unexpected folder picker")
+            });
             var response = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
             var handler = new UpdateTests.Stub(_ => response.Task);
             using var http = new HttpClient(handler);
@@ -95,6 +101,7 @@ internal static class DesktopSmoke
                     var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     window.Browser.Environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
                     var (rated, lastEdit) = await Exercise(window, photos, hashes, CheckUpdates);
+                    if (folderChoices!=6) throw new Exception("Wrong number of native directory prompts");
                     if (Hash(external[0]) != Hash(files[8]) || Hash(external[1]) != Hash(files[5]))
                         throw new Exception("Private frame input changed");
                     var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -180,6 +187,9 @@ internal static class DesktopSmoke
             };
             await WaitFor(core, "document.body.dataset.busy==='false' && q('.tile .state')?.textContent==='文件离线'");
             await Evaluate(core, "hit('#frameEntry')");
+            await WaitFor(core, "q('#frameFolderName').textContent.endsWith('默认 & 输出') && q('#frameFolderMode').textContent==='固定默认'");
+            await Evaluate(core, "hit('#frameDestination');hit('#frameLast')");
+            await WaitFor(core, "!q('#frameStatus').open && q('#frameFolderName').textContent.endsWith('output')");
             await WaitFor(core, """
                 !q('#frameEmpty').hidden && q('#frameExport').disabled &&
                 q('#frameDimensions').textContent==='4096 × 4096 px' && q('#frameMarginText').textContent==='8% · 328 px' &&
@@ -188,7 +198,7 @@ internal static class DesktopSmoke
             await Evaluate(core, "hit('#frameBackground [data-value=white]')");
             await WaitFor(core, "!q('#frameStroke').hidden && q('#frameBorderText').textContent==='14 px' && q('#frameBorderAt [aria-pressed=true]').dataset.value==='canvas'");
             await Evaluate(core, "hit('#frameReset');hit('#frameBack')");
-            await WaitFor(core, "q('#framePage').hidden && q('#frameMargin').value==='6' && q('#frameBorder').value==='0'");
+            await WaitFor(core, "q('#framePage').hidden && q('#frameMargin').value==='6' && q('#frameBorder').value==='0' && q('#frameFolderName').textContent.endsWith('output')");
             Console.WriteLine("PASS WebView2 restart remembers frame controls without restoring the queue");
             await Evaluate(core, "hit('[data-view=none]')");
             var small = $".tile[data-id='{thumbOnly.Id}']";
@@ -366,7 +376,11 @@ internal static class DesktopSmoke
         await Wait("document.querySelectorAll('.tile[data-stars=\"4\"]').length===2 && q('#advance').hidden");
         await Refresh();
         // Framing keeps the current gallery selection and has a private, mixed-source queue.
-        await Eval("key(' ');hit('#frameEntry');key('?')");
+        await Eval("key(' ');hit('#frameCurrent')");
+        await Wait("!q('#framePage').hidden && q('#frameName').textContent===q('#name').textContent && q('#framePosition').textContent==='1 / 1'");
+        await Eval("hit('#frameBack');hit('#frameCurrent')");
+        await Wait("q('#framePosition').textContent==='1 / 1' && !q('#frameCanvas').hidden");
+        await Eval("hit('#frameClear');key('?')");
         await Wait("q('#settingsDialog').open && q('#shortcutsTitle').textContent==='相框快捷键' && !q('#shortcutList').textContent.includes('Delete')");
         await Eval("key('Escape')");
         await Wait("!q('#settingsDialog').open && !q('#framePage').hidden");
@@ -392,6 +406,7 @@ internal static class DesktopSmoke
         if (Directory.GetFiles(frameOutput).Length != 0) throw new Exception("Picker cancellation wrote files");
         await Eval("hit('#frameExport')");
         await Wait("q('#frameStatus').open && q('#frameStatusTitle').textContent==='已导出 5 张'");
+        await Wait("q('#frameFolderMode').textContent==='上次导出' && q('#frameFolderName').textContent.endsWith('output')");
         var outputs = Directory.GetFiles(frameOutput);
         if (outputs.Length != 5 || !outputs.Any(p=>p.EndsWith("DSC_8426-相框 (2).png")) || !outputs.Any(p=>p.EndsWith("DSC_8420-相框.png")))
             throw new Exception("Unexpected frame names");
@@ -428,7 +443,26 @@ internal static class DesktopSmoke
                 throw new Exception("Partial frame export produced the wrong number of files");
         }
         finally { File.Move(missingInput + ".away", missingInput); }
-        await Eval("hit('#frameFinish');key('Escape')");
+        await Eval("hit('#frameFinish');hit('#frameDestination');hit('#framePinned')");
+        await Wait("!q('#frameStatus').open && q('#frameFolderName').textContent.endsWith('默认 & 输出')");
+        await Eval("hit('#frameOne')");
+        await Wait("q('#frameStatusTitle').textContent==='已导出 1 张' && q('#frameDetails').textContent.includes('默认 & 输出')");
+        await Eval("hit('#frameFinish');hit('#frameDestination');hit('#frameOnce');hit('#frameOne')");
+        await Wait("q('#frameStatusTitle').textContent==='已导出 1 张' && q('#frameDetails').textContent.includes('只用一次') && q('#frameFolderName').textContent.endsWith('默认 & 输出')");
+        await Eval("hit('#frameFinish');hit('#frameDestination');hit('#frameOnce');hit('#frameOne')");
+        await Wait("!q('#frameStatus').open && q('#frameFolderMode').textContent==='固定默认'");
+        await Eval("hit('#frameDestination');hit('#frameLast')");
+        await Wait("!q('#frameStatus').open && q('#frameFolderName').textContent.endsWith('只用一次')");
+        var last=Path.Combine(Path.GetDirectoryName(photos)!,"只用一次");
+        Directory.Move(last,last+".away");
+        await Eval("hit('#frameOne')");
+        await Wait("q('#frameStatusTitle').textContent==='导出目录不可用' && !q('#frameRetry').hidden");
+        await Eval("hit('#frameRetry')");
+        await Wait("q('#frameStatusTitle').textContent==='已导出 1 张' && q('#frameFolderName').textContent.endsWith('output')");
+        await Eval("hit('#frameFinish');hit('#frameDestination');hit('#framePinned')");
+        await Wait("!q('#frameStatus').open && q('#frameFolderName').textContent.endsWith('默认 & 输出')");
+        Console.WriteLine("PASS WebView2 frame shortcut, last, pinned, one-off, cancelled and unavailable destination");
+        await Eval("key('Escape')");
         await Wait("q('#framePage').hidden && !q('#bigView').hidden && q('#selectionCount').textContent==='已选 2 张' && q('#amount').textContent==='120 张' && q('[data-view=bin] .qty').textContent==='0'");
         await Eval("""
             hit('#frameEntry');hit('#frameRemove');hit('#frameClear');

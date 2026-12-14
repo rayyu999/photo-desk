@@ -77,6 +77,7 @@
         <button id="showFocus" title="大图视图 · 空格" aria-label="大图视图"><svg class="ico"><use href="#photo"/></svg><span>大图</span></button>
       </div>
       <button id="infoButton" class="iconbtn" title="照片信息 · I" aria-label="照片信息"><svg class="ico"><use href="#info"/></svg></button>
+      <button id="frameCurrent" class="iconbtn" hidden title="加入相框导出" aria-label="加入相框导出"><svg class="ico"><use href="#frameIcon"/></svg></button>
     </div>
     <div class="tools" id="tools">
       <label class="picker" id="filterBox"><svg class="ico"><use href="#filter"/></svg>
@@ -109,7 +110,7 @@
   <div id="notice" hidden><svg class="ico" aria-hidden="true"><use href="#info"/></svg><span id="noticeText"></span></div>
   <div id="work">
     <section id="gridView" tabindex="-1" aria-label="照片网格"><div id="tiles"></div></section>
-    <section id="bigView" aria-label="大图预览" hidden>
+    <section id="bigView" tabindex="-1" aria-label="大图预览" hidden>
       <div class="lightbox">
         <div class="canvas"><img alt="" id="large"></div>
         <button id="prev" class="arrow" aria-label="上一张" title="上一张 · ←"><svg class="ico reverse"><use href="#next"/></svg></button>
@@ -197,7 +198,11 @@
             <button data-value="jpg">JPEG</button><button data-value="png">PNG</button>
           </div>
         </div>
-        <p id="frameNote">等比居中，不裁切。导出时选择文件夹，重名自动编号，不覆盖原图。</p>
+        <button id="frameDestination" aria-haspopup="dialog" aria-controls="frameFolderDialog">
+          <span>导出位置</span><span id="frameFolderMode"></span><svg class="ico"><use href="#next"/></svg>
+          <span id="frameFolderName">首次导出时选择文件夹</span>
+        </button>
+        <p id="frameNote">重名自动编号，不覆盖原图。</p>
         <p id="frameRaw" hidden>RAW 使用相机内嵌预览或系统解码结果。</p>
         <div class="frameActions">
           <button class="secondary" id="frameOne" hidden>仅当前</button>
@@ -221,11 +226,23 @@
     <button id="frameConfirm" class="primary" disabled>添加所选</button>
   </div>
 </dialog>
+<dialog id="frameFolderDialog" aria-labelledby="frameFolderTitle">
+  <h3 id="frameFolderTitle">导出位置<button class="iconbtn" id="frameFolderClose" aria-label="关闭"><svg class="ico"><use href="#close"/></svg></button></h3>
+  <div class="frameLocations">
+    <button id="framePinned"><span>固定默认目录</span><small></small></button>
+    <button id="frameLast"><span>上次导出的目录</span><small></small></button>
+    <button id="frameOnce"><span>仅本次另选</span><small>导出时选择文件夹，保留固定目录</small></button>
+  </div>
+  <div class="dialogActions">
+    <button id="frameForget">清除目录记录</button>
+    <button class="secondary" id="framePickFolder">更换默认目录</button>
+  </div>
+</dialog>
 <dialog id="frameStatus" aria-labelledby="frameStatusTitle">
   <h3 id="frameStatusTitle"></h3><p id="frameDetails"></p>
   <progress id="frameProgress"></progress>
   <div id="frameIssues" hidden></div>
-  <div class="dialogActions"><button class="secondary" id="frameFinish"></button></div>
+  <div class="dialogActions"><button class="secondary" id="frameFinish"></button><button id="frameRetry" class="primary" hidden>重新选择目录</button></div>
 </dialog>
 
 <dialog id="settingsDialog" aria-labelledby="settingsTitle">

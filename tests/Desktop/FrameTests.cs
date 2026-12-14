@@ -48,6 +48,21 @@ internal static class FrameTests
     {
         var dir=Directory.CreateDirectory(Path.Combine(home,"相框")).FullName;
         var target=Directory.CreateDirectory(Path.Combine(dir,"输出")).FullName;
+        var profile=Path.Combine(home,"frame-settings");
+        using (var db=new Catalog(profile))
+        {
+            Check(db.FrameFolders.Current==null,"fresh profile asks before writing");
+            db.SaveFrameFolders(new FrameFolders(target,dir));
+        }
+        using (var db=new Catalog(profile))
+        {
+            Check(db.FrameFolders.Current==target && db.FrameFolders.Last==dir,"pinned beats last after restart");
+            db.SaveFrameFolders(db.FrameFolders with { Pinned=null });
+            Check(db.FrameFolders.Current==dir,"unpin restores last");
+            db.SaveFrameFolders(new());
+        }
+        using (var db=new Catalog(profile))
+            Check(db.FrameFolders.Current==null,"forget clears both folders on restart");
         var options=new FrameOptions(1080,10,12,"white","photo","png");
         var path=Path.Combine(dir,"宽图.png");
         Swatch(path,40,20,0xff008800);

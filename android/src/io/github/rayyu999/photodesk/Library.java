@@ -21,6 +21,7 @@ final class Library {
     private final Map<String, JSONObject> temporary = new ConcurrentHashMap<>();
     private final Map<String, JSONObject> folders = Collections.synchronizedMap(new LinkedHashMap<>());
     private final SystemAlbum album;
+    final FrameFolders outputs;
     private final Context context;
     private final Bin bin;
     private final File cache;
@@ -46,6 +47,8 @@ final class Library {
         this.context = c;
         this.host = host;
         docs = new Documents(c.getContentResolver());
+        outputs = new FrameFolders(c,docs,tree->folders.containsKey(tree) ||
+            photos.values().stream().anyMatch(p->tree.equals(p.optString("root"))));
         cache = new File(c.getCacheDir(),"previews");
         bin = new Bin(this);
         album = new SystemAlbum(c);
@@ -139,6 +142,7 @@ final class Library {
             switch (action) {
                 case "ready":
                     open();
+                    host.post("frameFolders",outputs.status());
                     host.post("appVersion",context.getPackageManager().getPackageInfo(context.getPackageName(),0).versionName);
                     refreshAlbum();
                     if (!folders.isEmpty()) scan(null,false);
@@ -383,18 +387,30 @@ final class Library {
         }
         host.post("frameResult",json("added",added,"issues",issues,"cancelled",stopFrames));
     }
+    void configureOutput(JSONObject job, Uri tree) {
+        try {
+            outputs.configure(job.getString("mode"),tree);
+            host.post("frameFolders",outputs.status());
+            host.post("frameResult",json("dismissed",true));
+        } catch (Exception e) {
+            String problem=e instanceof SecurityException?"无法保留此目录的读写授权，请选择其他文件夹":reason(e);
+            host.post("frameResult",json("issues",new JSONArray().put(json("reason",problem))));
+        }
+    }
     void export(Uri tree, JSONObject job) {
         stopFrames = false;
         JSONArray saved = new JSONArray(), issues = new JSONArray();
         String path = "";
+        boolean folderError=true;
         try {
             Uri directory = root(tree);
-            path = docs.stat(directory).name;
+            path = outputs.inspect(tree);
             JSONArray items = job.getJSONArray("items");
             JSONObject options = job.getJSONObject("options");
             boolean png = "png".equals(options.getString("format"));
             Set<String> names = new HashSet<>();
             for (FileInfo f: docs.children(directory)) names.add(f.name.toLowerCase(Locale.ROOT));
+            folderError=false;
             for (int i=0; i<items.length() && !stopFrames; i++) {
                 String name = "图片 "+(i+1);
                 Uri result = null;
@@ -411,20 +427,30 @@ final class Library {
                         file = stem + (number==1 ? "" : " ("+number+")") + (png?".png":".jpg");
                         number++;
                     } while (!names.add(file.toLowerCase(Locale.ROOT)));
+                    folderError=saved.length()==0;
                     result = DocumentsContract.createDocument(docs.resolver,directory,png?"image/png":"image/jpeg",file);
                     if (result == null) throw new IOException("无法创建文件，请检查目录权限");
                     try (OutputStream out = docs.resolver.openOutputStream(result,"w")) {
                         if (out == null) throw new IOException("无法写入文件");
+                        folderError=false;
                         Images.export(docs.resolver,Uri.parse(p.getString("uri")),name,options,out);
                     }
                     saved.put(path+"\\"+file);
                 } catch (Exception | OutOfMemoryError e) {
                     if (result != null) try { DocumentsContract.deleteDocument(docs.resolver,result); } catch (Exception ignored) {}
                     issues.put(json("path",name,"reason",e instanceof Exception?reason((Exception)e):"内存不足，请降低导出尺寸"));
+                    if (folderError) break;
                 }
                 host.post("frameProgress",json("current",i+1,"total",items.length()));
             }
         } catch (Exception e) { issues.put(json("path",path,"reason",reason(e))); }
-        host.post("frameResult",json("saved",saved,"directory",path,"issues",issues,"cancelled",stopFrames));
+        String warning=null;
+        if (saved.length()>0) {
+            try { outputs.remember("last",tree,path); }
+            catch (SecurityException e) { warning="本次已导出，系统未允许保留此文件夹的授权。"; }
+            host.post("frameFolders",outputs.status());
+        }
+        host.post("frameResult",json("saved",saved,"directory",path,"issues",issues,"cancelled",stopFrames,
+            "folderError",folderError,"warning",warning));
     }
 }

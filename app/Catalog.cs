@@ -6,6 +6,10 @@ namespace PhotoDesk;
 
 internal sealed record Ticket(string Id, string Version);
 internal sealed record PhotoEdit(string Id, string Version, int? Stars);
+internal sealed record FrameFolders(string? Pinned=null, string? Last=null, bool PreferLast=false)
+{
+    public string? Current => PreferLast ? Last : Pinned ?? Last;
+}
 internal sealed partial class Catalog : IDisposable
 {
     private readonly SqliteConnection db;
@@ -14,6 +18,7 @@ internal sealed partial class Catalog : IDisposable
     private readonly Dictionary<string, Photo> byId = [];
     public IReadOnlyDictionary<string, Photo> Photos => byId;
     public List<Folder> Folders { get; } = [];
+    public FrameFolders FrameFolders { get; private set; } = new();
     public int Interrupted { get; private set; }
 
     static Catalog() => SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_winsqlite3());
@@ -33,6 +38,7 @@ internal sealed partial class Catalog : IDisposable
             PRAGMA synchronous=FULL;
             CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS roots (key TEXT PRIMARY KEY, body TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS frame_folders (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS receipts (
                 root TEXT NOT NULL, batch TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(root,batch));
             CREATE TABLE IF NOT EXISTS unresolved (op TEXT PRIMARY KEY);
@@ -53,6 +59,8 @@ internal sealed partial class Catalog : IDisposable
             command.ExecuteNonQuery();
         }
 
+        try { FrameFolders = Load<FrameFolders>("frame_folders").FirstOrDefault() ?? new(); }
+        catch (JsonException) { /* A damaged preference must not block opening the library. */ }
         foreach (var f in Load<Folder>("roots")) Folders.Add(f);
         // Legacy JSON may contain "Marked". It was only a UI flag, never
         // authorization to move a file. Ignore it in both photos and journal plans.
@@ -84,6 +92,16 @@ internal sealed partial class Catalog : IDisposable
         cmd.CommandText = $"SELECT body FROM {table} ORDER BY rowid";
         using var reader = cmd.ExecuteReader();
         while (reader.Read()) yield return JsonSerializer.Deserialize<T>(reader.GetString(0))!;
+    }
+
+    public void SaveFrameFolders(FrameFolders folders)
+    {
+        if (folders == FrameFolders) return;
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "INSERT OR REPLACE INTO frame_folders(id,body) VALUES(1,$body)";
+        cmd.Parameters.AddWithValue("$body",JsonSerializer.Serialize(folders));
+        cmd.ExecuteNonQuery();
+        FrameFolders = folders;
     }
 
     private void Remember(Photo photo)

@@ -160,7 +160,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             }
             if (action == "stop") { scanning?.Cancel(); return; }
             if (action == "stopFrames") { frameJob?.Cancel(); return; }
-            bool frame = action is "pickFrames" or "exportFrames" or "removeFrames";
+            bool frame = action is "pickFrames" or "exportFrames" or "removeFrames" or "setFrameFolder";
             var write = frame || action is "edit" or "recycle" or "restore" or "undoBatch" or "purge" or "emptyBin" or "forgetMissing";
             if (write) lastWrite = finished.Task;
             lastCommand = finished.Task;
@@ -177,6 +177,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             {
                 case "ready":
                     Post("appVersion", Updates.Current);
+                    Post("frameFolders", db.FrameFolders);
                     await RefreshBin(inspectAll: false);
                     if (db.Interrupted != 0) Post("message", "上次回收中断，已停止操作，请重新核对文件。");
                     await StartScan(db.Folders.ToArray(), false);

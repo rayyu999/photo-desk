@@ -33,7 +33,8 @@ public final class Fixtures extends DocumentsProvider {
                 case Document.COLUMN_SIZE: r.add(f.length());break;
                 case Document.COLUMN_LAST_MODIFIED: r.add(f.lastModified());break;
                 case Document.COLUMN_MIME_TYPE: r.add(f.isDirectory()?Document.MIME_TYPE_DIR:"image/jpeg");break;
-                case Document.COLUMN_FLAGS: r.add(readOnly?0:Document.FLAG_SUPPORTS_MOVE|Document.FLAG_SUPPORTS_DELETE);break;
+                case Document.COLUMN_FLAGS: r.add(readOnly?0:Document.FLAG_SUPPORTS_MOVE|Document.FLAG_SUPPORTS_DELETE|
+                        (f.isDirectory()?Document.FLAG_DIR_SUPPORTS_CREATE:0));break;
                 default: r.add(null);
             }
         }

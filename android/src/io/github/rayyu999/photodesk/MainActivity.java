@@ -6,6 +6,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
+import android.provider.DocumentsContract;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
@@ -148,7 +149,15 @@ public final class MainActivity extends Activity {
                     work.execute(() -> library.scan(tree, msg.optBoolean("recursive",true)));
                     break;
                 case "pickFrames": picker(FILES); break;
-                case "exportFrames": exporting = msg; picker(OUTPUT); break;
+                case "setFrameFolder":
+                    if ("pick".equals(msg.optString("mode"))) chooseOutput(msg);
+                    else work.execute(()->library.configureOutput(msg,null));
+                    break;
+                case "exportFrames":
+                    Uri output=library.outputs.current();
+                    if (output==null || msg.optBoolean("chooseFolder")) chooseOutput(msg);
+                    else work.execute(()->library.export(output,msg));
+                    break;
                 case "stopFrames": library.stopFrames = true; break;
                 case "stop": library.stopScan = true; break;
                 case "checkUpdate":
@@ -193,16 +202,24 @@ public final class MainActivity extends Activity {
         if (ready && !requesting && !closed) work.execute(library::refreshAlbum);
     }
 
+    private void chooseOutput(JSONObject job) {
+        if (picking) return;
+        exporting=job;
+        picker(OUTPUT);
+    }
     private void picker(int kind) {
         if (picking) return;
         Intent intent = new Intent(kind == FILES ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT_TREE);
         if (kind == FILES) {
             intent.addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         }
+        if (kind==OUTPUT && library.outputs.initial()!=null)
+            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI,Documents.root(library.outputs.initial()));
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         try { startActivityForResult(intent,kind); picking = true; }
         catch (ActivityNotFoundException e) {
+            exporting=null;
             if (kind == FOLDER) post("error","系统文件选择器不可用。");
             else post("frameResult", Library.json("issues",new JSONArray().put(Library.json("reason","系统文件选择器不可用"))));
         }
@@ -211,7 +228,7 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         picking = false;
-        if (result != RESULT_OK || data == null) {
+        if (result != RESULT_OK || data == null || request==OUTPUT && data.getData()==null) {
             if (request != FOLDER) post("frameResult", Library.json("dismissed",true));
             exporting = null;
             return;
@@ -231,7 +248,8 @@ public final class MainActivity extends Activity {
         } else if (request == OUTPUT && exporting != null) {
             JSONObject job = exporting;
             exporting = null;
-            work.execute(() -> library.export(uri, job));
+            if ("setFrameFolder".equals(job.optString("action"))) work.execute(()->library.configureOutput(job,uri));
+            else work.execute(() -> library.export(uri, job));
         }
     }
 

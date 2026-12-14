@@ -1,7 +1,7 @@
 'use strict';
 // The framing workspace owns its own queue, filters and focus. Gallery entries
 // are snapshots, never modifications to the selection or the library.
-function setupFrames({library,source,send}) {
+function setupFrames({library,source,send,getCurrent}) {
   const $=id=>document.getElementById(id);
   const page=$('framePage'), picker=$('framePicker'), status=$('frameStatus');
   const canvas=$('frameCanvas'), ctx=canvas.getContext('2d');
@@ -35,6 +35,25 @@ function setupFrames({library,source,send}) {
   const options=()=>({...settings,border:settings.background==='black'?0:settings.border});
   const raw=p=>!/\.(png|jpeg|jpg|heic|heif|webp)$/i.test(p.file);
   const pressed=(button,yes)=>button.setAttribute('aria-pressed',String(yes));
+  const shortcut=$('frameCurrent'),folderDialog=$('frameFolderDialog');
+  function syncShortcut(){
+    const photo=getCurrent();
+    shortcut.hidden=$('bigView').hidden||!photo;
+    if(shortcut.hidden)return;
+    shortcut.disabled=!!(photo.trashed||photo.offline);
+    const queued=queue.some(p=>pathKey(p)===pathKey(photo));
+    pressed(shortcut,queued);
+    shortcut.title=photo.trashed?'请先从回收站恢复照片':photo.offline?'照片离线，无法加入相框':
+      queued?'已在相框列表中，点击查看':'加入相框导出';
+    shortcut.setAttribute('aria-label',shortcut.title);
+  }
+  shortcut.onclick=()=>{
+    const photo=getCurrent();
+    if(!photo||photo.trashed||photo.offline||$('bigView').hidden)return;
+    enter();
+    add([photo]);
+    page.scrollTop=0;
+  };
 
   const importTitle=$('import').title;
   function enter(){
@@ -56,7 +75,7 @@ function setupFrames({library,source,send}) {
     $('layout').classList.remove('framing','open');
     $('frameEntry').removeAttribute('aria-current');
     $('galleryPage').hidden=false;
-    $('gridView').focus({preventScroll:true});
+    ($('bigView').hidden?$('gridView'):$('bigView')).focus({preventScroll:true});
   }
   $('frameEntry').onclick=enter;
   $('frameBack').onclick=leave;
@@ -71,7 +90,7 @@ function setupFrames({library,source,send}) {
   },true);
   for(const id of ['import','demo'])$(id).addEventListener('click',leave,true);
   window.addEventListener('keydown',e=>{
-    if(page.hidden||picker.open||status.open||$('modal').open)return;
+    if(page.hidden||picker.open||status.open||folderDialog.open||$('modal').open)return;
     if(e.key==='Escape'){
       e.stopImmediatePropagation();
       if($('layout').classList.contains('open'))$('veil').click();
@@ -193,6 +212,7 @@ function setupFrames({library,source,send}) {
   }
   function render(){
     const n=queue.length;
+    syncShortcut();
     $('frameEmpty').hidden=!!n;
     $('frameQueue').hidden=!n;
     $('frameCount').textContent=n||'';
@@ -289,28 +309,73 @@ function setupFrames({library,source,send}) {
   $('frameConfirm').onclick=()=>{add(chosen.values());picker.close()};
   picker.onclose=()=>{chosen.clear();catalog=[];matches=[];$('frameGrid').replaceChildren()};
 
-  function start(action,items){
+  // Only the native host holds directory handles. A one-off choice lasts for
+  // one export request and never changes the saved preference.
+  let folders={},once=false,retryItems=null;
+  const pinned=()=>!!folders.pinned&&!folders.preferLast;
+  const destination=()=>once?null:pinned()?folders.pinned:folders.last;
+  function showFolder(){
+    const name=destination();
+    $('frameFolderMode').textContent=once?'仅本次另选':pinned()?'固定默认':name?'上次导出':'选择';
+    $('frameFolderName').textContent=name||(once?'导出时选择文件夹':'首次导出时选择文件夹');
+    $('frameDestination').title=name||'设置导出位置';
+    $('framePinned').querySelector('small').textContent=folders.pinned||'选择一个文件夹作为默认位置';
+    $('frameLast').querySelector('small').textContent=folders.last||'首次导出后自动记住';
+    pressed($('framePinned'),!once&&pinned());
+    pressed($('frameLast'),!once&&!pinned());
+    pressed($('frameOnce'),once);
+    $('frameForget').hidden=!folders.pinned&&!folders.last;
+    $('framePickFolder').hidden=!folders.pinned;
+  }
+  $('frameDestination').onclick=()=>folderDialog.showModal();
+  $('frameFolderClose').onclick=()=>folderDialog.close();
+  function configure(mode){
+    folderDialog.close();
+    if(mode==='once'){once=true;showFolder();return}
+    if(send){start('setFrameFolder',null,{mode});return}
+    once=false;
+    if(mode==='clear')folders={};
+    else if(mode==='pick')folders={...folders,pinned:'示例图片 / 相框',preferLast:false};
+    else folders.preferLast=mode==='last';
+    showFolder();
+  }
+  $('framePinned').onclick=()=>configure(folders.pinned?'pinned':'pick');
+  $('framePickFolder').onclick=()=>configure('pick');
+  $('frameLast').onclick=()=>configure('last');
+  $('frameOnce').onclick=()=>configure('once');
+  $('frameForget').onclick=()=>configure('clear');
+  function start(action,items,extra={}){
     operation=action;
-    $('frameStatusTitle').textContent=action==='pickFrames'?'添加图片':'导出相框';
-    $('frameDetails').textContent=action==='pickFrames'?'请选择图片…':'请选择导出文件夹…';
+    $('frameStatusTitle').textContent=action==='pickFrames'?'添加图片':action==='setFrameFolder'?'导出位置':'导出相框';
+    $('frameDetails').textContent=action==='pickFrames'?'请选择图片…':action==='setFrameFolder'?
+      (extra.mode==='pick'?'请选择默认导出文件夹…':'正在更新导出位置…'):
+      destination()&&!extra.chooseFolder?'正在导出到 '+destination():'请选择导出文件夹…';
     $('frameProgress').hidden=false;$('frameProgress').removeAttribute('value');
-    $('frameIssues').hidden=true;
+    $('frameIssues').hidden=$('frameRetry').hidden=true;
     $('frameFinish').disabled=false;$('frameFinish').textContent='停止';
     status.showModal();
-    send(action,items?{items:items.map(p=>({id:p.id,version:p.version})),options:options()}:{});
+    retryItems=items?Array.from(items):null;
+    if(items){
+      send(action,{items:items.map(p=>({id:p.id,version:p.version})),options:options(),chooseFolder:once||!!extra.chooseFolder});
+      once=false;showFolder();
+    }else send(action,extra);
   }
-  function finish({added=[],saved=[],issues=[],directory,dismissed,cancelled}){
-    const picking=operation==='pickFrames';
+  function finish({added=[],saved=[],issues=[],directory,dismissed,cancelled,folderError,warning}){
+    const picking=operation==='pickFrames',configuring=operation==='setFrameFolder';
     operation='';
+    const retry=folderError&&!saved.length&&!cancelled&&retryItems;
+    if(!retry)retryItems=null;
     if(added.length)add(added);
     if(dismissed||(picking&&!issues.length&&!cancelled)){status.close();return}
-    $('frameStatusTitle').textContent=(cancelled?'已停止 · ':'')+(picking?'已读取 '+added.length:'已导出 '+saved.length)+' 张'+
+    $('frameRetry').hidden=!retry;
+    $('frameStatusTitle').textContent=retry?'导出目录不可用':configuring?'无法设置导出位置':
+      (cancelled?'已停止 · ':'')+(picking?'已读取 '+added.length:'已导出 '+saved.length)+' 张'+
       (issues.length?'，跳过 '+issues.length+' 项':'');
-    $('frameDetails').textContent=saved.length===1?saved[0]:directory||'';
+    $('frameDetails').textContent=[saved.length===1?saved[0]:directory,warning].filter(Boolean).join(' · ');
     $('frameProgress').hidden=true;
     $('frameIssues').hidden=!issues.length;
     $('frameIssues').textContent=issues.map(i=>[i.path,i.reason].filter(Boolean).join(' · ')).join('\n');
-    $('frameFinish').disabled=false;$('frameFinish').textContent='完成';
+    $('frameFinish').disabled=false;$('frameFinish').textContent=retry?'取消':'完成';
     $('frameFinish').focus();
   }
   function stop(){
@@ -320,12 +385,20 @@ function setupFrames({library,source,send}) {
   }
   status.oncancel=e=>{e.preventDefault();stop()};
   $('frameFinish').onclick=stop;
+  $('frameRetry').onclick=()=>{
+    if(!retryItems)return;
+    status.close();start('exportFrames',retryItems,{chooseFolder:true});
+  };
   if(send){
     $('frameFiles').onclick=()=>start('pickFrames');
     $('frameOne').onclick=()=>start('exportFrames',[current()]);
     $('frameExport').onclick=()=>start('exportFrames',queue);
     chrome.webview.addEventListener('message',({data:{type,data}})=>{
-      if(type==='library'&&chrome.webview.android&&(picker.open||queue.length)){
+      if(type==='frameFolders'){
+        folders=data;
+        if(operation==='setFrameFolder')once=false;
+        showFolder();
+      }else if(type==='library'&&chrome.webview.android&&(picker.open||queue.length)){
         // Returning from Android's photo picker can narrow an existing grant.
         // A cached preview must disappear along with its MediaStore entry.
         const available=new Map(data.photos.filter(p=>!p.trashed).map(p=>[p.id,p.version]));
@@ -354,11 +427,14 @@ function setupFrames({library,source,send}) {
       id:'demo'+i,path:'D:/样片/p'+i+'.jpg',file:'p'+i+'.jpg',src:'photos/p'+i+'.jpg'
     })));
     function simulate(n){
+      folders.last=destination()||'示例图片 / 导出';
+      once=false;showFolder();
       status.showModal();finish({saved:Array(n).fill('样片演示，未写入文件'),directory:'样片演示，未写入文件'});
       $('frameStatusTitle').textContent='已模拟导出 '+n+' 张';
     }
     $('frameOne').onclick=()=>simulate(1);
     $('frameExport').onclick=()=>simulate(queue.length);
   }
-  controls();render();
+  controls();render();showFolder();
+  return syncShortcut;
 }

@@ -161,6 +161,7 @@ function resize(){
   $('tiles').style.setProperty('--columns',cols);
 }
 function update(){
+  syncFrameShortcut();
   $('infoButton').setAttribute('aria-pressed',String(!$('infoPanel').hidden));
   if(failed())return;
   const p=current, at=rows.indexOf(p);
@@ -392,7 +393,8 @@ document.addEventListener('click',e=>{
   const btn=e.target.closest('button');
   if(e.detail&&btn&&!btn.closest('dialog'))btn.blur();
 });
-setupFrames({
+const syncFrameShortcut=setupFrames({
+  getCurrent:()=>current&&({...current,path:pathOf(current)}),
   library:()=>list.filter(p=>!p.trashed).map(p=>({...p,path:pathOf(p)})),
   source:p=>p.src
 });

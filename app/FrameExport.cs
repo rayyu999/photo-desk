@@ -16,6 +16,8 @@ internal sealed record FrameOptions(int Size, int Margin, int Border, string Bac
     }
 }
 
+internal sealed class FrameDirectoryException(Exception cause) : IOException(cause.Message, cause);
+
 internal static class FrameExport
 {
     // Temporary inputs have no catalog entry and never use the persistent cache.
@@ -90,9 +92,17 @@ internal static class FrameExport
         BitmapEncoder encoder = options.Format == "jpg"
             ? new JpegBitmapEncoder { QualityLevel = 95 } : new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(image));
-        LocalFile.CheckPath(directory);
         var scratch = Path.Combine(directory, ".photodesk-" + Guid.NewGuid().ToString("N") + ".tmp");
-        var stream = new FileStream(scratch, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        FileStream stream;
+        try
+        {
+            LocalFile.CheckPath(directory);
+            stream = new FileStream(scratch, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new FrameDirectoryException(ex);
+        }
         try
         {
             using (stream) encoder.Save(stream);
