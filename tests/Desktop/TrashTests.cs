@@ -70,10 +70,10 @@ internal static class TrashTests
         using (var catalog = new Catalog(dir))
         {
             var p = catalog.Photos["rated"];
-            Check(!p.Trashed && p.Stars == 5 && p.Marked && catalog.Interrupted == 1, "v0.1 photo and pending journal");
+            Check(catalog.Active(p) && File.Exists(path) && p.Stars == 5 && catalog.Interrupted == 1, "v0.1 photo and pending journal");
             Check(!catalog.Active(old) && !catalog.Snapshot().ContainsKey(original), "trash excluded from gallery");
-            Reject(() => catalog.Edit(ticket, 1, null));
-            Reject(() => catalog.Review([ticket]));
+            Reject(() => catalog.Edit(ticket, 1));
+            Reject(() => catalog.Require(ticket));
             catalog.Finish(root, new Scan { Seen = { path } });
             Check(catalog.RequireTrash(ticket) == old, "scan does not mark trash offline");
             File.Copy(fixture, original);
@@ -84,12 +84,11 @@ internal static class TrashTests
         using (var catalog = new Catalog(dir))
         {
             var p = catalog.Photos["rated"];
-            Check(!p.Trashed && p.Stars == 5 && p.Marked && catalog.Interrupted == 0 &&
-                catalog.Photos["pending"] is { Offline: true, Marked: false } &&
+            Check(catalog.Active(p) && p.Stars == 5 && catalog.Interrupted == 0 &&
+                catalog.Photos["pending"] is { Offline: true } &&
                 !catalog.Photos.ContainsKey("history"), "legacy data stable on second open");
             var rated = new Ticket(p.Id, p.Version);
-            Check(catalog.Review([rated]).Single() == p && !catalog.Edit(rated, null, false).Marked &&
-                catalog.Edit(rated, 3, null).Stars == 3, "legacy review, unmark and rate");
+            Check(catalog.Edit(rated, 3).Stars == 3 && File.Exists(path), "legacy marks do not hide photos or block rating");
             var replacement = catalog.Snapshot()[original];
             Check(old.Id != replacement.Id && catalog.RequireTrash(ticket) == old, "both records survive restart");
             Reject(() => catalog.RequireTrash(new(replacement.Id, replacement.Version)));
@@ -110,7 +109,7 @@ internal static class TrashTests
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.Copy(fixture, path);
         using var stream = LocalFile.Open(path, out var stamp);
-        return new(Guid.NewGuid().ToString(), path, stamp, Imaging.ReadInfo(stream, stamp), "v1", 4, true);
+        return new(Guid.NewGuid().ToString(), path, stamp, Imaging.ReadInfo(stream, stamp), "v1", 4);
     }
 
     static void Refused(Action action)
@@ -150,7 +149,7 @@ internal static class TrashTests
         var restore = Trash.PlanRestore(moved);
         Trash.Execute(restore);
         var restored = restore.After!;
-        Check(restored.Stars == 4 && restored.Version == moved.Version && !restored.Marked && Hash(restored.Path) == expected,
+        Check(restored.Stars == 4 && restored.Version == moved.Version && Hash(restored.Path) == expected,
             "restore rebuilds parents and retains rating and version");
         var second = plans[1].After!;
         var newOriginal = second.Path;
@@ -281,13 +280,12 @@ internal static class TrashTests
 
     static Ticket Key(Photo p) => new(p.Id, p.Version);
 
-    static Photo AddMarked(Catalog db, Folder root, string fixture, string name)
+    static Photo AddRated(Catalog db, Folder root, string fixture, string name)
     {
         var sample = Sample(fixture, Path.Combine(root.Path, name + ".jpg"));
         db.Register(root);
         var photo = db.Merge([new(sample.Path, sample.Stamp, sample.Info)]).Single();
-        db.Edit(Key(photo), 4, null);
-        return db.Edit(Key(photo), null, true);
+        return db.Edit(Key(photo), 4);
     }
 
     static string State(string dir, string op)
@@ -321,7 +319,7 @@ internal static class TrashTests
         }
 
         Photo photo;
-        using (var db = new Catalog(dir)) photo = AddMarked(db, root, fixture, "pending");
+        using (var db = new Catalog(dir)) photo = AddRated(db, root, fixture, "pending");
         var move = Trash.Plan(photo, [root], Trash.NewBatch());
         var stored = move.After!;
         await Resume(move, false, "cancelled");
@@ -333,7 +331,6 @@ internal static class TrashTests
         File.Delete(photo.Path);
         await Resume(restore, true, "restored");
         using (var db = new Catalog(dir)) Check(db.Photos[photo.Id] == restore.After, "restore preserves photo");
-        using (var db = new Catalog(dir)) db.Edit(Key(photo), null, true);
         await Resume(move, true, "trashed");
         var purge = Trash.PlanPurge(stored);
         await Resume(purge, false, "interrupted");
@@ -345,7 +342,7 @@ internal static class TrashTests
         await Resume(purge, true, "purged");
         using (var db = new Catalog(dir)) Check(!db.Photos.ContainsKey(photo.Id), "confirmed absent purge removed");
 
-        using (var db = new Catalog(dir)) photo = AddMarked(db, root, fixture, "lost-result");
+        using (var db = new Catalog(dir)) photo = AddRated(db, root, fixture, "lost-result");
         move = Trash.Plan(photo, [root], Trash.NewBatch());
         using (var db = new Catalog(dir))
         {
@@ -372,9 +369,8 @@ internal static class TrashTests
         {
             await db.ReconcileAsync(default);
             Check(db.Photos[photo.Id] == move.After && File.Exists(move.After!.ReadPath), "reconnected move verified without replay");
-            var replacement = AddMarked(db, root, fixture, "lost-result");
-            db.Edit(Key(replacement), null, false);
-            db.Edit(Key(replacement), 2, null);
+            var replacement = AddRated(db, root, fixture, "lost-result");
+            db.Edit(Key(replacement), 2);
             var conflict = Trash.PlanRestore(db.Photos[photo.Id]);
             var op = db.Begin(conflict);
             Refused(() => Trash.Execute(conflict));
@@ -399,7 +395,7 @@ internal static class TrashTests
         string pending;
         using (var db = new Catalog(dir))
         {
-            photo = AddMarked(db, root, fixture, "replaced-while-offline");
+            photo = AddRated(db, root, fixture, "replaced-while-offline");
             move = Trash.Plan(photo, [root], Trash.NewBatch());
             pending = db.Begin(move);
             Trash.Execute(move);
@@ -452,18 +448,22 @@ internal static class TrashTests
         object undo;
         using (var db = new Catalog(dir))
         {
-            first = AddMarked(db, root, fixture, "one");
-            second = AddMarked(db, root, fixture, "two");
-            var failed = AddMarked(db, root, fixture, "three");
+            first = AddRated(db, root, fixture, "one");
+            second = AddRated(db, root, fixture, "two");
+            var failed = AddRated(db, root, fixture, "three");
             var session = Start(db);
+            await Send(session, new { action = "recycle", items = Array.Empty<Ticket>() }, "error");
+            await Send(session, new { action = "recycle", items = new[] { Key(first), Key(first) } }, "error");
+            await Send(session, new { action = "recycle", items = new[] { Key(first), new Ticket(second.Id,"stale") } }, "error");
+            await Send(session, new { action = "recycle", items = new[] { Key(first), Key(second) }, selected = new[] { first.Id } }, "error");
+            Check(File.Exists(first.Path) && File.Exists(second.Path), "invalid or ambiguous selection never moves any photo");
             File.SetAttributes(failed.Path, FileAttributes.ReadOnly);
             JsonElement result;
             try { result = await Send(session, new { action = "recycle", items = new[] { Key(first), Key(second), Key(failed) } }); }
             finally { File.SetAttributes(failed.Path, FileAttributes.Normal); }
             Check(result.GetProperty("count").GetInt32() == 2 && result.GetProperty("issues").GetArrayLength() == 1 &&
-                db.Photos[failed.Id].Marked, "partial recycle retains failed mark");
+                db.Require(Key(failed)) == failed && File.Exists(failed.Path), "partial recycle keeps failed photo in gallery");
             undo = new { action = "undoBatch", token = result.GetProperty("token").GetString() };
-            db.Edit(Key(failed), null, false);
             await Send(session, new { action = "emptyBin", items = new[] { Key(first), Key(first) } }, "error");
             var keep = new[] { second.Id };
             await Send(session, new { action = "emptyBin", items = new[] { Key(first) }, keep }, "error");
@@ -471,7 +471,6 @@ internal static class TrashTests
             Check(File.Exists(db.Photos[first.Id].ReadPath) && File.Exists(db.Photos[second.Id].ReadPath),
                 "omitted or stale retained row invalidates the entire empty-bin review");
             await Send(session, new { action = "restore", item = Key(first) });
-            db.Edit(Key(first), null, true);
             await Send(session, new { action = "recycle", items = new[] { Key(first) } });
             batch = Path.GetDirectoryName(db.Photos[first.Id].ReadPath)!;
             db.Detach(root);
@@ -516,7 +515,7 @@ internal static class TrashTests
             Check(File.Exists(stored.ReadPath) && db.BinStatus(stored) == "ok", "a reviewed exclusion can only narrow the selection");
             await Send(session, empty);
             Check(!Directory.Exists(batch) && !db.Photos.ContainsKey(first.Id), "saved receipt cleans empty batch after reopen");
-            var missing = AddMarked(db, root, fixture, "missing");
+            var missing = AddRated(db, root, fixture, "missing");
             await Send(session, new { action = "recycle", items = new[] { Key(missing) } });
             var path = db.Photos[missing.Id].ReadPath;
             File.Move(path, path + ".aside");
@@ -530,7 +529,7 @@ internal static class TrashTests
             using var cmd = connection.CreateCommand();
             cmd.CommandText = "CREATE TRIGGER fail BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT,'test'); END";
             cmd.ExecuteNonQuery();
-            var warn = AddMarked(db, root, fixture, "receipt");
+            var warn = AddRated(db, root, fixture, "receipt");
             var report = await Send(session, new { action = "recycle", items = new[] { Key(warn) } });
             Check(report.GetProperty("count").GetInt32() == 1 && report.GetProperty("issues").GetArrayLength() == 0 &&
                 report.GetProperty("warnings").GetArrayLength() == 1 && db.Photos[warn.Id].Trashed,

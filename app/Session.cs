@@ -29,7 +29,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
 
     object Show(Photo p) => new
     {
-        p.Id, p.Path, p.Version, p.Stars, p.Marked, p.Trashed, p.TrashRoot, p.TrashPath, p.TrashBatch, p.TrashAt,
+        p.Id, p.Path, p.Version, p.Stars, p.Trashed, p.TrashRoot, p.TrashPath, p.TrashBatch, p.TrashAt,
         binStatus = db.BinStatus(p), offline = db.Offline(p), p.Info, p.Stamp.Bytes,
         file = Path.GetFileName(p.Path), directory = Path.GetDirectoryName(p.Path)
     };
@@ -61,8 +61,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         var key = message.Deserialize<Ticket>(Json)!;
         try
         {
-            await db.EditAsync(key, message.TryGetProperty("stars", out var stars) ? stars.GetInt32() : null,
-                message.TryGetProperty("marked", out var marked) ? marked.GetBoolean() : null, lifetime);
+            await db.EditAsync(key, message.GetProperty("stars").GetInt32(), lifetime);
         }
         catch (Exception ex)
         {
@@ -82,7 +81,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         scanning = cancel;
         var issues = new List<Issue>();
-        int read = 0, skipped = 0, unsupported = 0, invalidated = 0;
+        int read = 0, skipped = 0, unsupported = 0;
         try
         {
             if (imported)
@@ -102,8 +101,6 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
                 await Task.Run(() => scan.Run(root, known, batch => dispatcher.InvokeAsync(() =>
                 {
                     cancel.Token.ThrowIfCancellationRequested();
-                    invalidated += batch.Count(item => known.TryGetValue(item.Path, out var old) &&
-                        db.Photos[old.Id].Marked && !item.Stamp.Matches(old.Stamp, item.Legacy));
                     var changes = db.Merge(batch);
                     Post("batch", new { photos = changes.Select(Show), count = read + scan.Seen.Count,
                         skipped = skipped + scan.Skipped, unsupported = unsupported + scan.Unsupported });
@@ -121,7 +118,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         finally
         {
             scanning = null;
-            Post("done", new { read, skipped, unsupported, invalidated, issues, cancelled = cancel.IsCancellationRequested });
+            Post("done", new { read, skipped, unsupported, issues, cancelled = cancel.IsCancellationRequested });
         }
     }
 

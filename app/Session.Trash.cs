@@ -43,15 +43,12 @@ internal sealed partial class Session
         var tickets = message.GetProperty("items").Deserialize<Ticket[]>(Json)!;
         if (action == "recycle")
         {
-            // Always validate the entire pending snapshot. An explicit subset
-            // can only narrow it; reject unknown IDs rather than recycling all.
-            var reviewed = db.Review(tickets);
-            if (!message.TryGetProperty("selected", out var selected)) return reviewed;
-            var ids = selected.Deserialize<HashSet<string>>(Json)!;
-            var subset = reviewed.Where(p => ids.Contains(p.Id)).ToArray();
-            if (subset.Length == 0 || subset.Length != ids.Count || ids.Count != selected.GetArrayLength())
-                throw new InvalidOperationException("选中的待删照片已变化，请重新确认");
-            return subset;
+            // The UI supplies exactly the versioned items shown at confirmation.
+            // Reject a legacy whole-list + subset request rather than widening it.
+            if (message.TryGetProperty("selected", out _) || tickets.Length == 0 ||
+                tickets.Select(t => t.Id).Distinct().Count() != tickets.Length)
+                throw new InvalidOperationException("回收清单无效，请重新选择照片");
+            return tickets.Select(db.Require).ToArray();
         }
         if (tickets.Length == 0 || tickets.Length != db.Photos.Values.Count(p => p.Trashed) ||
             tickets.Select(t => t.Id).Distinct().Count() != tickets.Length)

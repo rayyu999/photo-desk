@@ -88,7 +88,7 @@ async Task<Scan> ScanAll(Catalog catalog, Folder folder)
             first = added.Count;
             Console.WriteLine($"First batch {first} at {watch.ElapsedMilliseconds} ms (including preview decode)");
             var current = added[0];
-            catalog.Edit(Key(current), 3, null);
+            catalog.Edit(Key(current), 3);
         }
         return Task.CompletedTask;
     }, default);
@@ -126,40 +126,38 @@ using (var catalog = new Catalog(home))
     try { await catalog.EditBatchAsync([batch[0],batch[0]], default); throw new Exception("accepted duplicate batch member"); }
     catch (InvalidOperationException) { }
     await catalog.EditBatchAsync([batch[0] with { Stars = main.Stars }, batch[1] with { Stars = other.Stars }], default);
-    catalog.Edit(Key(main), 5, null);
-    catalog.Edit(Key(main), null, true);
-    Check(Hash(path) == expected, "bytes unchanged on rating and marking");
+    catalog.Edit(Key(main), 5);
+    Check(Hash(path) == expected, "bytes unchanged on rating");
 }
 
 using (var catalog = new Catalog(home))
 {
     var main = catalog.Photos.Values.Single(p => p.Path == path);
-    Check(main.Marked && main.Stars == 5, "persist ratings and marks on restart");
+    Check(main.Stars == 5, "persist ratings on restart");
     var ticket = Key(main);
     File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(2));
     await ScanAll(catalog, root);
     main = catalog.Photos[main.Id];
-    Check(!main.Marked && main.Stars == 5, "changed version clears the mark and retains rating");
-    try { catalog.Edit(ticket, 1, null); throw new Exception("stale undo"); }
+    Check(main.Stars == 5, "changed version retains rating");
+    try { catalog.Edit(ticket, 1); throw new Exception("stale undo"); }
     catch (InvalidOperationException) { }
     File.Move(path,path+".old");
     File.Copy(fixture,path);
     await ScanAll(catalog,root);
     main = catalog.Photos.Values.Single(p => p.Path == path);
-    Check(!main.Marked && main.Stars == 0 && Hash(path)==expected,"same-path replacement");
-    main = catalog.Edit(Key(main), 4, null);
+    Check(main.Stars == 0 && Hash(path)==expected,"same-path replacement");
+    main = catalog.Edit(Key(main), 4);
     Directory.Move(dir,dir+"-offline");
     await ScanAll(catalog,root);
     Check(catalog.Photos[main.Id].Offline,"offline retained");
     Directory.Move(dir+"-offline",dir);
     await ScanAll(catalog,root);
     Check(!catalog.Photos[main.Id].Offline && catalog.Photos[main.Id].Stars==4,"reconnect");
-    catalog.Edit(Key(main), null, true);
 }
 using (var catalog = new Catalog(home))
 {
     var main = catalog.Photos.Values.Single(p => p.Path == path);
-    Check(main.Marked && main.Stars == 4 && Hash(path)==expected, "marks persist across restart without touching files");
+    Check(main.Stars == 4 && Hash(path)==expected, "ratings persist across restart without touching files");
 }
 Check(Hash(fixture)==expected && Hash(path)==expected,"intact fixture and primary copy");
 Directory.Delete(home,true); // Only this test's private temporary directory.

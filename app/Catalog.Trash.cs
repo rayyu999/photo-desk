@@ -41,7 +41,7 @@ internal sealed partial class Catalog
         Trash.ValidatePlan(plan);
         var before = plan.Before;
         if (byId.GetValueOrDefault(before.Id) != before || reserved.Contains(before.Path) ||
-            plan.Action == "trash" && (!before.Marked || !Active(before) ||
+            plan.Action == "trash" && (!Active(before) ||
                 !Folders.Any(f => f.Path == plan.After!.TrashRoot && f.Contains(before.Path))))
             throw new InvalidOperationException("照片已变化或上次操作尚未核实，请刷新后重试");
         var op = Guid.NewGuid().ToString("N");

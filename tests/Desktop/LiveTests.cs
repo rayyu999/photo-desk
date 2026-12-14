@@ -93,7 +93,7 @@ internal static partial class NetworkTests
                 foreach (var p in added.Take(12 - first.Count))
                 {
                     first.Add(p);
-                    if (first.Count == 1) await db.EditAsync(Key(p), 4, null, default);
+                    if (first.Count == 1) await db.EditAsync(Key(p), 4, default);
                     await assets.Preview(p, 512);
                     if (first.Count == 12) Console.WriteLine($"12 cold thumbnails {watch.ElapsedMilliseconds} ms");
                 }
@@ -159,8 +159,8 @@ internal static partial class NetworkTests
             try { batch.Execute(plan); throw new Exception("Fault ignored"); }
             catch (Win32Exception ex) when (injected && ex.NativeErrorCode == error) { }
         }
-        Check(await db.ReconcileOneAsync(op, default) == "cancelled" && db.Photos[photo.Id] == photo && photo.Marked,
-            $"injected Win32 {error} before rename preserves the marked copy");
+        Check(await db.ReconcileOneAsync(op, default) == "cancelled" && db.Photos[photo.Id] == photo,
+            $"injected Win32 {error} before rename preserves the rated copy");
     }
 
     static async Task Mixed(LiveCopies tree, string local, byte[] bytes, byte[] replacement)
@@ -175,7 +175,7 @@ internal static partial class NetworkTests
         var d = Path.Combine(localRoot.Path, "local.jpg");
         File.WriteAllBytes(d, bytes);
         var home = Path.Combine(local, "mixed");
-        Photo marked;
+        Photo rated;
         using (var initial = new Catalog(home))
         {
             initial.Register(root);
@@ -184,34 +184,33 @@ internal static partial class NetworkTests
             await Rescan(initial, localRoot);
             Check(initial.Photos.Count == 4, "separate catalog for local and test albums");
             var key = Key(initial.Snapshot()[a]);
-            initial.Edit(key, 5, null);
-            marked = initial.Edit(key, null, true);
+            rated = initial.Edit(key, 5);
         }
         tree.Offline(root.Path, true);
         try
         {
             using var offline = new Catalog(home);
             await Rescan(offline, root, tree);
-            Check(offline.Photos[marked.Id] == (marked with { Offline = true }),
-                "simulated outage by album rename retains rating and mark");
+            Check(offline.Photos[rated.Id] == (rated with { Offline = true }),
+                "simulated outage by album rename retains rating");
         }
         finally { tree.Offline(root.Path, false); }
 
         using (var online = new Catalog(home))
         {
             await Rescan(online, root, tree);
-            Check(online.Photos[marked.Id] == marked && Matches(a, bytes), "reopen after simulated reconnect");
-            Console.WriteLine("Identity kind " + (marked.Stamp.Identity.StartsWith("i:") ? "128-bit" :
-                marked.Stamp.Identity.StartsWith("h:") ? "fingerprint" : "64-bit"));
-            await FailMove(online, tree, marked, 5);
-            await FailMove(online, tree, marked, 112);
-            var plan = Trash.Plan(marked, online.Folders, Trash.NewBatch());
+            Check(online.Photos[rated.Id] == rated && Matches(a, bytes), "reopen after simulated reconnect");
+            Console.WriteLine("Identity kind " + (rated.Stamp.Identity.StartsWith("i:") ? "128-bit" :
+                rated.Stamp.Identity.StartsWith("h:") ? "fingerprint" : "64-bit"));
+            await FailMove(online, tree, rated, 5);
+            await FailMove(online, tree, rated, 112);
+            var plan = Trash.Plan(rated, online.Folders, Trash.NewBatch());
             online.Begin(plan);
             Trash.Execute(plan); // Simulate interruption before the SQLite state change.
         }
         using var db = new Catalog(home);
         await db.ReconcileAsync(default);
-        var pending = db.Photos[marked.Id];
+        var pending = db.Photos[rated.Id];
         Check(pending.Trashed && Matches(pending.ReadPath, bytes), "reopen reconciles interrupted move");
         var assets = new Assets(db, new PreviewCache(home));
         JsonElement result = default;
@@ -230,7 +229,6 @@ internal static partial class NetworkTests
         }
         await Send(new { action = "restore", item = Key(pending) }, 1);
         var active = db.Snapshot();
-        foreach (var p in active.Values) db.Edit(Key(p), null, true);
         await assets.Preview(active[c], 512);
         await Send(new { action = "recycle", items = active.Values.Select(Key) }, 4);
         Photo Moved(string path) => db.Photos[active[path].Id];
@@ -250,12 +248,12 @@ internal static partial class NetworkTests
             Check(db.Receipt(p)?.Digest == Convert.ToHexString(SHA256.HashData(file)), "manifest matches SQLite receipt");
         }
         await Send(new { action = "restore", item = Key(Moved(a)) }, 1);
-        Check(Matches(a, bytes) && db.Photos[marked.Id] == (marked with { Marked = false }),
+        Check(Matches(a, bytes) && db.Photos[rated.Id] == rated,
             "restore preserves score and original hash");
         tree.Copy(nested, "conflict.jpg", replacement);
         await Rescan(db, root, tree);
         var newer = db.Snapshot()[b];
-        Check(newer.Id != Moved(b).Id && !newer.Marked && newer.Stars == 0, "new file at original path");
+        Check(newer.Id != Moved(b).Id && newer.Stars == 0, "new file at original path");
         await Send(new { action = "restore", item = Key(Moved(b)) }, 0);
         Check(Matches(b, replacement) && Matches(Moved(b).ReadPath, bytes), "restore conflict preserves both");
         var single = Moved(c);

@@ -15,6 +15,7 @@
 <symbol id="addAlbum" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.25"/><path d="M12 8v8M8 12h8"/></symbol>
 <symbol id="folder" viewBox="0 0 24 24"><path d="M2 18V6q0-2 2-2h5l2.5 3H20q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/></symbol>
 <symbol id="star" viewBox="0 0 24 24"><path d="m12 2.6 2.93 5.95 6.58.96-4.76 4.63 1.12 6.55L12 17.6l-5.87 3.09 1.12-6.55-4.76-4.63 6.58-.96z"/></symbol>
+<symbol id="bin" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4.6" rx="1.3"/><path d="M4.8 8.6V19a1.6 1.6 0 0 0 1.6 1.6h11.2a1.6 1.6 0 0 0 1.6-1.6V8.6M9.8 12.6h4.4"/></symbol>
 <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6.5h18M9 6V3h6v3M5.5 7l.9 12a2 2 0 0 0 2 2h7.2a2 2 0 0 0 2-2l.9-12M10 10.5v6M14 10.5v6"/></symbol>
 <symbol id="key" viewBox="0 0 24 24"><rect x="1.7" y="5" width="20.6" height="14" rx="2.6"/><path d="M5.5 9h.1M10 9h.1M14 9h.1M18.5 9h.1M5.5 12h.1M10 12h.1M14 12h.1M18.5 12h.1M8.5 15.4h7"/></symbol>
 <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4.2 4.5L19 7"/></symbol>
@@ -98,7 +99,7 @@
         <svg class="ico drop"><use href="#down"/></svg>
       </label>
       <label id="sizeBox" title="缩略图大小"><svg class="ico"><use href="#photo"/></svg><input type="range" id="size" min="0" max="150" value="43" aria-label="缩略图大小"><svg class="ico"><use href="#photo"/></svg></label>
-      <button class="danger" id="review">移入回收站</button>
+      <button class="danger" id="review" hidden>清空回收站</button>
     </div>
     <div id="spread" role="img" aria-label="评分分布"></div>
   </header>
@@ -127,7 +128,9 @@
       <button id="cancelSelection" title="取消多选 · Esc" aria-label="取消多选"><svg class="ico"><use href="#close"/></svg><span>取消</span></button>
     </div>
     <div id="rating" role="group" aria-label="为当前照片评分"></div>
-    <div class="action"><button role="switch" aria-checked="false" id="advance" title="评分后自动前进" aria-label="评分后自动前进"><i></i><span>评分后前进</span></button><button id="mark"></button></div>
+    <div class="action"><button role="switch" aria-checked="false" id="advance" title="评分后自动前进" aria-label="评分后自动前进"><i></i><span>评分后前进</span></button><button id="mark"></button>
+      <button id="purge" class="danger" hidden title="彻底删除…" aria-label="彻底删除"><span>彻底删除…</span></button>
+    </div>
   </footer>
 </main>
 </div>

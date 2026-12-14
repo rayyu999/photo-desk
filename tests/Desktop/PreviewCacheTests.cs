@@ -151,7 +151,7 @@ internal static class PreviewCacheTests
         Check(offlineRequest.Offline && online.Version == key.Version && calls == 1 && thumb.SequenceEqual(resumed),
             "same-version reconnect uses the latest status for an offline preview request");
 
-        var move = Trash.Plan(db.Edit(key, null, true), db.Folders, Trash.NewBatch());
+        var move = Trash.Plan(db.Require(key), db.Folders, Trash.NewBatch());
         var op = db.Begin(move);
         Trash.Execute(move);
         var stored = move.After!;
@@ -223,7 +223,7 @@ internal static class PreviewCacheTests
             var found = Scan.Read(preview, null);
             Check(db.Folders.Count == 1 && db.Merge([found]).Count == 0 && db.Photos.Count == 3,
                 "direct import, descendants and late batches cannot add native previews");
-            hidden = new Photo("cached", preview, found.Stamp, found.Info, "v1", Marked: true);
+            hidden = new Photo("cached", preview, found.Stamp, found.Info, "v1");
         }
 
         using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -247,7 +247,7 @@ internal static class PreviewCacheTests
         var done = Refresh(legacy);
         Check(done.GetProperty("read").GetInt32() == 3 && done.GetProperty("skipped").GetInt32() == 2 &&
               legacy.Photos[hidden.Id] == hidden && !legacy.Active(hidden),
-              "legacy cache roots are skipped and marked cache rows remain hidden and unchanged");
+              "legacy cache roots are skipped and cache rows remain hidden and unchanged");
         try { legacy.RequirePreview(new(hidden.Id, hidden.Version)); throw new Exception("cached row was previewable"); }
         catch (InvalidOperationException) { }
         foreach (var root in protectedRoots) legacy.Detach(root);
@@ -282,7 +282,6 @@ internal static class PreviewCacheTests
         var large = await assets.Preview(p, 3072);
         async Task Recycle()
         {
-            db.Edit(Key(p), null, true);
             await Send(new { action = "recycle", items = new[] { Key(p) } });
             Check(db.Photos[p.Id].Trashed, "preview test photo moved to recycle bin");
         }

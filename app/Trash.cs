@@ -51,7 +51,7 @@ internal static class Trash
             throw new IOException(photo.Path.StartsWith(@"\\") ? "照片已离线，请检查 NAS 连接" : "照片不在图库或已离线");
         return new("trash", photo, photo with
         {
-            Trashed = true, Marked = false, TrashRoot = root, TrashBatch = batch, TrashAt = timestamp,
+            Trashed = true, TrashRoot = root, TrashBatch = batch, TrashAt = timestamp,
             TrashPath = Destination(photo.Path, root, batch)
         });
     }
@@ -68,7 +68,7 @@ internal static class Trash
         Validate(photo);
         return new("restore", photo, photo with
         {
-            Trashed = false, Marked = false, Offline = false, TrashRoot = null, TrashBatch = null,
+            Trashed = false, Offline = false, TrashRoot = null, TrashBatch = null,
             TrashPath = null, TrashAt = null
         });
     }

@@ -169,8 +169,17 @@ try{
  await click('#rating [data-rate="4"]');assert.equal(await count('.selected .mini .on'),8);
  await key('Control+z');assert.equal(await count('.selected .mini .on'),4);
  await choose(0);await choose(3,['Shift']);assert.equal(await count('.tile.selected'),4);
- await key('Delete');assert.equal(await count('.tile'),20);
- await key('Control+z');assert.equal(await count('.tile.selected'),4);
+ await key('Delete');
+ assert.equal(await p.locator('#modal').isVisible(),true,'多选仅弹一次清单确认');
+ assert.equal(await count('.reviewItem'),4,'清单包含全部选中照片');
+ await snap('review');await checkMono();
+ assert.equal(await p.evaluate(()=>document.activeElement.id),'cancel','默认焦点在取消');
+ await click('#accept');assert.equal(await count('.tile'),20);
+ assert.equal(await count('.tile.current'),1,'回收后显示下一张');
+ await key('Control+z');
+ assert.equal(await count('.tile.selected'),4,'撤销恢复选区');
+ assert.equal(await count('.tile.selected .mini .on'),12,'撤销保留照片星级');
+ assert.equal(await p.locator('#ratingFilter').inputValue(),'-1','撤销保留筛选');
  for(const width of [1440,1061,820,560,390,320]){
    await p.setViewportSize({width,height:820});
    assert.ok(await p.evaluate(()=>{
@@ -217,23 +226,53 @@ try{
  await p.setViewportSize({width:1440,height:930});
  await click('#infoButton');
  await key('Delete');assert.equal(await count('.tile'),23);
+ assert.equal(await txt('#name'),'DSC_8420.JPG','单张回收后选中下一张');
+ assert.equal(await p.locator('#modal').isVisible(),false,'单张 Delete 直接移入回收站');
  assert.ok(await p.evaluate(()=>document.querySelector('#toast').getBoundingClientRect().bottom<=document.querySelector('#strip').getBoundingClientRect().top),'撤销提示遮住了胶片条');
- await key('Control+z');assert.equal(await count('.tile'),24);
- await key('Escape');await click('[data-view="none"]');const un=await count('.tile');
+ await click('#undo');assert.equal(await count('.tile'),24,'提示条撤销最近一批');
+ assert.equal(await txt('#name'),'DSC_8423.JPG','撤销回到原图');
+ await key('Escape');await choose(23);await click('#mark');
+ assert.equal(await txt('#name'),'DSC_8360.JPG','回收最后一张后选中前一张');
+ await key('Control+z');assert.equal(await txt('#name'),'DSC_8357.JPG');
+ await click('[data-view="none"]');const un=await count('.tile');
  await click('#advance');await key('3');assert.equal(await count('.tile'),un-1);
  await click('#import');await click('#accept');assert.equal(await count('.tile'),4);
  await click('#import');await click('#accept');assert.equal(await count('.tile'),4);
  await click('[data-view="all"]');assert.equal(await count('.tile'),28);
- await key('Delete');await click('[data-view="trash"]');assert.equal(await count('.tile'),3);
+ await key('Delete');await click('[data-view="bin"]');assert.equal(await count('.tile'),3);
+ assert.equal(await txt('#review'),'清空回收站');
+ assert.equal(await txt('#mark'),'恢复照片');
+ assert.equal(await p.locator('#rating').isHidden(),true,'回收站禁用评分');
+ assert.equal(await p.locator('#purge').isVisible(),true);
+ for(const width of [820,560,390,320]){
+   await p.setViewportSize({width,height:820});
+   assert.ok(await p.evaluate(()=>['#mark','#purge','#review'].every(selector=>{
+     const el=document.querySelector(selector),r=el.getBoundingClientRect();
+     return r.width>0&&r.left>=0&&r.right<=innerWidth+1&&el.scrollWidth<=el.clientWidth+1;
+   })), '回收站控件被裁剪 '+width);
+ }
+ await p.setViewportSize({width:1440,height:930});
+ await key('Delete');assert.equal(await count('.tile'),3,'回收站禁用 Delete');
  await click('#review');assert.equal(await count('.reviewItem'),3);
- await snap('review');await checkMono();await click('#cancel');await click('#mark');assert.equal(await count('.tile'),2);
+ await snap('empty-bin');await checkMono();
+ assert.equal(await p.evaluate(()=>document.activeElement.id),'cancel');
+ await click('#cancel');
+ await click('#mark');assert.equal(await count('.tile'),2,'单张恢复');
+ await click('[data-view="all"]');assert.equal(await count('.tile'),28,'恢复后回到图库');
+ await click('[data-view="bin"]');assert.equal(await count('.tile'),2);
+ await click('#purge');assert.equal(await count('.reviewItem'),1);
+ assert.equal(await p.evaluate(()=>document.activeElement.id),'cancel');
+ await click('#cancel');
+ await click('#purge');await click('#accept');assert.equal(await count('.tile'),1,'单张彻底删除');
  await click('#review');await click('#accept');assert.equal(await count('.tile'),0);
- await click('#back');assert.equal(await count('.tile'),28);
+ assert.equal(await p.locator('#empty').isVisible(),true);
+ assert.ok((await txt('#empty strong')).includes('回收站是空的'));
+ await click('[data-view="all"]');assert.equal(await count('.tile'),28,'清空回收站不影响图库');
  await p.reload({waitUntil:'networkidle'});
  await click('#import');await click('#accept');
  await key('4');assert.equal(await count('#rating .lit'),4,'导入后可直接按数字评分');
  await key('Delete');await key('ArrowRight');await key('Delete');
- await click('[data-view="trash"]');await click('#review');
+ await click('[data-view="bin"]');await click('#review');
  assert.equal(await count('.reviewItem'),4);
  assert.equal(await txt('.stats>div:last-child b'),'4','父目录与子目录分别计数');
  assert.equal(await p.evaluate(()=>document.activeElement.id),'cancel');
@@ -245,6 +284,6 @@ try{
  await p.goto(url,{waitUntil:'load'});
  assert.equal(await count('.tile'),24);assert.equal(await p.locator('#tiles img').evaluateAll(img=>img.filter(im=>im.naturalWidth>0).length),24);
  await p.setViewportSize({width:1250,height:790});await snap('offline');await checkMono();
- assert.deepEqual(err,[]);console.log('PASS monochrome controls, offline, filter, advance, undo, scoring, import, review, reset, responsive');
+ assert.deepEqual(err,[]);console.log('PASS monochrome controls, offline, filter, advance, undo, scoring, import, recycle bin, responsive');
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

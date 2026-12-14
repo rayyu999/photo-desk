@@ -28,7 +28,7 @@ internal record Stamp(string Identity, long Bytes, long Written)
 internal record Details(int Width, int Height, int Orientation, string Date, string? Camera, string? Lens, bool FromExif,
                         PreviewRegion? Preview = null);
 internal record Photo(string Id, string Path, Stamp Stamp, Details Info, string Version,
-                      int Stars = 0, bool Marked = false, bool Offline = false,
+                      int Stars = 0, bool Offline = false,
                       bool Trashed = false, string? TrashRoot = null, string? TrashPath = null,
                       string? TrashBatch = null, DateTimeOffset? TrashAt = null)
 {

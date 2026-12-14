@@ -80,9 +80,8 @@ internal static class RawPhotoTests
             Check(PreviewCache.Name(p, 512).EndsWith(".jpg") && (await cache.ReadAsync(p, 512))!.SequenceEqual(thumb),
                 "RAW uses a restorable JPEG cache key");
             var ticket = new Ticket(p.Id, p.Version);
-            db.Edit(ticket, 5, null);
-            original = db.Edit(ticket, null, true);
-            Check(!db.Snapshot()[jpg].Marked && db.Snapshot()[jpg].Stars == 0 &&
+            original = db.Edit(ticket, 5);
+            Check(db.Snapshot()[jpg].Stars == 0 &&
                   File.ReadAllBytes(raw).SequenceEqual(raf), "editing a RAW neither rewrites it nor edits its JPEG twin");
             var move = Trash.Plan(original, db.Folders, Trash.NewBatch());
             var op = db.Begin(move);
@@ -104,7 +103,7 @@ internal static class RawPhotoTests
             File.Move(raw, raw + ".away");
             try
             {
-                Check(restored.Stars == 5 && !restored.Marked && restored.Version == original.Version &&
+                Check(restored.Stars == 5 && restored.Version == original.Version &&
                       (await assets.Preview(restored with { Offline = true }, 512)).SequenceEqual(thumb),
                       "restored RAF retains its rating and offline preview after restart");
             }

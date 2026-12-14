@@ -5,13 +5,13 @@ const $ = id => document.getElementById(id);
 const icon = (n, cls) => '<svg class="ico'+(cls?' '+cls:'')+'" aria-hidden="true"><use href="#'+n+'"/></svg>';
 const pad = n => String(n).padStart(2,'0');
 const folders = ['山野纪行','海岸线','公路旅行','春日漫游'];
-const names = {all:'全部照片',none:'未评分',good:'四星及以上',trash:'待删除'};
-const icons = ['library','unrated','star','trash'];
+const names = {all:'全部照片',none:'未评分',good:'四星及以上',bin:'回收站'};
+const icons = ['library','unrated','star','bin'];
 let list, current, mode, album, filter, sorted, auto, history, extra, rows, timer, hinted;
 let shown = {small:null, mark:null, rating:null, info:null, large:null};
 const selection = new PhotoSelection(p=>p.i);
 const nodes = new Map(); // 照片 ID → 已建好的网格卡片和胶片缩略图
-const review = () => album==='trash';
+const inBin = () => album==='bin';
 const failed = () => current===undefined;
 const slim = () => window.matchMedia('(max-width:820px)').matches;
 function initial(){
@@ -26,21 +26,21 @@ function initial(){
   nodes.clear(); $('tiles').replaceChildren(); $('strip').replaceChildren();
   draw(true);
 }
-function sample(i,stars,marked){
+function sample(i,stars,trashed){
   const group=i>=26?3:i===24?0:i===25?1:i<16?0:i<20?1:2;
   const id=i>=26?i-30:i;
-  return {i,id,stars,marked,group,src:'photos/p'+pad(i)+'.jpg',file:'DSC_'+(8426-id*3)+'.JPG',
+  return {i,id,stars,trashed,group,src:'photos/p'+pad(i)+'.jpg',file:'DSC_'+(8426-id*3)+'.JPG',
     date:['2026.10.16','2026.09.21','2026.08.03','2026.11.08'][group]+'  '+pad(18-Math.floor(((i>=26?i-26:i)%16)/3))+':'+pad(54-(i>=26?i-26:i)%3*17),
     mb:6+((i*23+8)%60)/10};
 }
 const directoryOf=p=>'D:/Photos/'+folders[p.group]+'/'+(p.i>=28?'沿途/':'');
 const pathOf=p=>directoryOf(p)+p.file;
 function match(p,a){
-  if(a==='trash')return p.marked;
-  return !p.marked && (a==='all'||a==='good'&&p.stars>=4||a==='none'&&!p.stars||a==='d'+p.group);
+  if(a==='bin')return p.trashed;
+  return !p.trashed && (a==='all'||a==='good'&&p.stars>=4||a==='none'&&!p.stars||a==='d'+p.group);
 }
 function results(){
-  return list.filter(p=> match(p,album) && PhotoSelection.matches(p.stars,filter))
+  return list.filter(p=> match(p,album) && (inBin()||PhotoSelection.matches(p.stars,filter)))
     .sort((a,b)=>(sorted==='rate'?b.stars-a.stars:0)||((sorted==='old'||sorted==='name')?b.id-a.id:a.id-b.id));
 }
 function navItem(k,label,lead=''){
@@ -66,13 +66,13 @@ function spread(){
   const box=$('spread'), count=[0,0,0,0,0,0];
   rows.forEach(p=>count[p.stars]++);
   const text='评分分布：'+[5,4,3,2,1].map(s=>s+' 星 '+count[s]+' 张').join('，')+'，未评分 '+count[0]+' 张';
-  box.hidden=!rows.length; box.title=text; box.setAttribute('aria-label',text);
+  box.hidden=!rows.length||inBin(); box.title=text; box.setAttribute('aria-label',text);
   box.innerHTML=count.map((n,s)=>n?'<i class="s'+s+'" style="flex:'+n+'"></i>':'').join('');
 }
 function notice(){
-  const on=review()&&!failed();
+  const on=inBin()&&!failed();
   $('notice').hidden=!on;
-  if(on)$('noticeText').textContent='待删除 '+rows.length+' 张，合计 '+rows.reduce((a,p)=>a+p.mb,0).toFixed(1)+' MB。可逐张复核并恢复误选的照片。确认后仅模拟回收，原图不会改动。';
+  if(on)$('noticeText').textContent='回收站共 '+rows.length+' 张，合计 '+rows.reduce((a,p)=>a+p.mb,0).toFixed(1)+' MB。可恢复到原位置，彻底删除后无法恢复。';
 }
 function outline(){
   $('collection').innerHTML=Object.keys(names).map((k,i)=>navItem(k,names[k],icon(icons[i]))).join('');
@@ -80,16 +80,17 @@ function outline(){
   $('title').textContent=names[album]||folders[+album.slice(1)];
   $('amount').textContent=rows.length+' 张';
   const left=rows.filter(p=>!p.stars).length;
-  $('left').hidden=review()||album==='none'||!left;
+  $('left').hidden=inBin()||album==='none'||!left;
   $('left').textContent='未评 '+left;
   $('showGrid').setAttribute('aria-pressed',String(mode==='grid'));
   $('showFocus').setAttribute('aria-pressed',String(mode==='big'));
   $('showFocus').disabled=failed();
   $('infoButton').disabled=failed();
-  $('filterBox').hidden=review();
-  $('review').hidden=!review(); $('review').disabled=failed();
-  $('review').textContent='移入回收站'+(rows.length?' ('+rows.length+')':'');
-  $('sizeBox').hidden=review()||mode==='big';
+  $('filterBox').hidden=inBin();
+  $('sortBy').closest('.picker').hidden=inBin();
+  $('review').hidden=!inBin(); $('review').disabled=failed();
+  $('purge').hidden=!inBin()||failed(); $('purge').disabled=failed();
+  $('sizeBox').hidden=inBin()||mode==='big';
   $('ratingFilter').value=album==='none'?'0':album==='good'?'4':filter;
   spread(); notice();
 }
@@ -143,8 +144,9 @@ function draw(reset=false){
   }
   outline();
   $('empty').hidden=!failed();
-  $('empty').innerHTML='<span class="glyph">'+icon(review()?'trash':'photo')+'</span><strong>'+(review()?'没有待删除的照片':'没有符合条件的照片')+'</strong><p>'+(review()?'按 Delete 标记的照片会出现在这里':'试试其他筛选条件，或导入新的目录')+'</p>'+
-    (filter!=='-1'?'<button class="secondary" id="clearFilter">清除评分筛选</button>':'<button class="secondary" id="back">返回全部照片</button>');
+  const bin=inBin();
+  $('empty').innerHTML='<span class="glyph">'+icon(bin?'bin':'photo')+'</span><strong>'+(bin?'回收站是空的':'没有符合条件的照片')+'</strong><p>'+(bin?'移入回收站的照片会出现在这里，可恢复或彻底删除':'试试其他筛选条件，或导入新的目录')+'</p>'+
+    (bin?'':filter!=='-1'?'<button class="secondary" id="clearFilter">清除评分筛选</button>':'<button class="secondary" id="back">返回全部照片</button>');
   $('gridView').hidden=mode!=='grid'||failed();
   $('bigView').hidden=mode!=='big'||failed();
   $('controls').hidden=failed();
@@ -168,15 +170,14 @@ function update(){
   $('takenAt').textContent=p.date.replace('  ',' ');
   $('advance').setAttribute('aria-checked',String(auto));
   const rating=selection.footer(selection.items(rows,p));
-  $('advance').hidden=selection.many||review();
-  $('rating').hidden=review();
-  if(review())$('review').textContent=(selection.many?'回收所选':'全部移入回收站')+' ('+(selection.many?selection.ids.size:rows.length)+')';
-  const mark=review()?'restore':'trash';
+  $('advance').hidden=selection.many||inBin();
+  $('rating').hidden=inBin();
+  const mark=inBin()?'restore':'trash';
   if(shown.mark!==mark){
     shown.mark=mark;
-    $('mark').innerHTML=icon(mark)+'<span>'+(review()?'恢复照片':'标为待删除')+'</span>'+(review()?'':'<kbd aria-hidden="true">Delete</kbd>');
-    $('mark').classList.toggle('restore',review());
-    $('mark').title=review()?'恢复照片':'标为待删除 · Delete';
+    $('mark').innerHTML=icon(mark)+'<span>'+(inBin()?'恢复照片':'移入回收站')+'</span>'+(inBin()?'':'<kbd aria-hidden="true">Delete</kbd>');
+    $('mark').classList.toggle('restore',inBin());
+    $('mark').title=inBin()?'恢复照片':'移入回收站 · Delete';
     $('mark').setAttribute('aria-label',$('mark').title);
   }
   if(shown.rating!==rating||!$('rating').children.length){
@@ -189,7 +190,7 @@ function update(){
     $('large').alt=p.file;
     $('pos').textContent=(at+1)+' / '+rows.length+(selection.many?' · 已选 '+selection.ids.size:'');
     $('prev').disabled=at===0; $('nextBtn').disabled=rows.at(-1)===p;
-    $('hint').hidden=hinted;
+    $('hint').hidden=inBin()||hinted;
     const strip=$('strip'), sel=strip.querySelector('.current');
     if(sel)strip.scrollLeft=sel.offsetLeft+sel.offsetWidth/2-strip.clientWidth/2;
   }
@@ -208,7 +209,7 @@ function go(a){
 }
 function view(v){if(!failed()){mode=v;draw()}}
 function pick(i,modifiers){
-  const focus=selection.pick(rows,current.i,i,modifiers);
+  const focus=selection.pick(rows,current.i,i,inBin()?undefined:modifiers);
   current=rows.find(p=>p.i===focus);update();
 }
 function cancelSelection(){selection.clear();update()}
@@ -217,7 +218,7 @@ function step(n,modifiers){
   if(p){if(mode==='big')hinted=true;pick(p.i,modifiers)}
 }
 function change(kind,value){
-  if(failed())return;
+  if(failed()||inBin())return;
   const old=rows.indexOf(current),before=current,next=rows[old+1];
   const items=selection.items(rows,current),many=selection.many;
   if(items.every(p=>p[kind]===value)){if(!many&&kind==='stars'&&auto&&next)step(1);return}
@@ -228,9 +229,8 @@ function change(kind,value){
   else if(!many&&kind==='stars'&&auto&&next)current=next;
   if(mode==='big')hinted=true;
   draw();
-  if(many)message(items.length+' 张照片'+(kind==='marked'?(value?'已标为待删除':'已恢复到图库'):
-    value?'已评 '+value+' 星':'已清空评分'),true);
-  else if(kind==='marked')message(value?'已移至待删除，原图未改动':'已恢复到图库',true);
+  if(kind==='trashed')message(many?items.length+' 张照片已移入回收站':'已移入回收站 · '+before.file,true);
+  else if(many)message(items.length+' 张照片'+(value?'已评 '+value+' 星':'已清空评分'),true);
   else if(auto||current!==before)message(before.file+(value?' 已评 '+value+' 星':' 已清空评分'),true);
 }
 function undo(){
@@ -258,14 +258,15 @@ function dialog(title,body,ok,execute,alert=false){
   if(ok)$('cancel').onclick=() => box.close();
   $('accept').onclick=()=>{box.close();execute?.()};
   box.showModal();
+  if(ok)$('cancel').focus();
 }
 function help(){
   const row=(name,keys)=>'<div><span>'+name+'</span><span>'+keys.map(k=>'<kbd>'+k+'</kbd>').join('')+'</span></div>';
   dialog('选片快捷键','<div class="keyList">'+
     row('导入目录',['Ctrl','I'])+row('增减选择',['Ctrl','单击'])+row('连续选择',['Shift','单击'])+row('全选当前结果',['Ctrl','A'])+row('上一张 / 下一张',['←','→'])+row('网格 / 大图',['空格'])+
-    row('评星 / 清空',['1 – 5','0'])+row('标为待删除',['Delete'])+row('撤销',['Ctrl','Z'])+
+    row('评星 / 清空',['1 – 5','0'])+row('移入回收站',['Delete'])+row('撤销',['Ctrl','Z'])+
     row('照片信息',['I'])+row('关闭 / 返回',['Esc'])+row('显示本窗口',['?'])+
-    '</div><p>多选后可批量评分、标记或撤销，Esc 取消多选。点击已选星级可清空评分。开启「评分后前进」即可连续选片。</p><p class="note">这是交互设计稿。仅操作样片，刷新可重置。</p>');
+    '</div><p>单张按 Delete 直接移入回收站，多选时先确认清单。Ctrl+Z 撤销评分或回收，Esc 取消多选。点击已选星级可清空评分。开启「评分后前进」即可连续选片。回收站内评分和 Delete 不生效，可恢复单张或彻底删除。</p><p class="note">这是交互设计稿。仅操作样片，刷新可重置。</p>');
 }
 function importDemo(){
   dialog('导入目录','<p>设计稿使用预设目录演示，只建立索引，保留原图位置。</p>'+
@@ -282,17 +283,60 @@ function importDemo(){
     message(added?'已导入 '+added+' 张样片':'目录已收录，没有新增照片');
   });
 }
-function confirmReview(){
-  if(!review()||!rows.length)return;
-  const target=selection.many?selection.items(rows,current):rows.slice(), total=target.reduce((a,p)=>a+p.mb,0);
+function recycle(){
+  if(inBin()||failed())return;
+  if(!selection.many)return change('trashed',true);
+  const target=selection.items(rows,current), total=target.reduce((a,p)=>a+p.mb,0);
   const dirs=new Set(target.map(directoryOf)).size;
-  dialog('移入系统回收站？',
+  dialog('将选中的照片移入回收站？',
     '<div class="stats"><div><b>'+target.length+'</b><span>张照片</span></div><div><b>'+total.toFixed(1)+'</b><span>MB 合计</span></div><div><b>'+dirs+'</b><span>个文件夹</span></div></div>'+
-    '<p>请逐张核对原图路径。确认后只处理下面列出的文件。</p>'+
+    '<p>请核对清单。确认后这些照片会移入回收站，可随时恢复或彻底删除。</p>'+
     '<div class="reviewList">'+target.map(p=>'<div class="reviewItem"><img src="'+p.src+'" alt=""><div><b>'+p.file+'</b><small>'+pathOf(p)+'</small></div><span class="size">'+p.mb.toFixed(1)+' MB</span></div>').join('')+'</div>'+
-    '<p class="note">'+icon('info')+'仅模拟回收，不会删除磁盘上的任何文件。</p>','模拟移入回收站',()=>{
-    list=list.filter(p=>!target.includes(p));target.forEach(p=>nodes.delete(p.i));history=[];draw();message('已模拟回收 '+target.length+' 张样片');
-  },true);
+    '<p class="note">'+icon('info')+'仅模拟移入回收站，不会改动磁盘上的任何文件。</p>',
+    '移入回收站 ('+target.length+')',()=>change('trashed',true),true);
+}
+// 手动恢复或彻底删除后，撤销只处理仍在回收站的同批照片。
+function pruneHistory(){
+  history=history.filter(h=>{
+    if(h.kind==='stars')return h.saved.every(({p})=>list.includes(p));
+    h.saved=h.saved.filter(({p})=>list.includes(p)&&p.trashed);
+    if(!h.saved.length)return false;
+    if(!h.saved.some(({p})=>p===h.before))h.before=h.saved[0].p;
+    return true;
+  });
+}
+function drop(target){
+  const first=target[0], at=first?rows.indexOf(first):-1;
+  list=list.filter(p=>!target.includes(p)); target.forEach(p=>nodes.delete(p.i));
+  const fresh=results();
+  current=at>=0?fresh[Math.min(at,fresh.length-1)]:fresh[0];
+  selection.clear();pruneHistory();draw();
+}
+function restore(){
+  if(!inBin()||!current)return;
+  const p=current, at=rows.indexOf(p);
+  p.trashed=false;
+  const fresh=results();
+  current=fresh[Math.min(at,fresh.length-1)];
+  selection.clear();pruneHistory();draw();message('已恢复 · '+p.file);
+}
+function purgeDialog(){
+  const p=current;
+  if(!inBin()||!p)return;
+  dialog('彻底删除这张照片？',
+    '<div class="stats"><div><b>1</b><span>张照片</span></div><div><b>'+p.mb.toFixed(1)+'</b><span>MB 合计</span></div></div>'+
+    '<p class="note">'+icon('info')+'永久删除，不会进入系统回收站，无法恢复。</p>'+
+    '<div class="reviewList"><div class="reviewItem"><img src="'+p.src+'" alt=""><div><b>'+p.file+'</b><small>'+pathOf(p)+'</small></div><span class="size">'+p.mb.toFixed(1)+' MB</span></div></div>',
+    '彻底删除',()=>{const name=p.file;drop([p]);message('已彻底删除 · '+name)},true);
+}
+function emptyDialog(){
+  if(!inBin()||!rows.length)return;
+  const target=rows.slice(), total=target.reduce((a,p)=>a+p.mb,0), dirs=new Set(target.map(directoryOf)).size;
+  dialog('清空回收站？',
+    '<div class="stats"><div><b>'+target.length+'</b><span>张照片</span></div><div><b>'+total.toFixed(1)+'</b><span>MB 合计</span></div><div><b>'+dirs+'</b><span>个文件夹</span></div></div>'+
+    '<p class="note">'+icon('info')+'永久删除，不会进入系统回收站，无法恢复。</p>'+
+    '<div class="reviewList">'+target.map(p=>'<div class="reviewItem"><img src="'+p.src+'" alt=""><div><b>'+p.file+'</b><small>'+pathOf(p)+'</small></div><span class="size">'+p.mb.toFixed(1)+' MB</span></div>').join('')+'</div>',
+    '清空回收站',()=>{const count=target.length;drop(target);message('已清空回收站 · '+count+' 张')},true);
 }
 $('nav').onclick=e=>{const b=e.target.closest('button');if(b)go(b.dataset.view)};
 $('tiles').onclick=e=>{
@@ -319,8 +363,9 @@ function sidebar(show){
 $('menu').onclick=()=>sidebar(true);
 $('fold').onclick=$('veil').onclick=()=>sidebar(false);
 $('advance').onclick=()=>{auto=!auto;update();message(auto?'评分后自动前进':'评分后停留在当前照片')};
-$('mark').onclick=()=>change('marked',!review());
-$('review').onclick=confirmReview;
+$('mark').onclick=()=>{if(inBin())restore();else recycle()};
+$('review').onclick=emptyDialog;
+$('purge').onclick=purgeDialog;
 $('infoButton').onclick=()=>{$('infoPanel').hidden=!$('infoPanel').hidden;update()};
 $('infoPanel').onclick=e=>{if(e.target.closest('#closeInfo'))$('infoButton').click()};
 $('showGrid').onclick=() => view('grid');
@@ -350,7 +395,7 @@ $('size').oninput=()=>{
 $('size').onchange=e=>{e.target.blur();update()};
 $('import').onclick=importDemo;
 $('keys').onclick=help;
-$('demo').onclick=()=>dialog('重置样片演示？','<p>恢复初始的 24 张图库样片和 2 张待删除样片，本次模拟操作将被清空。</p>','重置演示',()=>{initial();$('layout').classList.remove('open')});
+$('demo').onclick=()=>dialog('重置样片演示？','<p>恢复初始的 24 张图库样片和 2 张回收站样片，本次模拟操作将被清空。</p>','重置演示',()=>{initial();$('layout').classList.remove('open')});
 $('toast').onclick=e=>{if(e.target.id==='undo')undo()};
 document.addEventListener('click',e=>{
   const btn=e.target.closest('button');
@@ -372,7 +417,7 @@ window.addEventListener('keydown',e=>{
   }
   if(slim()&&$('layout').classList.contains('open'))return;
   if(['SELECT','INPUT','SUMMARY'].includes(e.target.tagName)||e.altKey)return;
-  if(e.ctrlKey&&e.key.toLowerCase()==='a'&&!e.shiftKey&&!failed()){
+  if(e.ctrlKey&&e.key.toLowerCase()==='a'&&!e.shiftKey&&!failed()&&!inBin()){
     e.preventDefault();selection.all(rows,current.i);update();return;
   }
   if(e.ctrlKey||e.metaKey){if(e.key.toLowerCase()==='z'&&!e.shiftKey){e.preventDefault();undo()}return}
@@ -385,8 +430,8 @@ window.addEventListener('keydown',e=>{
   if(e.repeat)return;
   if(e.key===' '){e.preventDefault();view(mode==='grid'?'big':'grid')}
   else if(e.key.toLowerCase()==='i')$('infoButton').click();
-  else if(!review()&&e.key==='Delete'&&!e.shiftKey){e.preventDefault();change('marked',true)}
-  else if(!review()&&/^[0-5]$/.test(e.key))change('stars',Number(e.key));
+  else if(!inBin()&&e.key==='Delete'&&!e.shiftKey){e.preventDefault();recycle()}
+  else if(!inBin()&&/^[0-5]$/.test(e.key))change('stars',Number(e.key));
 });
 new ResizeObserver(resize).observe($('gridView'));
 window.addEventListener('resize',()=>{if(!slim())$('layout').classList.remove('open');resize()});

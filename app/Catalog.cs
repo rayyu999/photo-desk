@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 namespace PhotoDesk;
 
 internal sealed record Ticket(string Id, string Version);
-internal sealed record PhotoEdit(string Id, string Version, int? Stars = null, bool? Marked = null);
+internal sealed record PhotoEdit(string Id, string Version, int? Stars);
 internal sealed partial class Catalog : IDisposable
 {
     private readonly SqliteConnection db;
@@ -54,10 +54,12 @@ internal sealed partial class Catalog : IDisposable
         }
 
         foreach (var f in Load<Folder>("roots")) Folders.Add(f);
+        // Legacy JSON may contain "Marked". It was only a UI flag, never
+        // authorization to move a file. Ignore it in both photos and journal plans.
         foreach (var p in Load<Photo>("photos")) Remember(p);
 
         // Never execute a pending request on startup. A refresh can reveal a
-        // missing/replaced source; in all cases require a new explicit mark.
+        // missing/replaced source; never move it without a fresh request.
         command.CommandText = "SELECT photo FROM journal WHERE state='pending' AND detail IS NULL";
         var suspended = new List<Photo>();
         using (var reader = command.ExecuteReader())
@@ -66,7 +68,7 @@ internal sealed partial class Catalog : IDisposable
             {
                 var item = JsonSerializer.Deserialize<Photo>(reader.GetString(0))!;
                 if (byId.TryGetValue(item.Id, out var p) && p.Version == item.Version)
-                    suspended.Add(p with { Marked = false, Offline = true });
+                    suspended.Add(p with { Offline = true });
             }
         }
         Interrupted = suspended.Count;
@@ -104,9 +106,6 @@ internal sealed partial class Catalog : IDisposable
         if (LocalFile.InCache(root.Path, cacheDirectory))
             throw new IOException("不能导入选片台的预览缓存目录");
         var index = Folders.FindIndex(f => string.Equals(f.Path, root.Path, StringComparison.OrdinalIgnoreCase));
-        if (index >= 0 && !root.Recursive && Folders[index].Recursive &&
-            byPath.Values.Any(p => p.Marked && Active(p) && Folders[index].Contains(p.Path) && !root.Contains(p.Path)))
-            throw new InvalidOperationException("请先处理子目录中的待删除照片，再更改导入范围");
         using var cmd = db.CreateCommand();
         cmd.CommandText = "INSERT INTO roots VALUES($key,$body) ON CONFLICT(key) DO UPDATE SET body=excluded.body";
         cmd.Parameters.AddWithValue("$key", root.Path.ToUpperInvariant());
@@ -118,8 +117,6 @@ internal sealed partial class Catalog : IDisposable
 
     public void Detach(Folder root)
     {
-        if (byPath.Values.Any(p => p.Marked && Active(p) && root.Contains(p.Path)))
-            throw new InvalidOperationException("请先恢复或处理此目录中的待删除照片");
         using var cmd = db.CreateCommand();
         cmd.CommandText = "DELETE FROM roots WHERE key=$key";
         cmd.Parameters.AddWithValue("$key", root.Path.ToUpperInvariant());
@@ -156,8 +153,7 @@ internal sealed partial class Catalog : IDisposable
             var same = item.Stamp.SameFile(old?.Stamp, item.Legacy);
             var unchanged = item.Stamp.Matches(old?.Stamp, item.Legacy);
             changes.Add(new Photo(old?.Id ?? Guid.NewGuid().ToString("N"), item.Path, item.Stamp, item.Info,
-                unchanged ? old!.Version : Guid.NewGuid().ToString("N"), same ? old!.Stars : 0,
-                unchanged && old!.Marked));
+                unchanged ? old!.Version : Guid.NewGuid().ToString("N"), same ? old!.Stars : 0));
         }
         Save(changes);
         return changes;
@@ -199,83 +195,55 @@ internal sealed partial class Catalog : IDisposable
 
     public bool Offline(Photo p) => p.Trashed ? BinStatus(p) != "ok" : p.Offline;
 
-    Photo CheckEdit(Ticket t, int? stars, bool? marked)
+    Photo WithRating(Ticket ticket, int? stars)
     {
-        var old = Require(t);
-        if (reserved.Contains(old.Path)) throw new InvalidOperationException("上次操作尚未核实，请刷新图库");
-        if ((stars == null) == (marked == null) || stars is < 0 or > 5 || stars != null && old.Marked)
-            throw new InvalidOperationException("无效的评分或待删操作");
-        if (marked != false && old.Offline) throw new IOException("文件离线，请刷新图库");
-        return old;
+        var photo = Require(ticket);
+        if (reserved.Contains(photo.Path)) throw new InvalidOperationException("上次操作尚未核实，请刷新图库");
+        if (stars is null or < 0 or > 5) throw new InvalidOperationException("无效的评分");
+        if (photo.Offline) throw new IOException("文件离线，请刷新图库");
+        return photo with { Stars = stars.Value };
     }
 
-    static void VerifyEdit(Photo old)
+    static void VerifyEdit(Photo photo)
     {
-        try { using var check = LocalFile.Verified(old); }
-        catch (Exception ex) { throw new IOException(LocalFile.Reason(old.Path, ex), ex); }
+        try { using var check = LocalFile.Verified(photo); }
+        catch (Exception ex) { throw new IOException(LocalFile.Reason(photo.Path, ex), ex); }
     }
 
-    public Photo Edit(Ticket t, int? stars, bool? marked)
+    public Photo Edit(Ticket ticket, int stars)
     {
-        var old = CheckEdit(t, stars, marked);
-        if (marked != false) VerifyEdit(old);
-        return SaveEdit(old, stars, marked);
-    }
-
-    public async Task<Photo> EditAsync(Ticket t, int? stars, bool? marked, CancellationToken cancel)
-    {
-        var old = CheckEdit(t, stars, marked);
-        if (marked != false)
-        {
-            await Task.Run(() => VerifyEdit(old), cancel);
-            cancel.ThrowIfCancellationRequested();
-            // A scan may have merged a new version while the file was being verified.
-            old = CheckEdit(t, stars, marked);
-        }
-        return SaveEdit(old, stars, marked);
-    }
-
-    public async Task EditBatchAsync(PhotoEdit[] edits, CancellationToken cancel)
-    {
-        if (edits.Length == 0 || edits.Select(e => e.Id).Distinct().Count() != edits.Length ||
-            edits.Any(e => e.Marked != edits[0].Marked))
-            throw new InvalidOperationException("无效的批量操作");
-
-        Photo Check(PhotoEdit e) => CheckEdit(new Ticket(e.Id, e.Version), e.Stars, e.Marked);
-        var originals = edits.Select(Check).ToArray();
-        // Only file verification runs off the dispatcher. Keep the catalog and
-        // SQLite transaction on their owner thread, including after a rescan.
-        if (edits[0].Marked != false)
-        {
-            var options = new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancel };
-            await Parallel.ForEachAsync(originals, options, (photo, _) =>
-            {
-                VerifyEdit(photo);
-                return ValueTask.CompletedTask;
-            });
-        }
-        cancel.ThrowIfCancellationRequested();
-        Save(edits.Select(e => ApplyEdit(Check(e), e.Stars, e.Marked)).ToList());
-    }
-
-    static Photo ApplyEdit(Photo old, int? stars, bool? marked) =>
-        old with { Stars = stars ?? old.Stars, Marked = marked ?? old.Marked };
-
-    Photo SaveEdit(Photo old, int? stars, bool? marked)
-    {
-        var changed = ApplyEdit(old, stars, marked);
+        var changed = WithRating(ticket, stars);
+        VerifyEdit(changed);
         Save([changed]);
         return changed;
     }
 
-    public Photo[] Review(Ticket[] selection)
+    public async Task EditAsync(Ticket ticket, int stars, CancellationToken cancel)
     {
-        var pending = byPath.Values.Where(p => p.Marked && Active(p)).ToArray();
-        if (selection.Length == 0 || selection.Length != pending.Length ||
-            selection.Select(t => t.Id).Distinct().Count() != selection.Length ||
-            selection.Any(t => !Require(t).Marked))
-            throw new InvalidOperationException("待删清单已变化，请重新确认");
-        return selection.Select(Require).ToArray();
+        var changed = WithRating(ticket, stars);
+        await Task.Run(() => VerifyEdit(changed), cancel);
+        cancel.ThrowIfCancellationRequested();
+        // A scan may have merged a new version while the file was being verified.
+        Save([WithRating(ticket, stars)]);
+    }
+
+    public async Task EditBatchAsync(PhotoEdit[] edits, CancellationToken cancel)
+    {
+        if (edits.Length == 0 || edits.Select(e => e.Id).Distinct().Count() != edits.Length)
+            throw new InvalidOperationException("无效的批量操作");
+
+        Photo Check(PhotoEdit e) => WithRating(new Ticket(e.Id, e.Version), e.Stars);
+        var changes = edits.Select(Check).ToArray();
+        // Only file verification runs off the dispatcher. Recheck every ticket
+        // before committing the ratings together on the catalog owner thread.
+        var options = new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancel };
+        await Parallel.ForEachAsync(changes, options, (photo, _) =>
+        {
+            VerifyEdit(photo);
+            return ValueTask.CompletedTask;
+        });
+        cancel.ThrowIfCancellationRequested();
+        Save(edits.Select(Check).ToList());
     }
 
     public void Dispose() => db.Dispose();

@@ -212,33 +212,31 @@ internal static partial class NetworkTests
                   LocalFile.FileId(true, 1, 0, 0, null) == null, "128-bit ID, zero or failed ID falls back to 64-bit index");
             var oldStamp = current with { Identity = legacy! };
             old = db.Merge([new(path, oldStamp, Imaging.ReadInfo(file, current))]).Single();
-            db.Edit(Key(old), 5, null);
-            old = db.Edit(Key(old), null, true);
+            old = db.Edit(Key(old), 5);
             var plan = Trash.Plan(old, db.Folders, Trash.NewBatch());
             var operation = db.Begin(plan);
             Check(await db.ReconcileOneAsync(operation, default) == "cancelled" && db.Photos[old.Id] == old,
-                "pending move with old identity matches the same handle and keeps marks");
+                "pending move with old identity matches the same handle and keeps ratings");
         }
         await Rescan(db, folder);
         var upgraded = db.Photos[old.Id];
-        Check(upgraded.Stamp.Identity != old.Stamp.Identity && upgraded.Stars == 5 && upgraded.Marked &&
-              upgraded.Version == old.Version, "legacy identity upgrade keeps score, mark and version");
+        Check(upgraded.Stamp.Identity != old.Stamp.Identity && upgraded.Stars == 5 &&
+              upgraded.Version == old.Version, "legacy identity upgrade keeps score and version");
         File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(2));
         await Rescan(db, folder);
         var changed = db.Photos[old.Id];
-        Check(changed.Stars == 5 && !changed.Marked && changed.Version != old.Version,
-            "same identity with changed content stamp keeps score and invalidates mark");
+        Check(changed.Stars == 5 && changed.Version != old.Version,
+            "same identity with changed content stamp keeps score and updates version");
         File.SetLastWriteTimeUtc(path, DateTime.FromFileTimeUtc(old.Stamp.Written));
         db.Merge([new(path, old.Stamp, old.Info)]);
-        db.Edit(Key(db.Photos[old.Id]), 5, null);
-        db.Edit(Key(db.Photos[old.Id]), null, true);
+        db.Edit(Key(db.Photos[old.Id]), 5);
         File.Move(path, path + ".old");
         File.Copy(fixture, path);
         File.SetLastWriteTimeUtc(path, DateTime.FromFileTimeUtc(old.Stamp.Written));
         await Rescan(db, folder);
         var replaced = db.Photos[old.Id];
-        Check(replaced.Stars == 0 && !replaced.Marked && replaced.Version != old.Version,
-            "same size and time at legacy path cannot inherit an unrelated file's mark");
+        Check(replaced.Stars == 0 && replaced.Version != old.Version,
+            "same size and time at legacy path cannot inherit an unrelated file's rating");
 
         var bytes = new byte[150000];
         using var stream = File.Create(Path.Combine(folder.Path, "fingerprint.bin"));
@@ -303,15 +301,15 @@ internal static partial class NetworkTests
         }
         using (var db = new Catalog(store))
             foreach (var root in roots) Reject(() => db.Register(root));
-        var marked = new Photo("legacy", Path.Combine(roots[1].Path, "skip.jpg"), new Stamp("legacy", 1, 1),
-            new Details(1, 1, 1, "", null, null, false), "version", 4, true);
+        var excludedPhoto = new Photo("legacy", Path.Combine(roots[1].Path, "skip.jpg"), new Stamp("legacy", 1, 1),
+            new Details(1, 1, 1, "", null, null, false), "version", 4);
         using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder
             { DataSource = Path.Combine(store, "photos.db"), Pooling = false }.ToString()))
         {
             conn.Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "INSERT INTO photos VALUES ('legacy',$body)";
-            cmd.Parameters.AddWithValue("$body", JsonSerializer.Serialize(marked));
+            cmd.Parameters.AddWithValue("$body", JsonSerializer.Serialize(excludedPhoto));
             cmd.ExecuteNonQuery();
             foreach (var root in roots)
             {
@@ -324,8 +322,8 @@ internal static partial class NetworkTests
         }
         using (var db = new Catalog(store))
         {
-            Check(db.Folders.Count == roots.Count && !db.Active(marked), "legacy system roots remain detachable with hidden marked rows");
-            try { db.RequirePreview(Key(marked)); throw new Exception("Excluded photo was previewable"); }
+            Check(db.Folders.Count == roots.Count && !db.Active(excludedPhoto), "legacy system roots remain detachable with hidden rows");
+            try { db.RequirePreview(Key(excludedPhoto)); throw new Exception("Excluded photo was previewable"); }
             catch (InvalidOperationException) { }
             foreach (var root in db.Folders.ToArray())
             {
@@ -335,7 +333,7 @@ internal static partial class NetworkTests
             }
         }
         using var again = new Catalog(store);
-        Check(again.Folders.Count == 0 && again.Photos.Values.Single() == marked,
+        Check(again.Folders.Count == 0 && again.Photos.Values.Single() == excludedPhoto,
             "direct and nested system roots rejected without reading or changing old photos");
     }
 
@@ -397,7 +395,7 @@ internal static partial class NetworkTests
             await Rescan(db, root);
             var photo = db.Photos.Values.First();
             File.SetAttributes(photo.Path, FileAttributes.ReadOnly);
-            try { db.Edit(Key(photo), 5, null); db.Edit(Key(photo), null, true); }
+            try { db.Edit(Key(photo), 5); }
             finally { File.SetAttributes(photo.Path, FileAttributes.Normal); }
             using var stop = new CancellationTokenSource();
             var cancelled = new Scan();
@@ -416,19 +414,18 @@ internal static partial class NetworkTests
                 "stopping scan never marks unvisited files offline");
             Directory.Move(root.Path, root.Path + "-offline");
             await Rescan(db, root);
-            Check(db.Photos[photo.Id] is { Stars: 5, Marked: true, Offline: true }, "offline retains read-only rating and mark");
+            Check(db.Photos[photo.Id] is { Stars: 5, Offline: true }, "offline retains read-only rating");
             Directory.Move(root.Path + "-offline", root.Path);
             await Rescan(db, root);
-            Check(db.Photos[photo.Id] is { Stars: 5, Marked: true, Offline: false }, "refresh recovers rating and mark");
+            Check(db.Photos[photo.Id] is { Stars: 5, Offline: false }, "refresh recovers rating");
 
             var session = new Session(db, System.Windows.Threading.Dispatcher.CurrentDispatcher, () => null, _ => {}, default);
             Task Send(object request) => session.Receive(JsonSerializer.Serialize(request));
             await Task.WhenAll(
-                Send(new { action = "edit", photo.Id, photo.Version, marked = false }),
+                Send(new { action = "edit", photo.Id, photo.Version, stars = 0 }),
                 Send(new { action = "edit", photo.Id, photo.Version, stars = 3 }),
-                Send(new { action = "edit", photo.Id, photo.Version, marked = true }),
                 Send(new { action = "recycle", items = new[] { Key(photo) } }));
-            Check(db.Photos[photo.Id] is { Stars: 3, Trashed: true }, "review waits for every prior edit and undo");
+            Check(db.Photos[photo.Id] is { Stars: 3, Trashed: true }, "direct recycle waits for prior ratings");
             var next = db.Photos.Values.First(p => !p.Trashed);
             var edits = new[] { 5, 0, 3 }.Select(stars =>
                 Send(new { action = "edit", next.Id, next.Version, stars })).ToArray();
