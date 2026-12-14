@@ -12,6 +12,7 @@ const assert=require('node:assert/strict');
       const url=new URL(route.request().url());
       assert.equal(url.origin,'https://photodesk.invalid');
       const name=url.pathname.slice(1)||'index.html';
+      if(name.startsWith('thumb/broken/'))return route.fulfill({status:404});
       const sample=name.match(/^(?:thumb|large)\/x(\d)\//)?.[1]||'0';
       const file=name.includes('/')?path.resolve(__dirname,'../../design/photos/p0'+sample+'.jpg'):path.join(process.argv[2],name);
       return route.fulfill({path:file});
@@ -51,7 +52,7 @@ const assert=require('node:assert/strict');
           const aligned=await p.locator('#homeReel').evaluate(reel=>{
             const bounds=reel.getBoundingClientRect();
             const scenes=[...reel.querySelectorAll('svg')].filter(s=>s.getClientRects().length);
-            return scenes.length>=4&&scenes.every(s=>{
+            return scenes.length===1&&scenes.every(s=>{
               const box=s.getBoundingClientRect();
               return ['left','top','right','bottom'].every(edge=>Math.abs(box[edge]-bounds[edge])<1);
             });
@@ -68,6 +69,20 @@ const assert=require('node:assert/strict');
     assert.ok(!await back(),'only Back from home exits');
     await checkHomeLayout(true);
     await image('home-empty');
+    // Use a fixed stream of draws so the weighting check never depends on luck.
+    const draws=await p.evaluate(()=>{
+      let seed=12345;
+      const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+      const candidates=samples.slice(0,6),hits=[0,0,0,0,0,0];
+      for(let i=0;i<6300;i++)hits[pickHomePhotos(candidates,1,[],random)[0].stars]++;
+      const batch=pickHomePhotos(candidates,6,[],random);
+      return {hits,unique:new Set(batch.map(p=>p.id)).size,order:candidates.map(p=>p.stars)};
+    });
+    assert.equal(draws.unique,6);
+    assert.deepEqual(draws.order,[0,1,2,3,4,5]);
+    assert.ok(draws.hits.every((n,i)=>n>0&&(!i||n>draws.hits[i-1])),String(draws.hits));
+    assert.ok(draws.hits[5]>3000&&draws.hits[5]<3450,String(draws.hits));
+    console.log('PASS weighted home picks by star rating',draws.hits);
     await tap('#homeSettings');
     assert.ok(await visible('#settingsDialog'));
     assert.ok(await back());
@@ -159,6 +174,36 @@ const assert=require('node:assert/strict');
     assert.equal(await p.locator('#homeSummary').textContent(),'9 张照片 · 2 张未评分');
     await checkHomeLayout(false);
     await image('home');
+    const covers=()=>p.locator('#homeReel img[src]').evaluateAll(images=>images.map(i=>i.getAttribute('src')));
+    const initial=await covers();
+    assert.equal(new Set(initial).size,6);
+    await p.evaluate(()=>publish('full',samples.map(p=>({...p,system:true})),[]));
+    await p.waitForFunction(()=>!document.querySelector('#homeImport small').textContent);
+    assert.deepEqual(await covers(),initial,'a library refresh should not shuffle the home page');
+    await p.evaluate(()=>publish('partial',[
+      ...samples.slice(0,4).map(p=>({...p,system:true,mediaOnly:true,stars:5})),
+      {...samples[4],offline:true},{...samples[5],trashed:true},
+      {...samples[6],system:true,stars:0},{...samples[7],stars:1}
+    ],[{root:'tree',path:'照片',recursive:true}]));
+    await p.waitForFunction(()=>document.querySelector('#homeAlbum small').textContent==='已选 5 张');
+    const mixed=await covers();
+    assert.deepEqual(mixed.slice(0,2).sort(),['/thumb/x6/v6','/thumb/x7/v7']);
+    assert.deepEqual(mixed.slice(2).sort(),['/thumb/x0/v0','/thumb/x1/v1','/thumb/x2/v2','/thumb/x3/v3']);
+    await p.evaluate(()=>publish('none',[{...samples[0],offline:true},{...samples[1],trashed:true}]));
+    await p.waitForFunction(()=>!document.querySelector('#homeReel img[src]'));
+    assert.ok(await visible('#homeReel .homeArtStrip'));
+    await p.evaluate(()=>publish('none',[{...samples[0],id:'broken'}]));
+    await p.waitForFunction(()=>document.querySelector('#homeSummary').textContent.startsWith('1 张')&&
+      !document.querySelector('#homeReel img[src]'));
+    assert.equal(await p.locator('#homeReel img:visible').count(),0,'failed previews show the landscape');
+    await p.evaluate(()=>publish('partial',[{...samples[1],id:'broken',version:'changed'},
+      {...samples[2],mediaOnly:true,system:true}]));
+    await p.waitForFunction(()=>document.querySelector('#homeReel span:first-of-type img:not([hidden])')?.getAttribute('src')==='/thumb/x2/v2');
+    assert.equal(await p.locator('#homeReel').evaluate(el=>el.style.getPropertyValue('--ink')),'0.75');
+    await p.evaluate(()=>publish('full',samples.map(p=>({...p,system:true})),
+      [{root:'tree',path:'照片',recursive:true}]));
+    await p.waitForFunction(()=>document.querySelectorAll('#homeReel img:not([hidden])').length>=4);
+    console.log('PASS imported photos first, system album fallback, stable covers and empty artwork');
     await p.evaluate(()=>{sent.length=0});
     await p.keyboard.press('5');await p.keyboard.press('Delete');
     assert.ok(!await p.evaluate(()=>sent.some(m=>m.action==='recycle'||m.action==='edit')),
@@ -171,8 +216,15 @@ const assert=require('node:assert/strict');
     await tap('#menu');await image('home-sidebar');
     assert.ok(await back());
     assert.ok(await visible('#gridView'));
-    assert.ok(await back());
+    const beforeReturn=await covers();
+    assert.ok(await p.evaluate(first=>{
+      const saved=Math.random;
+      let i=0;
+      Math.random=()=>i++===first?0:0.5;
+      try{return window.photoDeskBack()}finally{Math.random=saved}
+    },beforeReturn[0]==='/thumb/x0/v0'?1:0));
     assert.ok(await visible('#homePage'));
+    assert.notEqual((await covers())[0],beforeReturn[0],'returning to home draws again');
     await tap('#homeFrames');
     await tap('#frameBack');
     assert.ok(await visible('#homePage'));

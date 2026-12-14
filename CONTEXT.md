@@ -1,6 +1,6 @@
 # Photo Desk 工作区交接
 
-**2026-12-14 · Windows v0.9.0 与 Android v0.5.0 试用版源码**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
+**2026-12-14 · Windows v0.9.0 与 Android v0.5.1 试用版源码**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
 
 桌面版支持真实目录导入、评分持久化、软件回收站和独立的相框导出。**单张按 Delete 会直接移动原文件，多选时只确认一次。彻底删除或清空需在回收站内另行确认，永久删除不经过 Windows 回收站。** 测试继续使用独立临时图库和一次性副本。浏览器设计稿只操作离线样片，刷新后重置。v0.1.0 发布版保持不变，新版本另行发布。
 
@@ -10,7 +10,7 @@
 - 网格和大图均使用浅色黑白灰，照片保留原色。用黑框和勾选标识当前照片，评分和回收操作固定在底栏。
 - [侧栏](design/sidebar.png)使用细线图标、单行文字、右对齐的数量和可折叠分组。相框导出、设置及图库状态位于底部。快捷键已收进设置，按 ? 直达当前页面的快捷键。
 - 桌面试用版沿用确认后的网格、灯箱、评分分布和复核弹窗。原始反馈和私人参考图仅在本地保留。
-- [Android v0.5.0 首页](android/home.html)不显示侧栏。点「选片」或「相框导出」进入工作区，侧栏左上角可回首页，相框按进入来源返回。筛选面板支持点遮罩收起。Windows 沿用原启动方式。
+- [Android v0.5.1 首页](android/home.html)不显示侧栏。首页照片条优先从已导入目录按星级加权随机选图，缺少照片时展示山景线稿。点「选片」或「相框导出」进入工作区，侧栏左上角可回首页，相框按进入来源返回。筛选面板支持点遮罩收起。Windows 沿用原启动方式。
 
 ## 桌面版进度
 

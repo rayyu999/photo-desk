@@ -1,4 +1,24 @@
 'use strict';
+// The library has one row per identity, including photos shared by a folder and MediaStore.
+function pickHomePhotos(photos,limit,previous=[],random=Math.random){
+  const imported=[],album=[];
+  // Keep eligible photos in order during a scan. New visits start with no previous picks.
+  const kept=new Map(previous.map((photo,i)=>[photo.id,i-previous.length]));
+  for(const photo of photos){
+    if(photo.offline||photo.trashed)continue;
+    if(photo.mediaOnly&&imported.length===limit)continue;
+    const pool=photo.mediaOnly?album:imported;
+    // Exponential keys sample without replacement. Every star doubles the weight.
+    const rank=kept.get(photo.id)??(-Math.log1p(-random()) / 2**(photo.stars||0));
+    if(pool.length===limit&&rank>=pool[limit-1].rank)continue;
+    let i=pool.length;
+    while(i&&rank<pool[i-1].rank)i--;
+    pool.splice(i,0,{photo,rank});
+    if(pool.length>limit)pool.pop();
+  }
+  return imported.concat(album).slice(0,limit).map(item=>item.photo);
+}
+
 function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked,go,src}){
   const $=id=>document.getElementById(id);
   const home=$('homePage'),layout=$('layout');
@@ -10,17 +30,37 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
   layout.hidden=true;
 
   const reel=$('homeReel');
-  for(let i=0;i<6;i++){
-    const cell=$('homeSlide').content.cloneNode(true);
-    const img=cell.querySelector('img');
-    img.onload=()=>{img.hidden=false};
-    img.onerror=()=>{img.hidden=true};
+  let summary,covers=[];
+  const unavailable=new Set();
+  const slides=Array.from({length:6},()=>{
+    const cell=document.createElement('span'),img=new Image();
+    img.alt='';img.hidden=true;
+    img.onload=()=>{
+      img.hidden=false;
+      cell.classList.add('loaded');
+      updateArt();
+    };
+    img.onerror=()=>{
+      const url=img.getAttribute('src');
+      if(!url)return;
+      img.removeAttribute('src');
+      if(home.hidden)return;
+      unavailable.add(url);
+      paintCovers();
+    };
+    cell.append(img);
     reel.append(cell);
+    return img;
+  });
+  // A narrow phone shows four slides, a wider one five, and landscape shows six.
+  function updateArt(){
+    const visible=slides.filter(img=>img.parentElement.offsetWidth);
+    if(visible.length)reel.style.setProperty('--ink',visible.filter(img=>img.hidden).length/visible.length);
   }
-  let summary;
+  new ResizeObserver(updateArt).observe(reel);
   function refreshHome(){
     if(!summary||home.hidden)return;
-    const {access,counts,folders,scanning,covers,albumLabel}=summary;
+    const {access,counts,folders,scanning,photos,albumLabel}=summary;
     const welcome=!counts.all&&!folders&&!scanning&&!['full','partial'].includes(access);
     home.classList.toggle('welcome',welcome);
     $('homeIntro').hidden=!welcome;
@@ -40,15 +80,24 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
     $('homeBin').hidden=welcome&&!counts.bin;
     $('homeBin').querySelector('small').textContent=counts.bin?counts.bin+' 张':'空';
 
-    // Drop stale thumbnails when album access changes.
-    reel.querySelectorAll('img').forEach((img,i)=>{
-      const url=covers[i];
-      if(img.getAttribute('src')===(url||null))return;
+    // Keep a second row of candidates in reserve, without loading their thumbnails.
+    covers=pickHomePhotos(photos,slides.length*2,covers);
+    paintCovers();
+  }
+  function paintCovers(){
+    const urls=covers.map(photo=>src(photo)).filter(url=>!unavailable.has(url));
+    slides.forEach((img,i)=>{
+      const url=urls[i]||null;
+      if(img.getAttribute('src')===url)return;
       img.hidden=true;
+      img.parentElement.classList.remove('loaded');
       if(url)img.src=url;else img.removeAttribute('src');
     });
+    updateArt();
   }
   function enterWorkspace(){
+    covers=[];
+    unavailable.clear();
     home.hidden=true;
     layout.hidden=false;
   }
@@ -110,19 +159,15 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
     '<div id="albumScope" hidden><span>仅显示已授权的照片</span><button id="morePhotos">选择更多照片</button></div>');
   $('morePhotos').onclick=()=>send('albumAccess');
   function albumNavigation({access,active,photos,counts,folders,scanning}){
-    const covers=[];
     let total=0;
-    for(const photo of photos){
-      if(photo.system)total++;
-      if(!photo.offline&&covers.length<reel.childElementCount)covers.push(src(photo));
-    }
+    for(const photo of photos)if(photo.system)total++;
     const entry=$('systemAlbum');
     entry.classList.toggle('active',active);
     entry.setAttribute('aria-current',active?'page':'false');
     const albumLabel=({none:'授权',denied:'未授权',settings:'未授权',error:'重试',
       partial:'已选 '+total+' 张'})[access]||total+' 张';
     entry.querySelector('span').textContent=albumLabel;
-    summary={access,counts,folders,scanning,covers,albumLabel,emptyAlbum:active&&!total&&counts.all>0};
+    summary={access,counts,folders,scanning,photos,albumLabel,emptyAlbum:active&&!total&&counts.all>0};
     refreshHome();
   }
   function albumPage(access,active,empty,total){
