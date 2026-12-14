@@ -1,15 +1,36 @@
 using System.IO;
+using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace PhotoDesk;
 
-internal sealed record FrameOptions(int Size, int Margin, int Border, string Background, string BorderAt, string Format)
+internal sealed record FrameOptions([property: JsonRequired] int Size, int Margin, int Border, string Background,
+                                    string BorderAt, string Format, int? Quality = null)
 {
+    // Zero means keep the decoded photo at 1:1, with a different square for each file.
+    public bool Original => Size == 0;
+    public int Stroke => Background == "white" ? Border : 0;
+
+    public int CanvasSize(int longEdge)
+    {
+        if (!Original) return Size;
+        // The margin is a percentage of the final square. Round just the gap
+        // so the extra space on both sides is identical, even for an odd edge.
+        long framed = (long)longEdge + 2 * Stroke;
+        int denominator = 100 - 2 * Margin;
+        long gap = (framed * Margin + denominator / 2) / denominator;
+        long size = framed + 2 * gap;
+        if (longEdge <= 0 || size > 12247) // floor(sqrt(150,000,000)), same pixel limit as the decoder
+            throw new IOException("原图画布过大，请减小边距或选择固定尺寸");
+        return (int)size;
+    }
+
     public void Validate()
     {
-        if (Size is not (1080 or 2048 or 4096) || Margin is < 0 or > 25 || Border is < 0 or > 80 ||
+        if (Size is not (0 or 1080 or 2048 or 4096) || Margin is < 0 or > 25 || Border is < 0 or > 80 ||
+            Quality is < 60 or > 100 ||
             Background is not ("white" or "black") || BorderAt is not ("photo" or "canvas") ||
             Format is not ("jpg" or "png"))
             throw new InvalidOperationException("无效的相框设置，请重新选择");
@@ -39,47 +60,55 @@ internal static class FrameExport
         return folder.Path;
     }
 
-    static BitmapSource Compose(Photo photo, FrameOptions options)
+    static BitmapSource Compose(Photo photo, FrameOptions options, CancellationToken cancel)
     {
         const uint black = 0xff000000, white = 0xffffffff;
-        int size = options.Size, border = options.Border;
-        int gap = (size * options.Margin + 50) / 100;
-        int edge = size - 2 * (gap + border);
-        var source = Imaging.Load(photo, edge, fit: true);
+        int longest = Math.Max(photo.Info.Width, photo.Info.Height);
+        int size = options.CanvasSize(longest), border = options.Stroke;
+        int edge = options.Original ? longest : size - 2 * ((size * options.Margin + 50) / 100 + border);
+        var source = options.Original ? Imaging.LoadOriginal(photo) : Imaging.Load(photo, edge, fit: true);
         int w = source.PixelWidth, h = source.PixelHeight;
         if (Math.Max(w, h) != edge) throw new IOException("无法按所选尺寸缩放图片");
         int x = (size - w) / 2, y = (size - h) / 2;
         bool light = options.Background == "white";
-        var pixels = new uint[size * size];
-        Array.Fill(pixels, light ? white : black);
-        if (border > 0 && light)
-        {
-            if (options.BorderAt == "canvas")
-            {
-                Array.Fill(pixels, black);
-                for (int row = border; row < size - border; row++)
-                    Array.Fill(pixels, white, row * size + border, size - 2 * border);
-            }
-            else
-                for (int row = y - border; row < y + h + border; row++)
-                    Array.Fill(pixels, black, row * size + x - border, w + 2 * border);
-        }
-
-        // Flatten transparent PNGs onto the chosen mat. Pbgra32 already contains
-        // the premultiplied foreground, so only the missing white needs adding.
+        // Write strips into the output bitmap to avoid allocating a second
+        // full square (hundreds of megabytes for a camera original).
+        var canvas = new WriteableBitmap(size, size, 96, 96, PixelFormats.Bgra32, null);
+        const int rows = 128;
+        var pixels = new uint[size * Math.Min(rows, size)];
         var image = new FormatConvertedBitmap(source, PixelFormats.Pbgra32, null, 0);
-        image.CopyPixels(Int32Rect.Empty, pixels, size * 4, y * size + x);
-        for (int row = y; row < y + h; row++)
+        bool outer = border > 0 && options.BorderAt == "canvas";
+        for (int top = 0; top < size; top += rows)
         {
-            int start = row * size + x;
-            for (int i = start; i < start + w; i++)
+            cancel.ThrowIfCancellationRequested();
+            int bottom = Math.Min(top + rows, size);
+            Array.Fill(pixels, light && !outer ? white : black);
+            if (outer)
+                for (int row = Math.Max(top, border); row < Math.Min(bottom, size - border); row++)
+                    Array.Fill(pixels, white, (row - top) * size + border, size - 2 * border);
+            else if (border > 0)
+                for (int row = Math.Max(top, y - border); row < Math.Min(bottom, y + h + border); row++)
+                    Array.Fill(pixels, black, (row - top) * size + x - border, w + 2 * border);
+
+            int first = Math.Max(top, y), last = Math.Min(bottom, y + h);
+            if (first < last)
             {
-                uint pixel = pixels[i];
-                uint fill = light ? (255 - (pixel >> 24)) * 0x010101u : 0;
-                pixels[i] = black | (pixel + fill);
+                image.CopyPixels(new Int32Rect(0, first - y, w, last - first), pixels, size * 4, (first - top) * size + x);
+                // Pbgra32 is premultiplied. Flatten any transparency onto the mat.
+                for (int row = first; row < last; row++)
+                {
+                    int start = (row - top) * size + x;
+                    for (int i = start; i < start + w; i++)
+                    {
+                        uint pixel = pixels[i];
+                        uint fill = light ? (255 - (pixel >> 24)) * 0x010101u : 0;
+                        pixels[i] = black | (pixel + fill);
+                    }
+                }
             }
+            canvas.WritePixels(new Int32Rect(0, top, size, bottom - top), pixels, size * 4, 0);
         }
-        return BitmapSource.Create(size, size, 96, 96, PixelFormats.Bgra32, null, pixels, size * 4);
+        return canvas;
     }
 
     public static string Write(Photo photo, string directory, FrameOptions options, CancellationToken cancel)
@@ -87,10 +116,10 @@ internal static class FrameExport
         options.Validate();
         cancel.ThrowIfCancellationRequested();
         if (photo.Trashed || photo.Offline) throw new IOException("原图已离线或已移入回收站");
-        var image = Compose(photo, options);
+        var image = Compose(photo, options, cancel);
         cancel.ThrowIfCancellationRequested();
         BitmapEncoder encoder = options.Format == "jpg"
-            ? new JpegBitmapEncoder { QualityLevel = 95 } : new PngBitmapEncoder();
+            ? new JpegBitmapEncoder { QualityLevel = options.Quality ?? (options.Original ? 100 : 95) } : new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(image));
         var scratch = Path.Combine(directory, ".photodesk-" + Guid.NewGuid().ToString("N") + ".tmp");
         FileStream stream;

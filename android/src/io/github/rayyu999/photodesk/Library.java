@@ -152,6 +152,17 @@ final class Library {
                     if (folders.isEmpty()) publish(); else scan(null,false);
                     break;
                 case "refreshAlbum": refreshAlbum(); break;
+                case "frameInfo": {
+                    // Resolve missing MediaStore dimensions or a RAW preview only
+                    // for the photo currently being framed, never the whole album.
+                    JSONObject row = ticket(m,false);
+                    if (!row.optBoolean("mediaOnly")) break;
+                    album.check(row);
+                    JSONObject info = Images.info(docs.resolver,Uri.parse(row.getString("uri")),
+                        row.getString("file"),row.optLong("modified"));
+                    host.post("frameInfo",json("id",row.getString("id"),"version",row.getString("version"),"info",info));
+                    break;
+                }
                 case "edit": edit(m); break;
                 case "detach":
                     for (JSONObject f : new ArrayList<>(folders.values())) {

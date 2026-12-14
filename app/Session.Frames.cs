@@ -97,7 +97,7 @@ internal sealed partial class Session
                     : await Task.Run(() => FrameExport.Destination(remembered, framePickers.Home), job.Token);
                 folderError = false;
                 if (directory == null) { dismissed = true; return; }
-                // One file at a time bounds peak memory even at 4096 × 4096.
+                // Compose one canvas at a time, including variable-size originals.
                 for (int i = 0; i < items.Length; i++)
                 {
                     job.Token.ThrowIfCancellationRequested();

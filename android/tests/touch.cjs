@@ -232,6 +232,46 @@ const assert=require('node:assert/strict');
     assert.equal(await p.locator('#frameBorder').inputValue(),'0');
     assert.equal(await p.locator('#frameSize [aria-pressed=true]').textContent(),'2048');
     assert.equal(await p.locator('#frameFormat [aria-pressed=true]').textContent(),'JPEG');
+    await tap('#frameSize [data-value="0"]');
+    assert.equal(await p.locator('#frameQuality').inputValue(),'100');
+    await p.locator('#frameQuality').fill('98');
+    await reopenFrames();
+    assert.equal(await p.locator('#frameDimensions').textContent(),'随照片调整');
+    assert.equal(await p.locator('#frameQuality').inputValue(),'98');
+    await p.evaluate(()=>publish('full',[
+      {...samples[0],system:true,mediaOnly:true,info:{...samples[0].info,width:6000,height:4000}},
+      {...samples[1],system:true,mediaOnly:true,file:'example.RAF',info:{...samples[1].info,width:5000,height:7500}}
+    ]));
+    await p.waitForFunction(()=>document.getElementById('amount').textContent==='2 张');
+    await tap('#frameLibrary');
+    await tap('#frameSelectAll');await tap('#frameConfirm');
+    await tap('#frameStrip [aria-label="0.jpg"]');
+    assert.equal(await p.locator('#frameDimensions').textContent(),'6818 × 6818 px');
+    assert.equal(await p.locator('#frameMarginText').textContent(),'6% · 409 px');
+    assert.match(await p.locator('#framePhotoPixels').textContent(),/6000 × 4000 px.*原尺寸/);
+    await tap('#frameStrip [aria-label="example.RAF"]');
+    await p.waitForFunction(()=>sent.some(m=>m.action==='frameInfo'&&m.id==='x1'&&m.version==='v1'));
+    assert.equal(await p.locator('#frameDimensions').textContent(),'随照片调整');
+    await p.evaluate(()=>frameReply('frameInfo',{id:'x1',version:'v1',info:{width:3001,height:4301,preview:true}}));
+    await p.waitForFunction(()=>document.getElementById('frameDimensions').textContent==='4887 × 4887 px');
+    assert.equal(await p.locator('#frameDimensions').textContent(),'4887 × 4887 px');
+    assert.match(await p.locator('#framePhotoPixels').textContent(),/RAW 内嵌预览 3001 × 4301 px/);
+    await p.waitForFunction(()=>!document.getElementById('frameCanvas').hidden);
+    assert.equal(await p.locator('#frameCanvas').evaluate(c=>c.width),1440);
+    await tap('#frameExport');
+    await p.waitForFunction(()=>sent.some(m=>m.action==='exportFrames'&&m.items.length===2));
+    assert.deepEqual(await p.evaluate(()=>sent.find(m=>m.action==='exportFrames').options),
+      {size:0,margin:6,border:0,background:'white',borderAt:'photo',format:'jpg',quality:98});
+    await p.evaluate(()=>frameReply('frameResult',{dismissed:true}));
+    await p.locator('#frameStatus').waitFor({state:'hidden'});
+    await p.evaluate(()=>frameReply('frameInfo',{id:'x1',version:'v1',info:{width:8000,height:12000,preview:true}}));
+    await p.waitForFunction(()=>document.getElementById('frameSizeHint').textContent.includes('画布过大'));
+    await p.locator('#frameMargin').fill('0');
+    assert.equal(await p.locator('#frameDimensions').textContent(),'12000 × 12000 px');
+    assert.ok(!(await p.locator('#frameSizeHint').textContent()).includes('画布过大'));
+    await tap('#frameReset');
+    assert.equal(await p.locator('#frameQuality').inputValue(),'95');
+    console.log('PASS original dimensions, RAW preview, per-image batch and JPEG quality after restart');
     await p.evaluate(()=>localStorage.setItem('photoDesk.frames.v1',JSON.stringify({
       size:32768,margin:-1,border:81,background:'blue',borderAt:'screen',format:'png'
     })));

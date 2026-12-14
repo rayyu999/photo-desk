@@ -62,7 +62,7 @@ public final class Smoke extends Activity implements Library.Host {
     @Override public void post(String type,Object data) {
         if("library".equals(type))snapshot=(JSONObject)data;
         if("error".equals(type))throw new AssertionError(data);
-        if(type.equals("binResult")||type.equals("frameResult")||type.equals("editResult")||type.equals("done"))
+        if(type.equals("binResult")||type.equals("frameResult")||type.equals("frameInfo")||type.equals("editResult")||type.equals("done"))
             result=(JSONObject)data;
     }
     private void expect(boolean ok,String what) {
@@ -153,6 +153,7 @@ public final class Smoke extends Activity implements Library.Host {
         JSONObject temp=result.getJSONArray("added").getJSONObject(0);
         lib.export(tree(output),json("items",new JSONArray().put(temp),"options",options.put("format","jpg")));
         expect(result.getJSONArray("saved").length()==1&&output.list().length==3,"temporary frame input");
+        originalFrames(temp,jpeg);
         action("recycle",json("items",new JSONArray().put(a)),1);
         lib.close();start();
         expect(lib.photos.get(id).optBoolean("trashed"),"bin persisted and skipped on scan");
@@ -168,6 +169,58 @@ public final class Smoke extends Activity implements Library.Host {
         action("emptyBin",json("items",items,"keep",new JSONArray()),1);
         expect(changed.exists()&&lib.photos.size()==1&&lib.photos.containsKey(id),"changed content retained, unmodified item purged");
         if(Build.VERSION.SDK_INT>=29)systemAlbum(jpeg,output);
+    }
+
+    private void originalFrames(JSONObject raf,byte[] jpeg) throws Exception {
+        File output=Files.createTempDirectory(getFilesDir().toPath(),"original").toFile();
+        File detail=new File(getFilesDir(),"pixels.png");
+        int[] pattern=new int[41*22];
+        for(int i=0;i<pattern.length;i++)pattern[i]=i%2==0?Color.BLACK:Color.WHITE;
+        Bitmap tiny=Bitmap.createBitmap(pattern,41,22,Bitmap.Config.ARGB_8888);
+        try(OutputStream out=new FileOutputStream(detail)){tiny.compress(Bitmap.CompressFormat.PNG,100,out);}
+        tiny.recycle();
+        lib.addFrames(Collections.singleton(DocumentsContract.buildDocumentUri(Fixtures.AUTH,detail.getName())));
+        JSONObject png=result.getJSONArray("added").getJSONObject(0);
+        JSONArray batch=new JSONArray().put(png).put(raf);
+        JSONObject options=json("size",0,"margin",10,"border",10,"format","png");
+        lib.export(tree(output),json("items",batch,"options",options));
+        expect(result.getJSONArray("saved").length()==2,"mixed original frame batch");
+        for(File file:output.listFiles()){
+            Bitmap canvas=BitmapFactory.decodeFile(file.toString());
+            if(file.getName().startsWith("pixels")){
+                int[] actual=new int[pattern.length];
+                canvas.getPixels(actual,0,41,18,27,41,22);
+                expect(canvas.getWidth()==77&&canvas.getHeight()==77&&Arrays.equals(actual,pattern),
+                    "original PNG preserves every pixel with odd dimensions");
+            }else{
+                expect(canvas.getWidth()==250&&canvas.getHeight()==250&&canvas.getPixel(24,125)==Color.WHITE
+                    &&canvas.getPixel(34,125)==Color.BLACK&&Color.red(canvas.getPixel(35,125))>240,
+                    "original RAF uses full embedded image with symmetric mat");
+            }
+            canvas.recycle();
+        }
+        expect(Images.originalSize(6000,6,0)==6818,"original margin based on final canvas");
+        try { Images.originalSize(Integer.MAX_VALUE,25,80); throw new AssertionError("oversized frame"); }
+        catch(IOException expected) {expect(true,"oversized frame rejected before allocation");}
+        options.put("format","jpg").put("quality",101);
+        lib.export(tree(output),json("items",batch,"options",options));
+        expect(result.getJSONArray("issues").length()==2&&output.list().length==2,"reject invalid quality without leftovers");
+        options.put("quality",100);
+        lib.export(tree(output),json("items",batch,"options",options));
+        expect(result.getJSONArray("saved").length()==2,"original JPEG at quality 100");
+        File rotated=new File(getFilesDir(),"portrait.jpg");
+        Files.write(rotated.toPath(),jpeg);
+        android.media.ExifInterface exif=new android.media.ExifInterface(rotated.toString());
+        exif.setAttribute("Orientation","6");
+        exif.saveAttributes();
+        ByteArrayOutputStream data=new ByteArrayOutputStream();
+        Images.export(getContentResolver(),Uri.fromFile(rotated),rotated.getName(),
+            json("size",0,"margin",0,"format","png"),data);
+        Bitmap upright=BitmapFactory.decodeByteArray(data.toByteArray(),0,data.size());
+        expect(upright.getWidth()==180&&upright.getHeight()==180&&upright.getPixel(44,90)==Color.WHITE
+            &&Color.red(upright.getPixel(45,0))>240&&Color.green(upright.getPixel(45,0))<15,
+            "original EXIF portrait keeps all rows and centers horizontally");
+        upright.recycle();
     }
 
     private JSONObject find(String name) throws Exception {
@@ -221,8 +274,12 @@ public final class Smoke extends Activity implements Library.Host {
             expect(p!=null&&p.getInt("stars")==5,"system rating retained after restart");
             action("recycle",json("items",new JSONArray().put(p)),0);
             expect(result.getJSONArray("issues").length()==1,"read permission cannot recycle");
+            lib.receive("frameInfo",json("id",id,"version",version));
+            expect(result.getJSONObject("info").getInt("width")==180,"frame dimensions from the system photo");
             lib.export(tree(output),json("items",new JSONArray().put(p),"options",json("size",1080,"format","jpg")));
             expect(result.getJSONArray("saved").length()==1,"system photo exported");
+            lib.export(tree(output),json("items",new JSONArray().put(p),"options",json("size",0,"format","jpg")));
+            expect(result.getJSONArray("saved").length()==1,"original system photo exported");
             // Model a standard local document joining the same catalog id. The
             // isolated fixture provider cannot claim Android's storage authority.
             JSONObject source=snapshot.getJSONArray("folders").getJSONObject(0);

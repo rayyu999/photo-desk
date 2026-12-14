@@ -34,6 +34,7 @@ if (args.Contains("--ui")) { await DesktopSmoke.Run(fixture); return; }
 await UpdateTests.Run();
 var home = Directory.CreateTempSubdirectory("PhotoDesk-test-").FullName;
 FrameTests.Run(home, fixture);
+if (args.Contains("--scale")) FrameTests.LargeOriginal(home);
 RafPreviewTests.Run(fixture);
 TiffPreviewTests.Run(fixture);
 await RawPhotoTests.Run(home, fixture);

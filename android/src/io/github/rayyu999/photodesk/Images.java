@@ -166,6 +166,8 @@ final class Images {
         if (options == null) options = new JSONObject();
 
         int size = options.optInt("size", 2048);
+        boolean original = size == 0;
+        int quality = options.optInt("quality", original ? 100 : 95);
         int margin = options.optInt("margin", 6);
         int border = options.optInt("border", 0);
         String background = optionText(options, "background", "white");
@@ -173,7 +175,8 @@ final class Images {
         String format = optionText(options, "format", "jpg");
 
         boolean light = "white".equals(background);
-        if (!(size == 1080 || size == 2048 || size == 4096) ||
+        if (!(original || size == 1080 || size == 2048 || size == 4096) ||
+                quality < 60 || quality > 100 ||
                 margin < 0 || margin > 25 || border < 0 || border > 80 ||
                 !(light || "black".equals(background)) ||
                 !("photo".equals(borderAt) || "canvas".equals(borderAt)) ||
@@ -182,14 +185,26 @@ final class Images {
 
         // design/frames.js hides the stroke on a black canvas and sends 0.
         if (!light) border = 0;
-        int gap = (size * margin + 50) / 100;
-        int edge = size - 2 * (gap + border);
-
-        Bitmap photo = decode(resolver, uri, name, edge, true);
+        Bitmap photo;
+        int orientation = 1;
+        if (original) {
+            // MediaStore may omit orientation or report the sensor dimensions
+            // instead of the RAF preview. Use the selected file itself.
+            byte[] jpeg = "raf".equals(extension(name)) ? rafJpeg(resolver, uri) : null;
+            BitmapFactory.Options bounds = jpeg == null ? boundsOfStream(resolver, uri) : boundsOfBytes(jpeg);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
+                throw new IOException("无法读取原图尺寸，请选择固定尺寸");
+            size = originalSize(Math.max(bounds.outWidth, bounds.outHeight), margin, border);
+            orientation = (jpeg == null ? exifOfStream(resolver, uri) : exifOfBytes(jpeg)).orientation;
+            photo = originalBitmap(resolver, uri, jpeg, bounds);
+        } else {
+            int gap = (size * margin + 50) / 100;
+            photo = decode(resolver, uri, name, size - 2 * (gap + border), true);
+        }
         Bitmap frame = null;
         try {
-            int width = photo.getWidth();
-            int height = photo.getHeight();
+            int width = orientation >= 5 ? photo.getHeight() : photo.getWidth();
+            int height = orientation >= 5 ? photo.getWidth() : photo.getHeight();
             int x = (size - width) / 2;
             int y = (size - height) / 2;
 
@@ -210,8 +225,11 @@ final class Images {
                     canvas.drawRect(x, y, x + width, y + height, ink);
                 }
             }
-            Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
-            canvas.drawBitmap(photo, x, y, smooth);
+            // Apply EXIF directly on the output canvas without allocating a
+            // second full-size photo or resampling a 1:1 pixel grid.
+            Matrix placement = orientationMatrix(orientation, photo.getWidth(), photo.getHeight());
+            placement.postTranslate(x, y);
+            canvas.drawBitmap(photo, placement, null);
             photo.recycle();
             photo = null;
 
@@ -219,7 +237,7 @@ final class Images {
                     ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG;
             // The caller owns out; flush what we write, never close it.
             BufferedOutputStream buffered = new BufferedOutputStream(out, 64 * 1024);
-            if (!frame.compress(codec, 95, buffered)) throw new IOException("无法编码相框图片");
+            if (!frame.compress(codec, quality, buffered)) throw new IOException("无法编码相框图片");
             buffered.flush();
         } finally {
             if (photo != null) photo.recycle();
@@ -229,16 +247,50 @@ final class Images {
 
     // ---- decoding ---------------------------------------------------------
 
+    static int originalSize(int longest, int margin, int border) throws IOException {
+        // Same final-canvas percentage as the fixed presets. Round one gap,
+        // then mirror it to avoid losing a pixel on odd-sized photos.
+        long framed = (long) longest + 2 * border;
+        int denominator = 100 - 2 * margin;
+        long gap = (framed * margin + denominator / 2) / denominator;
+        long size = framed + 2 * gap;
+        if (longest <= 0 || size > 12247) // floor(sqrt(150,000,000))
+            throw new IOException("原图画布过大，请减小边距或选择固定尺寸");
+        return (int) size;
+    }
+
+    private static byte[] rafJpeg(ContentResolver resolver, Uri uri) throws IOException {
+        RawEmbedded embedded = findRafEmbedded(resolver, uri);
+        if (embedded == null) throw new IOException("无法读取 RAF 内嵌预览");
+        byte[] jpeg = readAt(resolver, uri, embedded.offset, embedded.length, MAX_EMBEDDED_BYTES);
+        if (jpeg.length != embedded.length) throw new IOException("RAF 内嵌预览不完整");
+        if ((jpeg[0] & 0xFF) != 0xFF || (jpeg[1] & 0xFF) != 0xD8)
+            throw new IOException("RAF 内嵌预览不是 JPEG");
+        return jpeg;
+    }
+
+    // No preview cache, thumbnail fallback or reduced-resolution OOM retry.
+    private static Bitmap originalBitmap(ContentResolver resolver, Uri uri, byte[] jpeg,
+                                         BitmapFactory.Options bounds) throws IOException {
+        Bitmap image;
+        if (jpeg != null) {
+            image = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, pixelOptions(1));
+        } else {
+            try (InputStream in = open(resolver, uri)) {
+                image = BitmapFactory.decodeStream(in, null, pixelOptions(1));
+            }
+        }
+        if (image == null || image.getWidth() != bounds.outWidth || image.getHeight() != bounds.outHeight) {
+            if (image != null) image.recycle();
+            throw new IOException("无法读取原尺寸照片，请重新添加或选择固定尺寸");
+        }
+        return image;
+    }
+
     private static Bitmap decode(ContentResolver resolver, Uri uri, String name, int edge,
                                  boolean exact) throws Exception {
         if ("raf".equals(extension(name))) {
-            RawEmbedded embedded = findRafEmbedded(resolver, uri);
-            if (embedded == null) throw new IOException("无法读取 RAF 内嵌预览");
-            byte[] jpeg = readAt(resolver, uri, embedded.offset, embedded.length,
-                    MAX_EMBEDDED_BYTES);
-            if (jpeg.length != embedded.length) throw new IOException("RAF 内嵌预览不完整");
-            if (jpeg.length < 2 || (jpeg[0] & 0xFF) != 0xFF || (jpeg[1] & 0xFF) != 0xD8)
-                throw new IOException("RAF 内嵌预览不是 JPEG");
+            byte[] jpeg = rafJpeg(resolver, uri);
             BitmapFactory.Options bounds = boundsOfBytes(jpeg);
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
                 throw new IOException("无法读取 RAW 预览尺寸");

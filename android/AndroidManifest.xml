@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.rayyu999.photodesk" android:versionName="0.3.0" android:versionCode="5">
+    package="io.github.rayyu999.photodesk" android:versionName="0.4.0" android:versionCode="6">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>

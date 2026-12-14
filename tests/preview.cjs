@@ -213,7 +213,23 @@ try{
  await p.locator('#frameBorder').fill('16');
  await p.locator('#frameMargin').fill('8');
  assert.equal(await txt('#frameMarginText'),'8% · 164 px');
+ await click('#frameSize [data-value="0"]');
+ assert.equal(await txt('#frameDimensions'),'1466 × 1466 px');
+ assert.equal(await txt('#frameMarginText'),'8% · 117 px');
+ assert.match(await txt('#framePhotoPixels'),/1200 × 800 px.*原尺寸/);
+ assert.equal(await p.locator('#frameQuality').inputValue(),'100');
+ await p.locator('#frameQuality').fill('96');
+ assert.equal(await txt('#frameQualityText'),'96');
+ await click('#frameBackground [data-value=black]');
+ assert.equal(await txt('#frameDimensions'),'1428 × 1428 px','黑底不计隐藏的黑边');
+ await click('#frameBackground [data-value=white]');
+ assert.equal(await txt('#frameDimensions'),'1466 × 1466 px');
+ await click('#frameSize [data-value="2048"]');
+ assert.equal(await p.locator('#frameQuality').inputValue(),'95');
+ await click('#frameSize [data-value="0"]');
+ assert.equal(await p.locator('#frameQuality').inputValue(),'96');
  await click('#frameFormat [data-value=png]');
+ assert.ok(await p.locator('#frameQuality').isHidden());
  await snap('frames');await checkMono();
  await click('#frameBorderAt [data-value=canvas]');
  assert.equal(await p.locator('#frameBorderAt [data-value=canvas]').getAttribute('aria-pressed'),'true');
@@ -244,7 +260,8 @@ try{
    assert.ok(await p.evaluate(()=>{
      const paper=document.querySelector('.framePaper').getBoundingClientRect();
      return paper.width>110&&Math.abs(paper.width-paper.height)<1&&
-       ['#framePage','.frameHead','#frameSources','.framePanel','#frameExport','#frameBack'].every(s=>{
+       ['#framePage','.frameHead','#frameSources','.framePanel','#frameSize','#frameSize [data-value="0"]',
+         '#frameQuality','#frameExport','#frameBack'].every(s=>{
          const el=document.querySelector(s),r=el.getBoundingClientRect();
          return r.width>0&&r.left>=0&&r.right<=innerWidth+1&&el.scrollWidth<=el.clientWidth+1;
        });

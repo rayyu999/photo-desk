@@ -25,14 +25,23 @@ function setupFrames({library,source,send,getCurrent}) {
         const value=saved[field],input=$(id);
         if(Number.isInteger(value)&&value>=+input.min&&value<=+input.max)result[field]=value;
       }
+      for(const field of ['quality','originalQuality']){
+        if(Number.isInteger(saved[field])&&saved[field]>=60&&saved[field]<=100)result[field]=saved[field];
+      }
     }catch{ /* Missing storage or malformed data leaves the defaults usable. */ }
     return result;
   }
-  let settings=readSettings(), queue=[], index=0, preview=null, operation='';
+  let settings=readSettings(), queue=[], index=0, preview=null, photoInfo=null, operation='';
   const current=()=>queue[index];
   const pathKey=p=>p.path.toUpperCase();
-  const gap=()=>Math.round(settings.size*settings.margin/100);
-  const options=()=>({...settings,border:settings.background==='black'?0:settings.border});
+  const qualityField=()=>settings.size===0?'originalQuality':'quality';
+  const quality=()=>settings[qualityField()]??(settings.size===0?100:95);
+  function options(){
+    const {size,margin,border,background,borderAt,format}=settings;
+    const result={size,margin,border:background==='black'?0:border,background,borderAt,format};
+    if(format==='jpg')result.quality=quality();
+    return result;
+  }
   const raw=p=>!/\.(png|jpeg|jpg|heic|heif|webp)$/i.test(p.file);
   const pressed=(button,yes)=>button.setAttribute('aria-pressed',String(yes));
   const shortcut=$('frameCurrent'),folderDialog=$('frameFolderDialog');
@@ -106,18 +115,40 @@ function setupFrames({library,source,send,getCurrent}) {
     }
   });
 
-  // Layout uses output pixels, then scales to the preview surface. The long
-  // side fills the available square and the short side stays centered.
+  // The queue carries one mode, not the previewed photo's output dimensions.
+  // In original mode solve gap = margin% * (long edge + 2 * (border + gap)).
   function draw(){
-    const {size,border,background,borderAt}=options();
+    const {margin,border,background,borderAt}=options();
+    const photo=current(),original=settings.size===0;
+    const width=photoInfo?.width||preview?.naturalWidth;
+    const height=photoInfo?.height||preview?.naturalHeight;
+    const longest=Math.max(width,height)||0;
+    // Only the offline demo uses full-size images as its preview source.
+    const dimensionsKnown=longest>0&&(!send||!!photoInfo);
+    const framed=longest+2*border;
+    const gap=original?Math.round(framed*margin/(100-2*margin)):Math.round(settings.size*margin/100);
+    const size=original?framed+2*gap:settings.size;
+    const known=!original||dimensionsKnown;
+    const edge=original?longest:size-2*(gap+border);
+    const w=longest?Math.max(1,Math.round(width*edge/longest)):0;
+    const h=longest?Math.max(1,Math.round(height*edge/longest)):0;
+    $('frameDimensions').textContent=known?size+' × '+size+' px':'随照片调整';
+    $('frameMarginText').textContent=margin+'%'+(known?' · '+gap+' px':'');
+    const pixels=$('framePhotoPixels');
+    pixels.hidden=!dimensionsKnown;
+    if(dimensionsKnown){
+      const label=raw(photo)&&photoInfo?.preview?'RAW 内嵌预览':'照片';
+      pixels.textContent=label+' '+w+' × '+h+' px · '+(edge===longest?'原尺寸':edge<longest?'已缩小':'已放大');
+    }
+    const hint=$('frameSizeHint');
+    hint.hidden=!original;
+    hint.textContent=size>12247?'画布过大，导出时将跳过此张。请减小边距或选择固定尺寸。':
+      queue.length>1?'逐张保留原尺寸，画布大小随照片变化。':'保留照片像素，自动扩展画布。';
+    if(!longest||!preview?.complete||!preview.naturalWidth)return;
     const paper=Math.min(1440,size);
     if(canvas.width!==paper)canvas.width=canvas.height=paper;
     ctx.setTransform(paper/size,0,0,paper/size,0,0);
     ctx.fillStyle=background;ctx.fillRect(0,0,size,size);
-    if(!preview||!preview.complete||!preview.naturalWidth)return;
-    const {width,height}=current().info||{width:preview.naturalWidth,height:preview.naturalHeight};
-    const edge=size-2*(gap()+border),scale=edge/Math.max(width,height);
-    const w=Math.max(1,Math.round(width*scale)),h=Math.max(1,Math.round(height*scale));
     const x=Math.floor((size-w)/2),y=Math.floor((size-h)/2);
     if(border){
       ctx.fillStyle='black';
@@ -138,8 +169,11 @@ function setupFrames({library,source,send,getCurrent}) {
       $(id).value=settings[field];
       $(id).style.setProperty('--fill',settings[field]/$(id).max*100+'%');
     }
-    $('frameDimensions').textContent=settings.size+' × '+settings.size+' px';
-    $('frameMarginText').textContent=settings.margin+'% · '+gap()+' px';
+    $('frameJpeg').hidden=settings.format!=='jpg';
+    $('framePng').hidden=settings.format!=='png';
+    $('frameQuality').value=quality();
+    $('frameQuality').style.setProperty('--fill',(quality()-60)/40*100+'%');
+    $('frameQualityText').textContent=quality();
     $('frameBorderText').textContent=settings.border?settings.border+' px':'无';
     $('frameStroke').hidden=settings.background==='black';
     $('frameBorderAt').hidden=!settings.border;
@@ -164,14 +198,22 @@ function setupFrames({library,source,send,getCurrent}) {
   for(const [id,field] of Object.entries(sliders)){
     $(id).oninput=e=>changeSettings({[field]:+e.target.value});
   }
+  $('frameQuality').oninput=e=>changeSettings({[qualityField()]:+e.target.value});
   $('frameReset').onclick=()=>changeSettings();
 
   function load(){
     const p=current();
+    preview=null;
+    photoInfo=p?.info;
+    if(p?.mediaOnly&&(!photoInfo?.width||!photoInfo?.height||(raw(p)&&!photoInfo.preview))){
+      photoInfo=null;
+      send('frameInfo',{id:p.id,version:p.version});
+    }
+    draw();
     canvas.hidden=true;
     $('frameLoad').hidden=!p;
     if(!p){
-      preview=null;ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.clearRect(0,0,canvas.width,canvas.height);
       $('frameName').textContent=$('frameName').title=$('framePosition').textContent='';
       return;
     }
@@ -394,7 +436,12 @@ function setupFrames({library,source,send,getCurrent}) {
     $('frameOne').onclick=()=>start('exportFrames',[current()]);
     $('frameExport').onclick=()=>start('exportFrames',queue);
     chrome.webview.addEventListener('message',({data:{type,data}})=>{
-      if(type==='frameFolders'){
+      if(type==='frameInfo'){
+        if(current()?.id===data.id&&current().version===data.version){
+          photoInfo=data.info;
+          draw();
+        }
+      }else if(type==='frameFolders'){
         folders=data;
         if(operation==='setFrameFolder')once=false;
         showFolder();

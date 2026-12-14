@@ -98,6 +98,16 @@ internal static class Imaging
         }
     }
 
+    public static BitmapSource LoadOriginal(Photo photo)
+    {
+        // Never substitute a smaller RAW preview when the selected source fails.
+        using var input = LocalFile.Verified(photo);
+        var bitmap = Load(input, photo.Info, int.MaxValue, fit: false);
+        if (bitmap.PixelWidth != photo.Info.Width || bitmap.PixelHeight != photo.Info.Height)
+            throw new IOException("无法读取原尺寸照片，请重新添加或选择固定尺寸");
+        return bitmap;
+    }
+
     static BitmapSource Load(Stream input, Details info, int edge, bool fit)
     {
         input.Position = 0;

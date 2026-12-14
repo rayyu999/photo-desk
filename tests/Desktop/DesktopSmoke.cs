@@ -416,11 +416,17 @@ internal static class DesktopSmoke
             if (Imaging.ReadInfo(stream, stamp) is not { Width: 2048, Height: 2048 })
                 throw new Exception("Incorrect square frame dimensions");
         }
-        await Eval("hit('#frameFinish');hit('#frameOne')");
+        await Eval("hit('#frameFinish');hit('#frameSize [data-value=\"0\"]')");
+        await Wait("q('#frameDimensions').textContent==='1462 × 1462 px' && q('#framePhotoPixels').textContent.includes('1200 × 800 px · 原尺寸')");
+        await Eval("hit('#frameOne')");
         await Wait("q('#frameStatusTitle').textContent==='已导出 1 张' && q('#frameDetails').textContent.endsWith('海岸 & 山野-相框 (2).png')");
+        using (var stream=LocalFile.Open(Path.Combine(frameOutput,"海岸 & 山野-相框 (2).png"),out var stamp))
+            if (Imaging.ReadInfo(stream,stamp) is not {Width:1462, Height:1462})
+                throw new Exception("Original frame export did not match the displayed canvas");
         // A cancelled batch retains the completed file but no unfinished output.
         await Eval("""
             hit('#frameFinish');
+            hit('#frameSize [data-value="2048"]');
             chrome.webview.addEventListener('message',function onProgress(e){
               if(e.data.type!=='frameProgress')return;
               chrome.webview.removeEventListener('message',onProgress);

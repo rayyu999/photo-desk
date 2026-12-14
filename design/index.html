@@ -173,10 +173,13 @@
     <div class="framePanel">
       <div class="framePanelTitle"><h2>画布设置</h2><button id="frameReset"><svg class="ico"><use href="#reset"/></svg>恢复默认</button></div>
       <div class="frameSection">
-        <div class="frameLine"><label>正方形尺寸</label><output id="frameDimensions"></output></div>
-        <div class="segments" id="frameSize" role="group" aria-label="画布边长（像素）">
+        <div class="frameLine"><label>画布尺寸</label><output id="frameDimensions"></output></div>
+        <div class="segments" id="frameSize" role="group" aria-label="画布尺寸">
           <button data-value="1080">1080</button><button data-value="2048">2048</button><button data-value="4096">4096</button>
+          <button data-value="0" title="保留照片尺寸，自动扩展正方形画布">原图画质</button>
         </div>
+        <p id="framePhotoPixels" hidden></p>
+        <p id="frameSizeHint" hidden></p>
         <div class="frameLine"><label for="frameMargin">边距</label><output for="frameMargin" id="frameMarginText"></output></div>
         <input type="range" min="0" max="25" value="6" id="frameMargin">
         <div class="frameLine"><label>画布底色</label>
@@ -198,6 +201,11 @@
             <button data-value="jpg">JPEG</button><button data-value="png">PNG</button>
           </div>
         </div>
+        <div id="frameJpeg">
+          <div class="frameLine"><label for="frameQuality">JPEG 质量</label><output for="frameQuality" id="frameQualityText"></output></div>
+          <input type="range" min="60" max="100" value="95" id="frameQuality">
+        </div>
+        <p id="framePng" hidden>PNG 无损编码，文件可能较大。</p>
         <button id="frameDestination" aria-haspopup="dialog" aria-controls="frameFolderDialog">
           <span>导出位置</span><span id="frameFolderMode"></span><svg class="ico"><use href="#next"/></svg>
           <span id="frameFolderName">首次导出时选择文件夹</span>

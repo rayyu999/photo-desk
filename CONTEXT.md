@@ -1,6 +1,6 @@
 # Photo Desk 工作区交接
 
-**2026-12-14 · Windows v0.8.0 与 Android v0.3.0 试用版源码**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
+**2026-12-14 · Windows v0.9.0 与 Android v0.4.0 试用版源码**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
 
 桌面版支持真实目录导入、评分持久化、软件回收站和独立的相框导出。**单张按 Delete 会直接移动原文件，多选时只确认一次。彻底删除或清空需在回收站内另行确认，永久删除不经过 Windows 回收站。** 测试继续使用独立临时图库和一次性副本。浏览器设计稿只操作离线样片，刷新后重置。v0.1.0 发布版保持不变，新版本另行发布。
 
@@ -13,6 +13,7 @@
 
 ## 桌面版进度
 
+- Windows v0.9.0 与 Android v0.4.0 的相框新增「原图画质」，单张和批量按每张可解码照片的原尺寸向外扩展画布，边距仍按最终画布边长计算。画布上限 12247 像素，超限时提示跳过。JPEG 质量范围 60–100，原图档默认 100，固定尺寸默认 95，分别保存。PNG 为合成后无损编码。RAF 沿用相机内嵌预览。见[原图画质](README.md#原图画质)。
 - Windows v0.8.0 和 Android v0.3.0 的大图顶栏可将当前照片直接带入相框页，保留队列并按路径去重。单张和批量导出共享「导出位置」，可固定默认目录、沿用上次成功目录或仅本次另选。目录保存在原生端，与画布设置分别重置。离线原型只模拟目录切换。
 - v0.7.1 的[安装窗口](docs/screenshots/install.png)采用 [WPF](installer/Wizard.xaml)。左侧展示[公开样片](design/credits.md) p01，右侧可直接编辑安装位置或使用[系统目录选择器](installer/FolderPicker.cs)。[窗口逻辑](installer/Wizard.cs)调用同一安装包的静默模式，文件与注册表操作统一由 NSIS 完成。升级默认使用已注册目录。改选位置后，只有旧路径、卸载命令和文件版本均通过核对时才移除旧版的两个文件。
 - [设置](design/settings.js)统一展示版本、更新状态和当前页面的快捷键。选片页与相框页共用一个弹窗，按 Esc 仅关闭弹窗。离线原型保留快捷键，不请求网络。
