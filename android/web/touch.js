@@ -1,5 +1,5 @@
 'use strict';
-function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked}){
+function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked,go}){
   const $=id=>document.getElementById(id);
   // Keep this separate from removable SAF directories, even with zero grants.
   $('folderList').insertAdjacentHTML('beforebegin',
@@ -7,6 +7,7 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
   $('notice').insertAdjacentHTML('beforebegin',
     '<div id="albumScope" hidden><span>仅显示已授权的照片</span><button id="morePhotos">选择更多照片</button></div>');
   $('morePhotos').onclick=()=>send('albumAccess');
+  setupBaidu({send,icon,go,locked});
   function albumNavigation(access,active,total){
     const entry=$('systemAlbum');
     entry.classList.toggle('active',active);
@@ -131,6 +132,8 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
     }).observe($('frameStage'));
   }
   return {albumNavigation,albumPage,sync(state){
+    $('mark').hidden=state.cloud;
+    $('cloudReadOnly').hidden=!state.cloud;
     bin=state.bin;big=state.big;count=state.count;
     if(bin||big||!count)picking=false;
     $('touchFilter').classList.toggle('on',state.filtered);

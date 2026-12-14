@@ -51,6 +51,11 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         library = new Library(getApplicationContext(), this::post);
+        library.drive = new BaiduDrive(library,getCacheDir(),work,network,url->runOnUiThread(()->{
+            if (closed) return;
+            try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)); }
+            catch (RuntimeException e) { work.execute(library.drive::browserFailed); }
+        }));
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(250,250,250));
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
@@ -83,6 +88,13 @@ public final class MainActivity extends Activity {
             }
         });
         web.loadUrl(ORIGIN + "/");
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (closed || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
+        String link=intent.getDataString();
+        if (link!=null && link.length()<512) work.execute(()->library.drive.returned(link));
     }
 
     private WebResourceResponse resource(Uri uri) {

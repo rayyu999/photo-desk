@@ -18,6 +18,8 @@ final class Library {
     final Host host;
     final Documents docs;
     final Map<String, JSONObject> photos = new ConcurrentHashMap<>();
+    final Map<String, Integer> cloudStars = new HashMap<>();
+    BaiduDrive drive;
     private final Map<String, JSONObject> temporary = new ConcurrentHashMap<>();
     private final Map<String, JSONObject> folders = Collections.synchronizedMap(new LinkedHashMap<>());
     private final SystemAlbum album;
@@ -60,7 +62,8 @@ final class Library {
             while (c.moveToNext()) {
                 String key = c.getString(0);
                 JSONObject row = new JSONObject(c.getString(1));
-                if (key.startsWith("root:")) folders.put(row.getString("root"),row);
+                if (key.startsWith("baidu-")) cloudStars.put(key,row.getInt("stars"));
+                else if (key.startsWith("root:")) folders.put(row.getString("root"),row);
                 else photos.put(key,row);
             }
         }
@@ -68,7 +71,10 @@ final class Library {
         prune();
         bin.recover();
     }
-    void close() { if (db != null) db.close(); }
+    void close() {
+        if (drive!=null) drive.close();
+        if (db != null) db.close();
+    }
     private void write(String key, JSONObject p) {
         db.execSQL("INSERT OR REPLACE INTO records(id,data) VALUES(?,?)",new Object[]{key,p.toString()});
     }
@@ -87,10 +93,17 @@ final class Library {
     private void commit(List<JSONObject> changes) {
         db.beginTransaction();
         try {
-            for (JSONObject p : changes) write(p.optString("id"),p);
+            for (JSONObject p : changes)
+                write(p.optString("id"),p.optBoolean("cloud")?json("stars",p.optInt("stars")):p);
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
         for (JSONObject p : changes) {
+            if (p.optBoolean("cloud")) {
+                String id=p.optString("id");
+                cloudStars.put(id,p.optInt("stars"));
+                drive.rows.put(id,p);
+                continue;
+            }
             photos.put(p.optString("id"),p);
             album.sync(p);
         }
@@ -100,6 +113,7 @@ final class Library {
         for (String key : new String[]{"id","version","file","path","directory","bytes","info","stars","offline",
                 "trashed","trashAt","trashBatch","trashPath","binStatus","root"}) row.put(key,p.opt(key));
         if (p.optBoolean("mediaOnly")) row.put("mediaOnly",true);
+        if (p.optBoolean("cloud")) row.put("cloud",true);
         row.put("offline",p.optBoolean("offline") || p.has("pending")).put("trashed",p.optBoolean("trashed"));
         return row;
     }
@@ -107,6 +121,7 @@ final class Library {
         JSONArray result = new JSONArray();
         for (JSONObject f : folders.values())
             result.put(json("path",f.optString("path"),"recursive",f.optBoolean("recursive"),"root",f.optString("root")));
+        if (drive!=null) drive.folders(result);
         return result;
     }
     private boolean manual(JSONObject p) {
@@ -114,6 +129,7 @@ final class Library {
             p.has("pending") || folders.containsKey(p.optString("root")) && !p.optBoolean("hidden"));
     }
     private JSONObject lookup(String id) {
+        if (id.startsWith("baidu-")) return drive==null?null:drive.rows.get(id);
         JSONObject p = photos.get(id);
         return manual(p) ? p : album.get(id);
     }
@@ -125,6 +141,7 @@ final class Library {
         for (JSONObject p : photos.values()) if (manual(p)) results.put(present(p));
         for (JSONObject p : album.items())
             if (!manual(photos.get(p.getString("id")))) results.put(present(p));
+        if (drive!=null) for (JSONObject p : drive.rows.values()) results.put(show(p));
         host.post("library",json("folders",roots(),"photos",results,"albumAccess",album.access()));
     }
     void refreshAlbum() {
@@ -136,9 +153,14 @@ final class Library {
 
     void receive(String action, JSONObject m) {
         try {
+            if (drive!=null && action.startsWith("baidu")) {
+                drive.receive(action,m);
+                return;
+            }
             switch (action) {
                 case "ready":
                     open();
+                    if (drive!=null) drive.initialize();
                     host.post("appVersion",context.getPackageManager().getPackageInfo(context.getPackageName(),0).versionName);
                     refreshAlbum();
                     if (!folders.isEmpty()) scan(null,false);
@@ -150,6 +172,7 @@ final class Library {
                 case "refreshAlbum": refreshAlbum(); break;
                 case "edit": edit(m); break;
                 case "detach":
+                    if (drive!=null) drive.detach(m.getString("path"));
                     for (JSONObject f : new ArrayList<>(folders.values())) {
                         if (f.getString("path").equals(m.getString("path"))) {
                             db.delete("records","id=?",new String[]{"root:"+f.getString("root")});
@@ -183,6 +206,7 @@ final class Library {
         return f;
     }
     private void verifySource(JSONObject p) throws Exception {
+        if (p.optBoolean("cloud")) return; // local ratings only, export checks the remote version again
         if (p.optBoolean("mediaOnly")) album.check(p); else live(p);
     }
     private void edit(JSONObject m) throws Exception {
@@ -328,6 +352,7 @@ final class Library {
         boolean temp = p != null;
         if (!temp) p = lookup(id);
         if (p == null || !p.getString("version").equals(version)) throw new FileNotFoundException();
+        if (p.optBoolean("cloud")) return drive.preview(p,large);
         if (p.optBoolean("mediaOnly")) album.check(p);
         File file = new File(cache,p.getString("version"));
         if (!large && !temp && file.isFile()) {
@@ -415,7 +440,8 @@ final class Library {
                     if (result == null) throw new IOException("无法创建文件，请检查目录权限");
                     try (OutputStream out = docs.resolver.openOutputStream(result,"w")) {
                         if (out == null) throw new IOException("无法写入文件");
-                        Images.export(docs.resolver,Uri.parse(p.getString("uri")),name,options,out);
+                        if (p.optBoolean("cloud")) drive.export(p,options,out);
+                        else Images.export(docs.resolver,Uri.parse(p.getString("uri")),name,options,out);
                     }
                     saved.put(path+"\\"+file);
                 } catch (Exception | OutOfMemoryError e) {

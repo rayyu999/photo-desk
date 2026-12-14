@@ -96,7 +96,7 @@ function setupFrames({library,source,send}) {
     ctx.setTransform(paper/size,0,0,paper/size,0,0);
     ctx.fillStyle=background;ctx.fillRect(0,0,size,size);
     if(!preview||!preview.complete||!preview.naturalWidth)return;
-    const {width,height}=current().info||{width:preview.naturalWidth,height:preview.naturalHeight};
+    const width=current().info?.width||preview.naturalWidth, height=current().info?.height||preview.naturalHeight;
     const edge=size-2*(gap()+border),scale=edge/Math.max(width,height);
     const w=Math.max(1,Math.round(width*scale)),h=Math.max(1,Math.round(height*scale));
     const x=Math.floor((size-w)/2),y=Math.floor((size-h)/2);
@@ -329,7 +329,7 @@ function setupFrames({library,source,send}) {
         // Returning from Android's photo picker can narrow an existing grant.
         // A cached preview must disappear along with its MediaStore entry.
         const available=new Map(data.photos.filter(p=>!p.trashed).map(p=>[p.id,p.version]));
-        const revoked=p=>p.mediaOnly&&available.get(p.id)!==p.version;
+        const revoked=p=>(p.mediaOnly||p.cloud)&&available.get(p.id)!==p.version;
         if(picker.open&&catalog.some(revoked)){
           catalog=catalog.filter(p=>!revoked(p));
           for(const p of chosen.values())if(revoked(p))chosen.delete(p.id);

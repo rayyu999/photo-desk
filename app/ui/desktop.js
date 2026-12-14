@@ -102,7 +102,7 @@ function navigation() {
     icon(lead)+'<b>'+esc(label)+'</b>'+(idx!=null&&isUnc(a)?'<span class="nas">NAS</span>':'')+'<span class="qty">'+count+'</span>'+
     (idx!=null?'<span title="目录选项" class="manage">···</span>':'')+'</button>';
   $('collection').innerHTML=Object.keys(albums).map(a=>nav(a,albums[a],counts[a],icons[a])).join('');
-  $('folderList').innerHTML=folders.map((f,i)=>nav(f.path,folderName(f.path),active.reduce((n,p)=>n+Number(belongs(p,f)),0),'folder',i)).join('');
+  $('folderList').innerHTML=folders.map((f,i)=>nav(f.path,folderName(f.path),active.reduce((n,p)=>n+Number(belongs(p,f)),0),f.cloud?'photo':'folder',i)).join('');
   $('folders').hidden=!touch&&!folders.length;
   if(touch)touchControls.albumNavigation(albumAccess,systemAlbum(),active.filter(p=>p.system).length);
   document.querySelector('.libraryStatus small').textContent=counts.all+' 张';
@@ -234,7 +234,7 @@ function build(p,film) {
     }
     img.removeAttribute('src');
     const label=el.querySelector('.missing');
-    if(label){label.hidden=false;label.textContent=p.trashed?'暂无预览':'无法读取，请刷新'}
+    if(label){label.hidden=false;label.textContent=p.trashed?'暂无预览':p.cloud?'点开查看大图':'无法读取，请刷新'}
   };
   return el;
 }
@@ -248,7 +248,7 @@ function sharpenVisibleTiles(box,scroll) {
     const frame=node.querySelector('.frame').getBoundingClientRect();
     if(frame.bottom<=viewport.top||frame.top>=viewport.bottom)continue;
     const p=photos.get(node.dataset.id);
-    if(!p)continue;
+    if(!p||p.cloud)continue;
     // The frame crops with object-fit:cover. A portrait can need more pixels
     // than the width of its landscape card, even on a standard DPI monitor.
     const {width,height}=p.info, edge=Math.max(width,height);
@@ -305,11 +305,11 @@ function info(p){
   const meta=p.info;
   const group=(name,pairs)=>'<h4>'+name+'</h4><dl>'+pairs.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v||'—')+'</dd></div>').join('')+'</dl>';
   const state=statusText(p);
-  const badge=p.trashed?(state||'回收站'):(p.offline?'离线':p.mediaOnly?'系统相册':touch?'授权目录':isUnc(p.directory)?'NAS':'本机');
+  const badge=p.trashed?(state||'回收站'):(p.offline?'离线':p.cloud?'百度网盘 · 只读':p.mediaOnly?'系统相册':touch?'授权目录':isUnc(p.directory)?'NAS':'本机');
   const bin=p.trashed?group('回收站',[['回收时间',fmtTime(p.trashAt)],['回收位置',p.trashPath],['状态',state||'正常']]):'';
   return '<h3>照片信息<button id="closeInfo" class="iconbtn" aria-label="关闭信息">'+icon('close')+'</button></h3>'+image(p,'class="preview"')+
     '<div class="infoFile"><b>'+esc(p.file)+'</b><span>'+esc(badge)+'</span></div><p class="path">'+esc(p.path)+'</p>'+bin+
-    group('文件',[[meta.fromExif?'拍摄时间':'修改时间',meta.date],[meta.preview?'内嵌预览':'分辨率',meta.width+' × '+meta.height],['文件大小',mb(p.bytes)]])+
+    group('文件',[[meta.fromExif?'拍摄时间':'修改时间',meta.date],[meta.preview?'内嵌预览':'分辨率',meta.width&&meta.height?meta.width+' × '+meta.height:'—'],['文件大小',mb(p.bytes)]])+
     group('相机',[['机型',meta.camera],['镜头',meta.lens]]);
 }
 function lightbox(p) {
@@ -331,7 +331,7 @@ function lightbox(p) {
     return preloaded.get(q.version);
   };
   const request=++sequence, full=load(p);
-  const adjacent=[rows[at-1],rows[at+1]].filter(q=>q&&!q.offline);
+  const adjacent=[rows[at-1],rows[at+1]].filter(q=>q&&!q.offline&&!q.cloud);
   for(const id of preloaded.keys())if(id!==p.version&&!adjacent.some(q=>q.version===id))preloaded.delete(id);
   large.removeAttribute('src');
   large.src=src(p);
@@ -352,7 +352,7 @@ function update(follow=true) {
   $('infoPanel').hidden=!infoVisible;$('infoButton').setAttribute('aria-pressed',infoVisible);
   const p=current(), items=selection.items(rows,p);
   const rating=selection.footer(items);
-  if(touch)touchControls.sync({big,bin:inBin(),count:items.length,filtered:$('ratingFilter').value!=='-1'});
+  if(touch)touchControls.sync({big,cloud:items.some(q=>q.cloud),bin:inBin(),count:items.length,filtered:$('ratingFilter').value!=='-1'});
   if(!big||!p){sequence++;focusedKey='';preloaded.clear();$('large').removeAttribute('src')}
   if(!p){$('strip').replaceChildren();$('tiles').replaceChildren();return}
   if($('small').getAttribute('src')!==src(p)){
@@ -541,6 +541,7 @@ function recycle(){
   if(inBin()||!current()||locked()||$('modal').open)return;
   if(scanning)return message('请先停止扫描或等待扫描完成');
   const target=selection.items(rows,current());
+  if(touch&&target.some(p=>p.cloud))return message('选区包含只读的网盘照片，请先取消选择这些照片');
   if(touch&&target.some(p=>p.mediaOnly)){
     dialog('授权照片所在目录','<p>系统相册只允许读取。要把照片移入软件回收站，请先导入原文件夹，再选择要回收的照片。</p><p class="note">本次不会移动任何文件。</p>',
       '导入目录',addFolder);
@@ -780,7 +781,7 @@ new ResizeObserver(()=>render()).observe($('work'));
 window.addEventListener('resize',()=>{if(!narrow())$('layout').classList.remove('open');render()});
 refreshing=true;header();
 const touchControls=touch && setupTouch({
-  send,icon,choose,view,step,cancelSelection,locked,
+  send,icon,choose,view,step,cancelSelection,locked,go,
   selectAll(){if(!inBin()&&rows.length){lockOrder();selection.all(rows,selected);update(false)}}
 });
 send('ready');

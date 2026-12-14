@@ -88,3 +88,13 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none}
 #openAlbum{min-height:44px;margin-top:12px;padding:0 24px}
 #empty{max-width:460px;max-height:100%;overflow:auto}
 #empty #startImport.secondary{min-height:44px;margin-top:8px}
+#cloudReadOnly{color:var(--faint);font-size:13px;min-width:44px;text-align:center}
+#baiduDialog button{min-height:44px}
+#baiduDialog .dialogActions{flex-wrap:wrap}
+#baiduContent strong{display:block;margin-bottom:8px}
+.baiduPath{overflow-wrap:anywhere}
+.baiduFolders{max-height:38vh;overflow:auto;border-block:1px solid var(--hair)}
+.baiduFolders button{display:flex;align-items:center;width:100%;text-align:left;font-size:14px}
+.baiduFolders span{flex:1;overflow-wrap:anywhere;margin:0 10px}
+.baiduFolders button+button{border-top:1px solid var(--hair)}
+.baiduFolders .ico:last-child{color:var(--faint);width:16px}

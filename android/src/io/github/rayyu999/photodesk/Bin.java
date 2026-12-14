@@ -135,6 +135,7 @@ final class Bin {
             try {
                 JSONObject p = library.ticket(items.getJSONObject(i),!"recycle".equals(action));
                 label = p.getString("path");
+                if (p.optBoolean("cloud")) throw new IOException("网盘照片只读，不能移入回收站");
                 if (p.optBoolean("mediaOnly")) throw new IOException("请先导入照片所在目录以授权移动文件");
                 if (p.has("pending") || keep.contains(p.getString("id"))) throw new IOException("无法核对，已跳过");
                 switch (action) {
