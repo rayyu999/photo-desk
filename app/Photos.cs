@@ -81,24 +81,24 @@ internal static class Imaging
                            camera, lens, fromExif);
     }
 
-    public static byte[] Decode(Photo photo, int edge)
+    internal static BitmapSource Load(Photo photo, int edge, bool fit = false)
     {
         using var input = LocalFile.Verified(photo);
-        try { return Decode(input, photo.Info, photo.Path, edge); }
+        try { return Load(input, photo.Info, edge, fit); }
         catch (Exception ex) when (photo.Info.Preview != null && RawImage.CodecError(ex))
         {
             // A valid frame header does not guarantee that the pixels decode.
             // Stay on the same verified handle when trying other previews/WIC.
             foreach (var alternate in RawImage.Sources(input, photo.Stamp, photo.Path, photo.Info.Preview))
             {
-                try { return Decode(input, alternate, photo.Path, edge); }
+                try { return Load(input, alternate, edge, fit); }
                 catch (Exception failure) when (RawImage.CodecError(failure)) { }
             }
             throw;
         }
     }
 
-    static byte[] Decode(Stream input, Details info, string path, int edge)
+    static BitmapSource Load(Stream input, Details info, int edge, bool fit)
     {
         input.Position = 0;
         using var preview = info.Preview?.Open(input);
@@ -106,7 +106,15 @@ internal static class Imaging
         source.BeginInit();
         source.StreamSource = preview ?? input;
         source.CacheOption = BitmapCacheOption.OnLoad;
-        if (Math.Max(info.Width, info.Height) > edge)
+        if (fit)
+        {
+            // Decode directly to the export rectangle, before applying EXIF orientation.
+            double scale = (double)edge / Math.Max(info.Width, info.Height);
+            int Fit(int n) => Math.Max(1, (int)Math.Round(n * scale, MidpointRounding.AwayFromZero));
+            source.DecodePixelWidth = Fit(info.Orientation >= 5 ? info.Height : info.Width);
+            source.DecodePixelHeight = Fit(info.Orientation >= 5 ? info.Width : info.Height);
+        }
+        else if (Math.Max(info.Width, info.Height) > edge)
         {
             if ((info.Width >= info.Height) != (info.Orientation >= 5)) source.DecodePixelWidth = edge;
             else source.DecodePixelHeight = edge;
@@ -127,7 +135,13 @@ internal static class Imaging
             };
             bitmap = new TransformedBitmap(source, new MatrixTransform(matrix));
         }
-        BitmapEncoder encoder = Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase)
+        return bitmap;
+    }
+
+    public static byte[] Decode(Photo photo, int edge)
+    {
+        var bitmap = Load(photo, edge);
+        BitmapEncoder encoder = Path.GetExtension(photo.Path).Equals(".png", StringComparison.OrdinalIgnoreCase)
             ? new PngBitmapEncoder() : new JpegBitmapEncoder { QualityLevel = edge > 512 ? 94 : 86 };
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var output = new MemoryStream();

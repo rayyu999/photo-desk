@@ -401,7 +401,12 @@ document.addEventListener('click',e=>{
   const btn=e.target.closest('button');
   if(e.detail&&btn&&!btn.closest('dialog'))btn.blur();
 });
+setupFrames({
+  library:()=>list.filter(p=>!p.trashed).map(p=>({...p,path:pathOf(p)})),
+  source:p=>p.src,dialog
+});
 window.addEventListener('keydown',e=>{
+  if(!$('framePage').hidden)return;
   if($('modal').open||e.target.closest(':is(option,select:open)'))return;
   if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='i'){
     e.preventDefault();

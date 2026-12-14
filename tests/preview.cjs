@@ -164,6 +164,82 @@ try{
  await key('Escape');await filter('1');assert.equal(await count('.tile'),16);
  await filter('-1');
  const choose=(n,modifiers=[])=>p.locator('#tiles .tile').nth(n).click({modifiers});
+ // Framing has its own gallery picker, shortcuts and temporary list.
+ await choose(0);await choose(1,['Control']);await key('Space');
+ await click('#frameEntry');
+ assert.equal(await p.locator('#galleryPage').isHidden(),true);
+ assert.equal(await p.locator('#frameEmpty').isVisible(),true);
+ await snap('frames-empty');
+ await key('?');
+ assert.equal(await txt('#dialogTitle'),'相框快捷键');
+ await key('Escape');
+ assert.ok(await p.locator('#framePage').isVisible());
+ await click('#frameLibrary');
+ assert.equal(await count('#frameGrid button'),24);
+ await p.locator('#frameQuery').fill('DSC_842');
+ assert.equal(await count('#frameGrid button'),3);
+ await p.locator('#frameGrid button').first().click();
+ await p.locator('#frameQuery').fill('');
+ await p.locator('#frameRating').selectOption('5');
+ assert.ok(await count('#frameGrid button')>0);
+ await p.locator('#frameGrid button').first().click();
+ await click('#frameConfirm');
+ await p.waitForSelector('#frameCanvas',{state:'visible'});
+ assert.equal(await count('#frameStrip button'),2);
+ await click('#frameFiles');
+ assert.equal(await count('#frameStrip button'),6);
+ await click('#frameFiles');
+ assert.equal(await count('#frameStrip button'),6,'同一图片不重复添加');
+ await p.locator('#frameStrip button').first().click();
+ await p.waitForSelector('#frameCanvas',{state:'visible'});
+ await p.locator('#frameBorder').fill('16');
+ await p.locator('#frameMargin').fill('8');
+ assert.equal(await txt('#frameMarginText'),'8% · 164 px');
+ await click('#frameFormat [data-value=png]');
+ await snap('frames');await checkMono();
+ await click('#frameBorderAt [data-value=canvas]');
+ assert.equal(await p.locator('#frameBorderAt [data-value=canvas]').getAttribute('aria-pressed'),'true');
+ await key('ArrowRight');assert.equal(await txt('#framePosition'),'2 / 6');
+ await key('Delete');await key('1');await key('Control+z');
+ assert.equal(await count('#frameStrip button'),6);
+ await click('#frameBackground [data-value=black]');
+ assert.equal(await p.locator('#frameStroke').isHidden(),true);
+ await click('#frameSize [data-value="4096"]');
+ assert.equal(await txt('#frameDimensions'),'4096 × 4096 px');
+ await click('#frameReset');
+ assert.equal(await txt('#frameBorderText'),'无');
+ await click('#frameRemove');assert.equal(await count('#frameStrip button'),5);
+ await click('#frameOne');assert.equal(await txt('#frameStatusTitle'),'已模拟导出 1 张');await click('#frameFinish');
+ await click('#frameExport');assert.equal(await txt('#frameStatusTitle'),'已模拟导出 5 张');await click('#frameFinish');
+ for(const [width,height] of [[1440,930],[1061,720],[821,580],[700,500],[560,462],[390,812],[320,600]]){
+   await p.setViewportSize({width,height});
+   await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+   assert.ok(await p.evaluate(()=>{
+     const paper=document.querySelector('.framePaper').getBoundingClientRect();
+     return paper.width>110&&Math.abs(paper.width-paper.height)<1&&
+       ['#framePage','.frameHead','#frameSources','.framePanel','#frameExport','#frameBack'].every(s=>{
+         const el=document.querySelector(s),r=el.getBoundingClientRect();
+         return r.width>0&&r.left>=0&&r.right<=innerWidth+1&&el.scrollWidth<=el.clientWidth+1;
+       });
+   }), '方形画布和控件适配 '+width);
+   if(width===560||width===390)await snap('frames-'+width);
+   if(width===320||width===560){
+     await click('#frameLibrary');
+     assert.ok(await p.locator('#framePicker').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'相框选择器宽度 '+width);
+     await click('#frameCancel');
+   }
+ }
+ await p.setViewportSize({width:1440,height:930});
+ await key('Escape');
+ assert.equal(await p.locator('#bigView').isVisible(),true);
+ assert.equal(await count('#strip .selected'),2,'保留选片状态');
+ await click('#frameEntry');
+ assert.equal(await count('#frameStrip button'),5);
+ await click('#frameClear');assert.equal(await count('#frameStrip button'),0);
+ assert.ok(await p.locator('#frameExport').isDisabled());
+ await click('#frameBack');
+ await key('Escape');await key('Escape');
+ assert.equal(await count('.tile'),24);
  await choose(0);await choose(2,['Control']);assert.equal(await count('.tile.selected'),2);
  assert.equal(await count('#rating .lit'),0);
  await click('#rating [data-rate="4"]');assert.equal(await count('.selected .mini .on'),8);
@@ -284,6 +360,6 @@ try{
  await p.goto(url,{waitUntil:'load'});
  assert.equal(await count('.tile'),24);assert.equal(await p.locator('#tiles img').evaluateAll(img=>img.filter(im=>im.naturalWidth>0).length),24);
  await p.setViewportSize({width:1250,height:790});await snap('offline');await checkMono();
- assert.deepEqual(err,[]);console.log('PASS monochrome controls, offline, filter, advance, undo, scoring, import, recycle bin, responsive');
+ assert.deepEqual(err,[]);console.log('PASS monochrome controls, offline, filter, advance, undo, scoring, import, recycle bin, square frame, responsive');
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

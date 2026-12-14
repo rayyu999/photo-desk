@@ -7,6 +7,8 @@ namespace PhotoDesk;
 internal sealed class Assets
 {
     readonly Catalog catalog;
+    // File-picker inputs are session-only. Never save them in the gallery cache.
+    internal Dictionary<string, Photo> FrameSources { get; } = [];
     readonly PreviewCache disk;
     readonly Func<Photo, int, byte[]> decode;
     internal Task PendingRemovals { get; private set; } = Task.CompletedTask;
@@ -37,7 +39,7 @@ internal sealed class Assets
         if (embedded.TryGetValue(name, out var saved)) return saved;
         string mime = name switch
         {
-            "index.html" => "text/html", "desktop.js" or "selection.js" or "thumbnail-size.js" => "text/javascript", "desk.css" or "desktop.css" => "text/css",
+            "index.html" => "text/html", "desktop.js" or "selection.js" or "thumbnail-size.js" or "frames.js" => "text/javascript", "desk.css" or "desktop.css" => "text/css",
             _ => throw new FileNotFoundException()
         };
         using var stream = typeof(Assets).Assembly.GetManifestResourceStream(name)!;
@@ -130,9 +132,23 @@ internal sealed class Assets
             byte[] bytes;
             if (parts.Length == 3 && parts[0] is "thumb" or "large")
             {
-                // Offline rows still ask for a preview so a local cache can answer.
-                var photo = catalog.RequirePreview(new Ticket(parts[1], parts[2]));
-                bytes = await Preview(photo, parts[0] == "thumb" ? 512 : 3072, ct);
+                if (FrameSources.TryGetValue(parts[1], out var photo))
+                {
+                    if (photo.Version != parts[2]) throw new FileNotFoundException();
+                    var gate = parts[0] == "thumb" ? thumbs : full;
+                    await gate.WaitAsync(ct);
+                    try
+                    {
+                        if (!FrameSources.ContainsKey(photo.Id)) throw new FileNotFoundException();
+                        bytes = await Task.Run(() => decode(photo, parts[0] == "thumb" ? 192 : 1536), ct);
+                    }
+                    finally { gate.Release(); }
+                }
+                else
+                {
+                    photo = catalog.RequirePreview(new Ticket(parts[1], parts[2]));
+                    bytes = await Preview(photo, parts[0] == "thumb" ? 512 : 3072, ct);
+                }
                 mime = Path.GetExtension(photo.Path).Equals(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
             }
             else (mime, bytes) = Static(url == "" ? "index.html" : url);

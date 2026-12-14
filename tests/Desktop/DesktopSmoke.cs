@@ -46,7 +46,13 @@ internal static class DesktopSmoke
             }
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             // Keep the regression window off screen so it never steals focus from the user.
-            var window = new DeskWindow(home, () => photos)
+            var direct = Directory.CreateDirectory(Path.Combine(testDir,"临时选图")).FullName;
+            var output = Directory.CreateDirectory(Path.Combine(testDir,"output")).FullName;
+            var external = new[]{ Path.Combine(direct,"海岸 & 山野.jpg"), Path.Combine(direct,"DSC_8426.JPG") };
+            File.Copy(files[8], external[0]); File.Copy(files[5], external[1]);
+            int folderChoices = 0;
+            var framePickers = new FramePickers(home, () => external, () => ++folderChoices==1 ? null : output);
+            var window = new DeskWindow(home, () => photos, framePickers)
             {
                 ShowActivated = false, ShowInTaskbar = false,
                 WindowStartupLocation = WindowStartupLocation.Manual, Left = -2400, Top = -2000
@@ -59,6 +65,8 @@ internal static class DesktopSmoke
                     var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     window.Browser.Environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
                     var (rated, lastEdit) = await Exercise(window, photos, hashes);
+                    if (Hash(external[0]) != Hash(files[8]) || Hash(external[1]) != Hash(files[5]))
+                        throw new Exception("Private frame input changed");
                     var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     window.Closed += (_, _) => closed.TrySetResult();
                     window.Close();
@@ -308,6 +316,69 @@ internal static class DesktopSmoke
         await Eval("hit('[data-rate=\"4\"]')");
         await Wait("document.querySelectorAll('.tile[data-stars=\"4\"]').length===2 && q('#advance').hidden");
         await Refresh();
+        // Framing keeps the current gallery selection and has a private, mixed-source queue.
+        await Eval("key(' ');hit('#frameEntry');key('Delete');key('1');key('z',true);hit('#frameLibrary')");
+        await Wait("!q('#framePage').hidden && q('#galleryPage').hidden && q('#framePicker').open && document.querySelectorAll('#frameGrid button').length===120");
+        await Eval("q('#frameRating').value='4';q('#frameRating').dispatchEvent(new Event('change'));hit('#frameSelectAll')");
+        await Wait("q('#frameConfirm').textContent==='添加 3 张' && document.querySelectorAll('#frameGrid button').length===3");
+        await Eval("hit('#frameConfirm')");
+        await Wait("!q('#framePicker').open && !q('#frameCanvas').hidden && document.querySelectorAll('#frameStrip button').length===3");
+        await Eval("hit('#frameFiles')");
+        await Wait("!q('#frameStatus').open && !q('#frameCanvas').hidden && document.querySelectorAll('#frameStrip button').length===5 && q('#frameName').textContent==='海岸 & 山野.jpg'");
+        await Eval("""
+            for(const [id,value] of [['frameBorder',14],['frameMargin',8]]){
+              const slider=q('#'+id);slider.value=value;slider.dispatchEvent(new Event('input'));
+            }
+            hit('#frameFormat [data-value=png]');
+            """);
+        await Wait("q('#frameMarginText').textContent==='8% · 164 px' && q('#frameBorderText').textContent==='14 px' && Array.from(document.querySelectorAll('#frameStrip img')).every(i=>i.naturalWidth>0)");
+        await Shot("frames");
+        var frameOutput = Path.Combine(Path.GetDirectoryName(photos)!, "output");
+        await Eval("hit('#frameExport')");
+        await Wait("!q('#frameStatus').open && !q('#framePage').hidden");
+        if (Directory.GetFiles(frameOutput).Length != 0) throw new Exception("Picker cancellation wrote files");
+        await Eval("hit('#frameExport')");
+        await Wait("q('#frameStatus').open && q('#frameStatusTitle').textContent==='已导出 5 张'");
+        var outputs = Directory.GetFiles(frameOutput);
+        if (outputs.Length != 5 || !outputs.Any(p=>p.EndsWith("DSC_8426-相框 (2).png")) || !outputs.Any(p=>p.EndsWith("DSC_8420-相框.png")))
+            throw new Exception("Unexpected frame names");
+        foreach (var file in outputs)
+        {
+            using var stream = LocalFile.Open(file, out var stamp);
+            if (Imaging.ReadInfo(stream, stamp) is not { Width: 2048, Height: 2048 })
+                throw new Exception("Incorrect square frame dimensions");
+        }
+        await Eval("hit('#frameFinish');hit('#frameOne')");
+        await Wait("q('#frameStatusTitle').textContent==='已导出 1 张' && q('#frameDetails').textContent.endsWith('海岸 & 山野-相框 (2).png')");
+        // A cancelled batch retains the completed file but no unfinished output.
+        await Eval("""
+            hit('#frameFinish');
+            chrome.webview.addEventListener('message',function onProgress(e){
+              if(e.data.type!=='frameProgress')return;
+              chrome.webview.removeEventListener('message',onProgress);
+              hit('#frameFinish');
+            });
+            hit('#frameExport');
+            """);
+        await Wait("q('#frameStatusTitle').textContent.includes('已停止') && q('#frameFinish').textContent==='完成'");
+        var afterStop = Directory.GetFiles(frameOutput);
+        if (afterStop.Length <= 6 || afterStop.Length >= 11 || afterStop.Any(f=>!f.EndsWith(".png")))
+            throw new Exception("Stopped frame export lost completed photos or left a partial file");
+        // A missing direct pick must be reported without blocking the other four.
+        var missingInput = Path.Combine(Path.GetDirectoryName(photos)!, "临时选图", "海岸 & 山野.jpg");
+        File.Move(missingInput, missingInput + ".away");
+        try
+        {
+            await Eval("hit('#frameFinish');hit('#frameFormat [data-value=jpg]');hit('#frameExport')");
+            await Wait("q('#frameStatusTitle').textContent==='已导出 4 张，跳过 1 项' && q('#frameIssues').textContent.includes('海岸 & 山野.jpg')");
+            if (Directory.GetFiles(frameOutput, "*.jpg").Length != 4)
+                throw new Exception("Partial frame export produced the wrong number of files");
+        }
+        finally { File.Move(missingInput + ".away", missingInput); }
+        await Eval("hit('#frameFinish');key('Escape')");
+        await Wait("q('#framePage').hidden && !q('#bigView').hidden && q('#selectionCount').textContent==='已选 2 张' && q('#amount').textContent==='120 张' && q('[data-view=bin] .qty').textContent==='0'");
+        await Eval("hit('#frameEntry');hit('#frameRemove');hit('#frameClear');hit('#frameBack');hit('#showGrid')");
+        await Wait("q('#frameExport').disabled && document.querySelectorAll('.tile.selected').length===2 && document.querySelectorAll('.tile[data-stars=\"4\"]').length===2");
         if (await Eval("return CSS.supports('appearance:base-select')") == "true")
         {
             // Use actual pointer input inside the off-screen WebView so its popup and

@@ -86,16 +86,18 @@ internal sealed class DeskWindow : Window
     readonly string home;
     readonly Catalog catalog;
     readonly Func<string?> picker;
+    readonly FramePickers framePickers;
     readonly WebView2 web = new();
     readonly Assets assets;
     readonly CancellationTokenSource lifetime = new();
     Session? session;
     internal CoreWebView2 Browser => web.CoreWebView2;
 
-    internal DeskWindow(string home, Func<string?>? picker = null)
+    internal DeskWindow(string home, Func<string?>? picker = null, FramePickers? frames = null)
     {
         this.home = home;
-        this.picker = picker ?? PickFolder;
+        this.picker = picker ?? (() => PickFolder("选择照片目录"));
+        framePickers = frames ?? new FramePickers(home, PickFrameFiles, () => PickFolder("选择相框导出文件夹"));
         catalog = new Catalog(home);
         assets = new Assets(catalog, new PreviewCache(home, liveIds: catalog.Photos.Keys.ToHashSet()));
         Title = "Photo Desk  ·  选片台";
@@ -127,9 +129,19 @@ internal sealed class DeskWindow : Window
         Closed += (_, _) => { web.Dispose(); catalog.Dispose(); };
     }
 
-    string? PickFolder()
+    string[] PickFrameFiles()
     {
-        var dialog = new OpenFolderDialog { Title = "选择照片目录", Multiselect = false };
+        var dialog = new OpenFileDialog
+        {
+            Title = "添加图片到相框", Multiselect = true,
+            Filter = "图片和相机 RAW|*.jpg;*.jpeg;*.png;*.raf;*.arw;*.nef;*.nrw;*.cr2;*.cr3;*.dng;*.orf;*.rw2;*.pef"
+        };
+        return dialog.ShowDialog(this) == true ? dialog.FileNames : [];
+    }
+
+    string? PickFolder(string title)
+    {
+        var dialog = new OpenFolderDialog { Title = title, Multiselect = false };
         return dialog.ShowDialog(this) == true ? Path.TrimEndingDirectorySeparator(dialog.FolderName) : null;
     }
 
@@ -156,7 +168,7 @@ internal sealed class DeskWindow : Window
         core.DownloadStarting += (_, e) => e.Cancel = true;
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += (_, e) => assets.Handle(env, e, lifetime.Token);
-        session = new Session(catalog, Dispatcher, picker, core.PostWebMessageAsJson, lifetime.Token, assets);
+        session = new Session(catalog, Dispatcher, picker, core.PostWebMessageAsJson, lifetime.Token, assets, framePickers);
         core.WebMessageReceived += async (_, e) =>
         {
             if (e.Source == Assets.Origin) await session.Receive(e.WebMessageAsJson);

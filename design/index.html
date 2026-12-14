@@ -29,6 +29,8 @@
 <symbol id="sidebar" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M9 4v16"/></symbol>
 <symbol id="restore" viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M4 11h10q7 0 7 7"/></symbol>
 <symbol id="unrated" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.8" stroke-dasharray="3 3.14"/><circle cx="12" cy="12" r="1.2"/></symbol>
+<symbol id="frameIcon" viewBox="0 0 24 24"><rect x="2.5" y="2.5" width="19" height="19" rx="2.5"/><path d="M6.5 7.5h11v9h-11z"/></symbol>
+<symbol id="saveImage" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
 </defs></svg>
 <div id="layout">
 <button id="veil" aria-label="收起侧栏"></button>
@@ -54,6 +56,7 @@
     </details>
   </nav>
   <div class="asidefoot">
+    <button id="frameEntry" title="相框导出"><svg class="ico"><use href="#frameIcon"/></svg>相框导出<span id="frameCount"></span></button>
     <button id="keys"><svg class="ico"><use href="#key"/></svg>快捷键<kbd>?</kbd></button>
     <div class="libraryStatus">
       <img id="libraryCover" alt="" width="30" height="30">
@@ -62,7 +65,7 @@
     </div>
   </div>
 </aside>
-<main>
+<main id="galleryPage">
   <header>
     <div class="heading">
       <button id="menu" class="iconbtn" aria-controls="sidebarPanel" title="展开侧栏" aria-label="展开侧栏"><svg class="ico"><use href="#sidebar"/></svg></button>
@@ -133,11 +136,103 @@
     </div>
   </footer>
 </main>
+<section id="framePage" aria-labelledby="frameTitle" hidden>
+  <div class="frameHead">
+    <button id="frameMenu" class="iconbtn" title="展开侧栏" aria-label="展开侧栏"><svg class="ico"><use href="#sidebar"/></svg></button>
+    <h1 id="frameTitle">相框导出</h1>
+    <button id="frameBack" title="返回选片 · Esc"><svg class="ico reverse"><use href="#next"/></svg>返回选片</button>
+    <div id="frameSources">
+      <button class="secondary" id="frameLibrary"><svg class="ico"><use href="#library"/></svg>从图库选择</button>
+      <button class="secondary" id="frameFiles" title="单独选择文件，不加入图库 · Ctrl + I"><svg class="ico"><use href="#addAlbum"/></svg>添加图片</button>
+    </div>
+  </div>
+  <div class="frameDesk">
+    <div class="frameLeft">
+      <div id="frameStage">
+        <div class="framePaper">
+          <canvas id="frameCanvas" aria-label="正方形相框预览" hidden></canvas>
+          <div id="frameEmpty">
+            <svg class="ico"><use href="#frameIcon"/></svg>
+            <strong>添加图片开始预览</strong>
+            <span>从图库选择，或单独添加图片</span>
+            <small>单独添加的图片不会加入图库</small>
+          </div>
+          <span id="frameLoad" role="status" hidden></span>
+        </div>
+      </div>
+      <div id="frameQueue" hidden>
+        <div class="frameCaption">
+          <span id="framePosition"></span><b id="frameName"></b>
+          <button id="frameRemove" title="只从相框列表移除，不删除文件">移除当前</button>
+          <button id="frameClear" title="只清空相框列表，不删除文件">清空列表</button>
+        </div>
+        <div id="frameStrip" aria-label="待导出图片"></div>
+      </div>
+    </div>
+    <div class="framePanel">
+      <div class="framePanelTitle"><h2>画布设置</h2><button id="frameReset"><svg class="ico"><use href="#reset"/></svg>恢复默认</button></div>
+      <div class="frameSection">
+        <div class="frameLine"><label>正方形尺寸</label><output id="frameDimensions"></output></div>
+        <div class="segments" id="frameSize" role="group" aria-label="画布边长（像素）">
+          <button data-value="1080">1080</button><button data-value="2048">2048</button><button data-value="4096">4096</button>
+        </div>
+        <div class="frameLine"><label for="frameMargin">边距</label><output for="frameMargin" id="frameMarginText"></output></div>
+        <input type="range" min="0" max="25" value="6" id="frameMargin">
+        <div class="frameLine"><label>画布底色</label>
+          <div class="segments" id="frameBackground" role="group" aria-label="画布底色">
+            <button data-value="white"><i></i>白色</button><button data-value="black"><i></i>黑色</button>
+          </div>
+        </div>
+        <div id="frameStroke">
+          <div class="frameLine"><label for="frameBorder">黑边粗细</label><output for="frameBorder" id="frameBorderText"></output></div>
+          <input type="range" min="0" max="80" value="0" id="frameBorder">
+          <div class="segments" id="frameBorderAt" role="group" aria-label="黑边位置">
+            <button data-value="photo">沿照片边缘</button><button data-value="canvas">沿画布边缘</button>
+          </div>
+        </div>
+      </div>
+      <div class="frameSection frameOutput">
+        <div class="frameLine"><label>导出格式</label>
+          <div class="segments" id="frameFormat" role="group" aria-label="导出格式">
+            <button data-value="jpg">JPEG</button><button data-value="png">PNG</button>
+          </div>
+        </div>
+        <p id="frameNote">等比居中，不裁切。导出时选择文件夹，重名自动编号，不覆盖原图。</p>
+        <p id="frameRaw" hidden>RAW 使用相机内嵌预览或系统解码结果。</p>
+        <div class="frameActions">
+          <button class="secondary" id="frameOne" hidden>仅当前</button>
+          <button class="primary" id="frameExport" disabled><svg class="ico"><use href="#saveImage"/></svg><span>导出图片</span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
 </div>
+<dialog id="framePicker" aria-labelledby="framePickerTitle">
+  <h3 id="framePickerTitle">从图库选择<button class="iconbtn" aria-label="关闭" id="frameDismiss"><svg class="ico"><use href="#close"/></svg></button></h3>
+  <div class="frameSearch">
+    <input type="search" id="frameQuery" placeholder="搜索文件名或目录" aria-label="搜索文件名或目录" autofocus>
+    <label class="picker"><svg class="ico"><use href="#filter"/></svg><select id="frameRating" aria-label="筛选图库评分"></select><svg class="ico drop"><use href="#down"/></svg></label>
+  </div>
+  <div id="frameGrid" role="group" aria-label="图库照片"></div>
+  <div class="dialogActions">
+    <button id="frameSelectAll">全选当前结果</button>
+    <button id="frameCancel" class="secondary">取消</button>
+    <button id="frameConfirm" class="primary" disabled>添加所选</button>
+  </div>
+</dialog>
+<dialog id="frameStatus" aria-labelledby="frameStatusTitle">
+  <h3 id="frameStatusTitle"></h3><p id="frameDetails"></p>
+  <progress id="frameProgress"></progress>
+  <div id="frameIssues" hidden></div>
+  <div class="dialogActions"><button class="secondary" id="frameFinish"></button></div>
+</dialog>
+
 <dialog id="modal" aria-labelledby="dialogTitle"></dialog>
 <div id="toast" role="status" hidden></div>
 <script src="thumbnail-size.js"></script>
 <script src="selection.js"></script>
+<script src="frames.js"></script>
 <script src="desk.js"></script>
 </body>
 </html>
