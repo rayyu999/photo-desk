@@ -1,21 +1,28 @@
 # Photo Desk Android 试用版
 
-**[下载 v0.4.0 APK](https://github.com/rayyu999/photo-desk/releases/download/android-v0.4.0/PhotoDesk-Android.apk)**　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/android-v0.4.0)
+**[下载 v0.5.0 APK](https://github.com/rayyu999/photo-desk/releases/download/android-v0.5.0/PhotoDesk-Android.apk)**　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/android-v0.5.0)
 
 支持 Android 8.0（API 26）及以上，需启用较新的 Android System WebView（建议 83 或更新）。APK 使用系统组件和 Java 字节码，不区分 ARM 与 x86。图库、星级和回收记录只保存在当前设备，和 Windows 版各自独立。
 
-在手机上打开下载的 APK，按系统提示安装。已安装 GitHub 发布的旧版（包括 v0.3.0）或同签名的 v0.2.1 试用包可直接覆盖升级。若已安装签名不同的本地测试包，切换到发布包前请先恢复回收站里的照片，并记录需要保留的评分。卸载测试包会清除本机图库索引、评分和回收记录。
+在手机上打开下载的 APK，按系统提示安装。已安装 GitHub 发布的旧版（包括 v0.4.0）或同签名的 v0.2.1 试用包可直接覆盖升级。若已安装签名不同的本地测试包，切换到发布包前请先恢复回收站里的照片，并记录需要保留的评分。卸载测试包会清除本机图库索引、评分和回收记录。
 
 <p>
-  <img src="../docs/screenshots/android-grid.png" width="255" alt="Android 双列网格和星级评分">
-  <img src="../docs/screenshots/android-lightbox.png" width="255" alt="Android 大图与胶片条">
+  <img src="../docs/screenshots/android-home.png" width="230" alt="Android 首页与功能入口">
+  <img src="../docs/screenshots/android-grid.png" width="230" alt="Android 双列网格和星级评分">
+  <img src="../docs/screenshots/android-lightbox.png" width="230" alt="Android 大图与胶片条">
 </p>
 
-截图来自 Android 11 模拟器。使用[项目样片](../design/credits.md)和合成的 RAF 文件。
+首页截图来自 Chrome 模拟触屏测试，网格和大图截图来自 Android 11 模拟器。使用[项目样片](../design/credits.md)和合成的 RAF 文件。
+
+## 首页
+
+启动后先显示首页。点「选片」进入图库，点「相框导出」可直接添加图片。首页还可打开系统相册、导入目录、进入回收站，右上角是设置。照片条只显示图库可读取的缩略图。
+
+进入工作区后，从侧栏左上角点「首页」，或在网格按系统返回键，即可回到首页。同一次使用中，再次点「选片」会保留筛选条件和浏览位置。相框页从首页打开就返回首页，从选片台打开就返回选片台。筛选面板内的调整立即生效，点面板外、点「完成」或按返回键均可收起。
 
 ## 系统相册
 
-- 侧栏「文件夹」下始终有「系统相册」。新装后可点「授权系统相册」，也可直接「导入目录」。已导入目录的用户升级后，未授权相册时仍会先看到原来的图库。应用启动时不会主动弹出权限请求。
+- 侧栏「文件夹」下始终有「系统相册」。新装后可点「授权系统相册」，也可直接「导入目录」。已导入的目录无需授权系统相册即可浏览。应用启动时不会主动弹出权限请求。
 - 相册显示 Android 已收录且允许此应用读取的本机图片。Android 14 及以上可只授权部分照片，随后点「选择更多照片」调整范围。系统不再弹出授权请求时可点「去设置」。从系统设置返回后应用会重新读取可见范围。新拍的照片可通过侧栏刷新。
 - 相册照片可浏览、评分、筛选和导出。要移入软件回收站，请先通过「导入目录」单独授权照片所在文件夹，再选择照片执行回收。只给相册读取权限不会移动或删除原图。
 - 在 Android 标准本地存储上，同一照片通过相册和原目录进入时合并显示，沿用已有评分。第三方文件提供程序的标识可能不同。未被系统收录的 RAW 等文件仍可通过「导入目录」读取。
@@ -52,7 +59,7 @@ JPEG 质量可调 60–100，原图档默认 100，固定档默认 95。JPEG 会
 ## 验证
 
 - `ANDROID_SERIAL=emulator-5554 android/tests/run.sh` 仅用于隔离的测试模拟器。独立测试包使用私有目录中的 JPEG、合成 RAF 和损坏文件，检查扫描、缩略图、SQLite 重启、移动与撤销、重名恢复、相框像素和清空保护。Android 10 及以上还会授权测试包读取模拟器的媒体库，在 Pictures/PhotoDeskTests 中创建临时样片，验证相册索引、评分、导出和回收限制，最后清理样片。
-- 安装 Playwright 与 Chrome 后执行下列命令，验证 APK 内实际打包的网页资源。测试使用模拟消息通道和项目样片，覆盖 320–720 像素窗口、系统相册授权状态、撤权、滑动、长按、筛选、取消回收、设置及相框队列。
+- 安装 Playwright 与 Chrome 后执行下列命令，验证 APK 内实际打包的网页资源。测试使用模拟消息通道和项目样片，覆盖 320–915 像素宽的窗口、首页与侧栏导航、系统相册授权与撤权、滑动、长按、筛选、取消回收、设置及相框队列。
 
 ```bash
 out=$(mktemp -d)

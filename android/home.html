@@ -1,0 +1,53 @@
+<section id="homePage" aria-labelledby="homeTitle">
+  <div class="homeContent">
+    <div class="homeBrand">
+      <h1 id="homeTitle" tabindex="-1">Photo Desk</h1>
+      <button id="homeSettings" class="iconbtn" aria-label="设置" aria-haspopup="dialog"><svg class="ico"><use href="#gear"/></svg></button>
+    </div>
+    <div class="homeShowcase">
+      <template id="homeSlide">
+        <span>
+          <svg viewBox="0 0 340 180" preserveAspectRatio="xMidYMax slice" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round">
+            <path stroke="#a8a8a8" stroke-width="1.2" d="M40 52h46M150 38h64M250 56h46"/>
+            <circle cx="243" cy="116" r="7" fill="white"/>
+            <path fill="white" stroke="none" d="M0 138 40 122 96 134 152 108 190 126 216 136 262 128 300 142 340 134V180H0Z"/>
+            <path d="M0 138 40 122 96 134 152 108 190 126 216 136 262 128 300 142 340 134"/>
+            <path stroke-width="1.1" d="M157 119l4 5 4-4 4 4"/>
+            <path fill="#d9d9d9" stroke="none" d="M0 158 52 148 104 160 158 150 206 162 258 152 306 164 340 156V180H0Z"/>
+            <path d="M0 158 52 148 104 160 158 150 206 162 258 152 306 164 340 156"/>
+          </svg>
+          <img alt="" hidden>
+        </span>
+      </template>
+      <div id="homeReel" aria-hidden="true"></div>
+      <div id="homeIntro" hidden>
+        <h2>开始选片</h2>
+        <p>授权系统相册，或导入一个照片目录。评分保存在本机，照片留在原处。</p>
+      </div>
+    </div>
+    <div class="homeActions">
+      <button id="homeGallery" class="homeCard" disabled>
+        <svg class="ico"><use href="#grid"/></svg>
+        <span>选片<small id="homeSummary">正在读取图库…</small></span>
+        <svg class="ico"><use href="#next"/></svg>
+      </button>
+      <button id="homeFrames" class="homeCard">
+        <svg class="ico"><use href="#frameIcon"/></svg>
+        <span>相框导出<small id="homeQueue">给照片加边框，导出方形图片</small></span>
+        <svg class="ico"><use href="#next"/></svg>
+      </button>
+      <button id="homeAlbum" class="homeRow" hidden>
+        <svg class="ico"><use href="#photo"/></svg>
+        <span>系统相册</span><small></small><svg class="ico"><use href="#next"/></svg>
+      </button>
+      <button id="homeImport" class="homeRow" disabled>
+        <svg class="ico"><use href="#addAlbum"/></svg>
+        <span>导入目录</span><small></small><svg class="ico"><use href="#next"/></svg>
+      </button>
+      <button id="homeBin" class="homeRow" hidden>
+        <svg class="ico"><use href="#bin"/></svg>
+        <span>回收站</span><small></small><svg class="ico"><use href="#next"/></svg>
+      </button>
+    </div>
+  </div>
+</section>

@@ -4,7 +4,7 @@ Photo Desk 是一款支持 Windows 和 Android 的本地选片工具。直接浏
 
 **[下载 Windows x64 版](https://github.com/rayyu999/photo-desk/releases/latest)**　·　[直接下载免安装版](https://github.com/rayyu999/photo-desk/releases/latest/download/PhotoDesk.exe)　·　[安装与更新](#安装与更新)　·　[相框导出](#相框导出)　·　[评分筛选与多选](#评分筛选与多选)　·　[RAW 选片](#raw-选片)　·　[构建与验证](#构建与验证)
 
-**[下载 Android v0.4.0 试用版 APK](https://github.com/rayyu999/photo-desk/releases/download/android-v0.4.0/PhotoDesk-Android.apk)**　·　[安卓安装与使用说明](android/README.md)　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/android-v0.4.0)
+**[下载 Android v0.5.0 试用版 APK](https://github.com/rayyu999/photo-desk/releases/download/android-v0.5.0/PhotoDesk-Android.apk)**　·　[安卓安装与使用说明](android/README.md)　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/android-v0.5.0)
 
 ![Photo Desk 网格视图，左侧按文件夹和评分分类，右侧四列缩略图显示文件名和星级](docs/screenshots/grid.webp)
 

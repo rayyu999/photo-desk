@@ -10,6 +10,7 @@ trap 'rm -rf "$out"' EXIT
 mkdir -p "$out"/{assets,classes,dex} ../dist
 cp ../design/{desk.css,selection.js,thumbnail-size.js,frames.js,settings.js} ../app/ui/desktop.{css,js} web/* "$out/assets/"
 sed -e 's/选片台设计稿/选片台/' \
+    -e '/^<body>$/r home.html' \
     -e 's|</head>|<link rel="stylesheet" href="desktop.css"><link rel="stylesheet" href="touch.css"></head>|' \
     -e 's|<script src="thumbnail-size.js">|<script src="bridge.js"></script><script src="thumbnail-size.js">|' \
     -e 's|<script src="desk.js"></script>|<script src="touch.js"></script><script src="desktop.js"></script>|' \

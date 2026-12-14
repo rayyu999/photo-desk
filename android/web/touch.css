@@ -3,6 +3,95 @@
 body{-webkit-tap-highlight-color:transparent;-webkit-user-select:none;overscroll-behavior:none}
 button,.tile{touch-action:manipulation}
 button:focus{outline:none}
+/* 首页和工作区共用系统安全区，只有工作区显示侧栏。 */
+#homePage{height:100%;overflow:auto;overscroll-behavior:contain}
+#homePage:not([hidden])~#layout{display:none}
+.homeContent{max-width:552px;margin:0 auto;padding:12px 16px 24px}
+.homeBrand,#homeTitle,#homeEntry{display:flex;align-items:center;gap:10px}
+.homeBrand{height:56px;justify-content:space-between;margin-bottom:14px}
+#homeTitle{font-size:19px;letter-spacing:-.4px;outline:none}
+#homeTitle .brandmark{width:28px;height:28px}
+#homeSettings{margin-right:-8px;color:var(--text)}
+#homeSettings .ico{width:22px;height:22px}
+#homeEntry{height:44px;font-size:15px;font-weight:500;padding-right:12px}
+#homeReel{--cols:5;--gap:6px;display:grid;grid-template-columns:repeat(var(--cols),1fr);gap:var(--gap);height:clamp(88px,26vw,132px)}
+#homeReel span{position:relative;overflow:hidden;background:var(--stage);border-radius:10px}
+#homeReel span:nth-child(n+6){display:none}
+/* 每格裁出同一幅山景的一段，照片加载后覆盖线稿。 */
+#homeReel svg{position:absolute;top:0;left:calc(var(--col,0) * (-100% - var(--gap)));
+  width:calc(var(--cols) * (100% + var(--gap)) - var(--gap));height:100%}
+#homeReel svg *{vector-effect:non-scaling-stroke}
+#homeReel span:nth-child(2){--col:1}
+#homeReel span:nth-child(3){--col:2}
+#homeReel span:nth-child(4){--col:3}
+#homeReel span:nth-child(5){--col:4}
+#homeReel img{position:absolute;top:0;left:0;width:100%;height:100%}
+#homeIntro h2{font-size:22px;font-weight:650;margin:24px 0 6px}
+#homeIntro p{margin:0;line-height:1.7;color:var(--faint)}
+.homeActions{display:flex;flex-direction:column;margin-top:24px}
+.homeActions button{width:100%;justify-content:flex-start;text-align:left}
+.homeActions small{font-size:13px;font-weight:400;color:var(--faint)}
+.homeActions .ico:last-child{width:17px;height:17px;color:var(--muted-icon)}
+.homeActions .homeCard{background:var(--surface);border:1px solid var(--line);border-radius:14px;gap:14px;
+  padding:14px 16px;min-height:76px;font-size:17px;font-weight:600}
+.homeCard .ico:first-child{height:24px;width:24px}
+.homeCard span{flex:1;min-width:0}
+.homeCard small{display:block;margin-top:3px;white-space:normal;line-height:1.5}
+#homeFrames{margin:12px 0 20px}
+#homeGallery,.welcome #homeAlbum{background:var(--accent);color:white;border-color:var(--accent)}
+#homeGallery small,#homeGallery .ico:last-child{color:#ccc}
+.homeActions .homeRow{min-height:54px;border-top:1px solid var(--line);gap:10px;padding:0 4px;font-size:15px;font-weight:500;border-radius:0}
+.homeRow small{margin-left:auto}
+.welcome #homeAlbum,.welcome #homeImport{order:-1;justify-content:center;border-radius:10px;font-weight:600;min-height:48px}
+.welcome #homeImport{margin:10px 0 12px;background:var(--surface);border:1px solid var(--border)}
+.welcome .homeRow:not(#homeBin) small,.welcome .homeRow:not(#homeBin) .ico:last-child{display:none}
+.homeActions button:active,.welcome #homeImport:active{background:var(--active-bg)}
+#homeGallery:active,.welcome #homeAlbum:active{background:var(--pressed)}
+@media(max-width:379px){
+  .homeContent{padding:8px 14px 16px}
+  #homeReel{--cols:4}
+  #homeReel span:nth-child(5){display:none}
+}
+@media(min-width:600px) and (orientation:landscape), (min-width:840px){
+  .homeContent{display:grid;max-width:820px;grid-template-columns:1fr 1fr;column-gap:24px;padding:8px 24px 20px}
+  .homeBrand{grid-column:1/-1}
+  #homeReel{--cols:3;grid-template-rows:1fr 1fr;height:clamp(170px,48vh,320px)}
+  #homePage:not(.welcome) #homeReel{height:100%}
+  #homeReel span:nth-child(4){--col:0}
+  #homeReel span:nth-child(5){--col:1}
+  #homeReel span:nth-child(6){--col:2;display:block}
+  #homeReel svg{height:calc(200% + var(--gap))}
+  #homeReel span:nth-child(n+4) svg{top:calc(-100% - var(--gap))}
+  .homeActions{margin-top:0}
+  #homeIntro h2{margin-top:14px}
+}
+@media(min-width:600px) and (max-height:430px){
+  .homeContent{padding:4px 20px 8px}
+  .homeBrand{height:44px;margin-bottom:8px}
+  .homeActions .homeCard{min-height:62px;padding:7px 14px}
+  #homeFrames{margin:8px 0 10px}
+  .homeActions .homeRow{min-height:46px}
+  #homeIntro h2{margin:10px 0 2px;font-size:19px}
+  #homeIntro p{font-size:13px;line-height:1.5}
+}
+@media(min-width:600px) and (max-height:349px){
+  #homePage:not(.welcome) .homeActions{
+    display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;grid-template-rows:minmax(116px,1fr) 72px;
+    min-height:calc(100vh - 68px);
+  }
+  #homePage:not(.welcome) .homeActions button{
+    grid-column:span 3;flex-direction:column;align-items:flex-start;justify-content:center;
+    gap:6px;margin:0;padding:10px 12px;
+  }
+  #homePage:not(.welcome) .homeCard span{flex:none;width:100%}
+  .homeCard small{text-wrap:balance}
+  #homePage:not(.welcome) .homeActions .homeRow{
+    grid-column:span 2;position:relative;padding:8px;border:1px solid var(--line);
+    border-radius:10px;font-size:14px;
+  }
+  #homePage:not(.welcome) .homeActions .ico:last-child,.homeRow:not(#homeBin) small{display:none}
+  #homePage:not(.welcome) #homeBin small{position:absolute;top:6px;right:8px;font-size:11px}
+}
 kbd,#fileInfo,#selectionInfo,#left,#hint,.views,.arrow,#rating::before,.picking #title,.picking #amount{display:none}
 header{min-height:56px;flex-wrap:nowrap;gap:0}
 .heading{height:56px;gap:5px}
@@ -65,6 +154,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none}
   #purge,#forget,#mark.restore{font-size:12px;padding:0 7px}
 }
 @supports not (inset:0){
+  #homeTitle .brandmark,#homeEntry .brandmark,.homeActions .ico:first-child{margin-right:10px}
+  .homeActions .ico:last-child{margin-left:10px}
   .canvas{left:var(--stage-x);right:var(--stage-x);top:14px;bottom:40px}
   #tiles .mini svg.ico:nth-child(n+2),#tiles .mini.none svg.ico{display:none}
   #tiles .mini i{display:inline}

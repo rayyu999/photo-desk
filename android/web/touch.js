@@ -1,18 +1,129 @@
 'use strict';
-function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked}){
+function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked,go,src}){
   const $=id=>document.getElementById(id);
+  const home=$('homePage'),layout=$('layout');
+  const logo=document.querySelector('.brandmark');
+  logo.setAttribute('aria-hidden','true');
+  $('homeTitle').prepend(logo.cloneNode(true));
+  logo.insertAdjacentHTML('afterend','<button id="homeEntry">首页</button>');
+  $('homeEntry').prepend(logo);
+  layout.hidden=true;
+
+  const reel=$('homeReel');
+  for(let i=0;i<6;i++){
+    const cell=$('homeSlide').content.cloneNode(true);
+    const img=cell.querySelector('img');
+    img.onload=()=>{img.hidden=false};
+    img.onerror=()=>{img.hidden=true};
+    reel.append(cell);
+  }
+  let summary;
+  function refreshHome(){
+    if(!summary||home.hidden)return;
+    const {access,counts,folders,scanning,covers,albumLabel}=summary;
+    const welcome=!counts.all&&!folders&&!scanning&&!['full','partial'].includes(access);
+    home.classList.toggle('welcome',welcome);
+    $('homeIntro').hidden=!welcome;
+    $('homeGallery').hidden=welcome;
+    $('homeGallery').disabled=false;
+    $('homeSummary').textContent=scanning?'正在查找照片…':
+      counts.all+' 张照片 · '+counts.none+' 张未评分';
+    const queued=$('frameCount').textContent;
+    $('homeQueue').textContent=queued?'待导出 '+queued+' 张':'给照片加边框，导出方形图片';
+    const album=$('homeAlbum');
+    album.hidden=false;
+    album.querySelector('span').textContent=welcome?
+      ({denied:'重新授权系统相册',settings:'去设置开启相册权限',error:'重试读取相册'})[access]||'授权系统相册':'系统相册';
+    album.querySelector('small').textContent=albumLabel;
+    $('homeImport').disabled=scanning;
+    $('homeImport').querySelector('small').textContent=folders?'已导入 '+folders+' 个':'';
+    $('homeBin').hidden=welcome&&!counts.bin;
+    $('homeBin').querySelector('small').textContent=counts.bin?counts.bin+' 张':'空';
+
+    // Drop stale thumbnails when album access changes.
+    reel.querySelectorAll('img').forEach((img,i)=>{
+      const url=covers[i];
+      if(img.getAttribute('src')===(url||null))return;
+      img.hidden=true;
+      if(url)img.src=url;else img.removeAttribute('src');
+    });
+  }
+  function enterWorkspace(){
+    home.hidden=true;
+    layout.hidden=false;
+  }
+  function showHome(){
+    if(locked())return;
+    layout.classList.remove('open');
+    $('toast').hidden=true;
+    layout.hidden=true;
+    home.hidden=false;
+    refreshHome();
+    $('homeTitle').focus({preventScroll:true});
+  }
+  $('homeEntry').onclick=()=>{
+    if(!$('framePage').hidden)$('frameBack').click();
+    if(home.hidden)showHome();
+  };
+  $('homeSettings').onclick=()=>$('settings').click();
+  $('homeImport').onclick=()=>$('import').click();
+  $('homeGallery').onclick=()=>{
+    enterWorkspace();
+    if(bin||summary.emptyAlbum)go('all');
+  };
+  $('homeAlbum').onclick=()=>{
+    enterWorkspace();
+    picking=false;
+    go('system');
+    if(home.classList.contains('welcome'))$('openAlbum')?.click();
+  };
+  $('homeBin').onclick=()=>{enterWorkspace();go('bin')};
+
+  // The frame queue is shared. Only the destination of Back depends on its entry point.
+  let framesFromHome=false;
+  function frameOrigin(fromHome){
+    framesFromHome=fromHome;
+    const back=$('frameBack');
+    back.title=back.lastChild.textContent=fromHome?'返回首页':'返回选片';
+  }
+  for(const id of ['frameEntry','frameCurrent'])$(id).addEventListener('click',()=>{
+    if($('framePage').hidden)frameOrigin(false);
+  },true);
+  $('homeFrames').onclick=()=>{
+    enterWorkspace();
+    $('frameEntry').click();
+    frameOrigin(true);
+  };
+  $('frameBack').addEventListener('click',()=>{if(framesFromHome)showHome()});
+  window.addEventListener('keydown',e=>{
+    if(document.querySelector('dialog[open]'))return;
+    if(!home.hidden)e.stopImmediatePropagation();
+    else if(e.key==='Escape'&&!$('framePage').hidden&&framesFromHome&&!layout.classList.contains('open')){
+      e.preventDefault();e.stopImmediatePropagation();$('frameBack').click();
+    }
+  },true);
+
   // Keep this separate from removable SAF directories, even with zero grants.
   $('folderList').insertAdjacentHTML('beforebegin',
     '<button id="systemAlbum" data-view="system">'+icon('photo')+'<b>系统相册</b><span></span></button>');
   $('notice').insertAdjacentHTML('beforebegin',
     '<div id="albumScope" hidden><span>仅显示已授权的照片</span><button id="morePhotos">选择更多照片</button></div>');
   $('morePhotos').onclick=()=>send('albumAccess');
-  function albumNavigation(access,active,total){
+  function albumNavigation({access,active,photos,counts,folders,scanning}){
+    const covers=[];
+    let total=0;
+    for(const photo of photos){
+      if(photo.system)total++;
+      if(!photo.offline&&covers.length<reel.childElementCount)covers.push(src(photo));
+    }
     const entry=$('systemAlbum');
     entry.classList.toggle('active',active);
     entry.setAttribute('aria-current',active?'page':'false');
-    entry.querySelector('span').textContent=({none:'授权',denied:'未授权',settings:'未授权',error:'重试',
-      partial:'已选 '+total+' 张'})[access]||String(total);
+    const albumLabel=({none:'授权',denied:'未授权',settings:'未授权',error:'重试',
+      partial:'已选 '+total+' 张'})[access]||total+' 张';
+    entry.querySelector('span').textContent=albumLabel;
+    summary={access,counts,folders,scanning,covers,albumLabel,emptyAlbum:active&&!total&&counts.all>0};
+    refreshHome();
   }
   function albumPage(access,active,empty,total){
     $('albumScope').hidden=!active||access!=='partial'||!total;
@@ -40,6 +151,19 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
   sheet.append($('tools'),$('advance'));
   $('touchFilter').onclick=()=>sheet.showModal();
   $('closeSheet').onclick=()=>sheet.close();
+  // 遮罩和面板内边距的事件目标都是 dialog，只在遮罩上按下并点完后收起。
+  function onBackdrop(e){
+    if(e.target!==sheet)return false;
+    const {left,right,top,bottom}=sheet.getBoundingClientRect();
+    return e.clientX<left||e.clientX>=right||e.clientY<top||e.clientY>=bottom;
+  }
+  let pressedOutside=false;
+  sheet.addEventListener('pointerdown',e=>{pressedOutside=onBackdrop(e)});
+  sheet.addEventListener('pointercancel',()=>{pressedOutside=false});
+  sheet.addEventListener('click',e=>{
+    if(pressedOutside&&onBackdrop(e))sheet.close();
+    pressedOutside=false;
+  });
   $('review').textContent='清空';
   $('review').setAttribute('aria-label','清空回收站');
   $('frameQuery').removeAttribute('autofocus');
@@ -115,12 +239,13 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
     const open=document.querySelector('dialog[open]');
     if(open){
       if(open.id==='frameStatus')$('frameFinish').click();else open.close();
-    }else if($('layout').classList.contains('open'))$('veil').click();
+    }else if(!home.hidden)return false;
+    else if(layout.classList.contains('open'))$('veil').click();
     else if(!$('framePage').hidden)$('frameBack').click();
     else if(!$('infoPanel').hidden)$('infoButton').click();
     else if(picking||count>1)end();
     else if(big)view(false);
-    else return false;
+    else showHome();
     return true;
   };
   if(!CSS.supports('width:1cqw')){
@@ -130,7 +255,7 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
       style.width=style.height=Math.floor(.9*Math.min(width,height))+'px';
     }).observe($('frameStage'));
   }
-  return {albumNavigation,albumPage,sync(state){
+  return {albumNavigation,albumPage,enterWorkspace,sync(state){
     bin=state.bin;big=state.big;count=state.count;
     if(bin||big||!count)picking=false;
     $('touchFilter').classList.toggle('on',state.filtered);

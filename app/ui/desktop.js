@@ -104,7 +104,9 @@ function navigation() {
   $('collection').innerHTML=Object.keys(albums).map(a=>nav(a,albums[a],counts[a],icons[a])).join('');
   $('folderList').innerHTML=folders.map((f,i)=>nav(f.path,folderName(f.path),active.reduce((n,p)=>n+Number(belongs(p,f)),0),'folder',i)).join('');
   $('folders').hidden=!touch&&!folders.length;
-  if(touch)touchControls.albumNavigation(albumAccess,systemAlbum(),active.filter(p=>p.system).length);
+  if(touch)touchControls.albumNavigation({
+    access:albumAccess,active:systemAlbum(),photos:active,counts,folders:folders.length,scanning
+  });
   document.querySelector('.libraryStatus small').textContent=counts.all+' 张';
   const cover=active.find(p=>!p.offline);
   $('libraryCover').hidden=!cover;
@@ -518,7 +520,8 @@ function undo() {
 function sidebar(open) {
   $('layout').classList.toggle('open',narrow()&&open);
   if(!narrow())$('layout').classList.toggle('collapsed',!open);
-  render(true);
+  // Touch users may have scrolled well past the selected photo before opening the drawer.
+  render(!touch);
 }
 function addFolder() {
   if(busy())return message('请等待当前任务完成');
@@ -614,7 +617,7 @@ chrome.webview.addEventListener('message',({data:{type,data}})=>{
     case 'library':
       if(touch){
         albumAccess=data.albumAccess;
-        if(initialLibrary&&albumAccess&&(!data.folders.length||albumAccess==='full'||albumAccess==='partial'))album='system';
+        if(initialLibrary&&albumAccess&&!data.folders.length)album='system';
         initialLibrary=false;
       }
       photos.clear();
@@ -635,6 +638,7 @@ chrome.webview.addEventListener('message',({data:{type,data}})=>{
       $('scan').hidden=$('stop').hidden=false;$('details').hidden=$('hideScan').hidden=true;
       $('progress').textContent='扫描中 · '+data.path;
       if(data.imported){
+        if(touch)touchControls.enterWorkspace();
         go(data.path);$('folders').open=true;
         document.activeElement?.blur();
       }else draw(false,false);
@@ -781,7 +785,7 @@ new ResizeObserver(()=>render()).observe($('work'));
 window.addEventListener('resize',()=>{if(!narrow())$('layout').classList.remove('open');render()});
 refreshing=true;header();
 const touchControls=touch && setupTouch({
-  send,icon,choose,view,step,cancelSelection,locked,
+  send,icon,choose,view,step,cancelSelection,locked,go,src,
   selectAll(){if(!inBin()&&rows.length){lockOrder();selection.all(rows,selected);update(false)}}
 });
 send('ready');
