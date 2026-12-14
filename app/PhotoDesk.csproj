@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <Version>0.7.1</Version>
+    <Version>0.8.0</Version>
     <AssemblyTitle>Photo Desk</AssemblyTitle>
     <Product>Photo Desk</Product>
     <ApplicationIcon>PhotoDesk.ico</ApplicationIcon>
