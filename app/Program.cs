@@ -64,7 +64,8 @@ internal static class Program
                         await window.Start();
                         var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                         window.Browser.Environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
-                        const string ready = "document.readyState==='complete' && !!document.querySelector('#startImport')" +
+                        const string ready = "document.readyState==='complete' && !document.querySelector('#homePage').hidden" +
+                            " && document.querySelector('#layout').hidden && !document.querySelector('#homeImport').disabled" +
                             " && document.querySelector('[data-view=bin] .qty')?.textContent==='0'";
                         while (await window.Browser.ExecuteScriptAsync(ready) != "true") await Task.Delay(50);
                         window.Close();

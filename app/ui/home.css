@@ -1,0 +1,136 @@
+/* 桌面首页与侧栏「首页」入口，严格沿用浅色黑白灰与原色照片。 */
+#homePage{height:100%;overflow:auto;overscroll-behavior:contain;background:var(--bg)}
+#homePage:not([hidden])~#layout{display:none}
+#homePage #toast{bottom:24px}
+.homeContent{--pad:clamp(22px,4vw,64px);max-width:1180px;min-height:100%;margin:0 auto;padding:0 var(--pad) 32px;display:flex;flex-direction:column}
+
+/* 顶栏：品牌 + 设置 */
+.homeBrand{height:76px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:16px}
+#homeTitle{display:flex;align-items:center;gap:10px;margin:0;font-size:19px;font-weight:650;letter-spacing:-.2px;white-space:nowrap}
+#homeTitle:focus{outline:none}
+#homeTitle .brandmark{width:28px;height:28px}
+.homeTool{height:34px;padding:0 8px 0 10px;gap:8px;border-radius:9px;color:var(--sub);font-size:13px}
+.homeTool .ico{width:18px;height:18px;color:var(--faint)}
+.homeTool kbd{pointer-events:none}
+.homeTool:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.homeTool:hover:not(:disabled) .ico{color:var(--text)}
+
+/* 主体：左照片拼贴 + 右入口列 */
+.homeMain{margin-block:auto;display:grid;grid-template-columns:minmax(0,1fr) clamp(320px,32%,384px);column-gap:clamp(28px,3.6vw,56px);align-items:center}
+.homeShowcase,.homeSide{min-width:0}
+.homeSide{display:flex;flex-direction:column;gap:20px}
+
+/* 照片条：宽窗 2×3，窄窗单行 */
+#homeReel{--gap:10px;position:relative;overflow:hidden;border-radius:var(--r);display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(3,minmax(0,1fr));
+  gap:var(--gap);height:clamp(340px,calc(100vh - 196px),680px)}
+#homeReel span{position:relative;overflow:hidden;border-radius:var(--r);background:var(--stage)}
+#homeReel img{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit}
+#homeReel .loaded{z-index:2;box-shadow:0 0 0 var(--gap) var(--bg)}
+#homeReel .loaded img{box-shadow:0 0 0 1px #00000014}
+.homeArt{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;
+  fill:none;stroke:currentColor;stroke-width:1.4;stroke-linejoin:round;stroke-linecap:round;opacity:var(--ink,1)}
+.homeArt *{vector-effect:non-scaling-stroke}
+.homeArtStrip{display:none}
+@media(prefers-reduced-motion:no-preference){
+  .homeArt{transition:opacity .3s}
+  #homeReel img{animation:reelIn .22s ease-out}
+  @keyframes reelIn{from{opacity:0}}
+}
+
+/* 欢迎态说明 */
+#homeIntro h2{margin:0 0 8px;font-size:22px;font-weight:650;letter-spacing:-.2px}
+#homeIntro p{margin:0;font-size:14px;line-height:1.75;color:var(--faint)}
+
+/* 入口：两张卡片 + 两行辅助入口 */
+.homeActions{display:flex;flex-direction:column}
+.homeActions button{width:100%;justify-content:flex-start;text-align:left}
+.homeActions>*+*{margin-top:12px}
+.homeCard{min-height:76px;padding:14px 16px;gap:14px;border:1px solid var(--line);border-radius:var(--r);
+  background:var(--surface);color:var(--text);font-size:16px;font-weight:600}
+.homeCard .ico:first-child{width:22px;height:22px}
+.homeCard span{flex:1;min-width:0}
+.homeCard small{display:block;margin-top:3px;font-size:13px;font-weight:400;line-height:1.5;white-space:normal;color:var(--faint)}
+.homeCard .ico:last-child{width:16px;height:16px;color:var(--muted-icon);transition:transform .14s}
+#homeGallery{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 2px 4px #00000018}
+#homeGallery small,#homeGallery .ico:last-child{color:#ccc}
+#homeGallery:hover:not(:disabled){background:var(--pressed);border-color:var(--pressed);color:#fff}
+.homeCard:hover:not(:disabled){border-color:#bdbdbd;box-shadow:0 1px 3px #00000014,0 8px 22px #00000012}
+.homeCard:hover:not(:disabled) .ico:last-child{transform:translateX(2px);color:var(--text)}
+#homeGallery:hover:not(:disabled) .ico:last-child{color:#fff}
+.homeCard:active:not(:disabled){background:var(--active-bg)}
+#homeGallery:active:not(:disabled){background:var(--pressed);color:#fff}
+
+.homeRow{min-height:48px;padding:0 10px;gap:10px;border-top:1px solid var(--line);border-radius:8px;
+  color:var(--text);font-size:14px;font-weight:500}
+.homeRow .ico:first-child{width:18px;height:18px;color:var(--faint)}
+.homeRow small{margin-left:auto;font-size:13px;font-weight:400;color:var(--faint)}
+.homeRow kbd{margin-left:10px}
+.homeRow+.homeRow{margin-top:0;border-top-color:var(--hair)}
+.homeRow:hover:not(:disabled){background:var(--hover)}
+.homeRow:hover:not(:disabled) .ico:first-child{color:var(--text)}
+.homeRow:active:not(:disabled){background:var(--active-bg)}
+
+/* 欢迎态：导入目录升为主按钮 */
+.welcome #homeGallery{display:none}
+.welcome #homeImport{order:-1;margin-top:0;min-height:52px;padding:0 16px;gap:12px;
+  border:1px solid var(--accent);border-radius:var(--r);background:var(--accent);color:#fff;
+  font-size:16px;font-weight:600;box-shadow:0 2px 4px #00000018}
+.welcome #homeImport .ico:first-child{width:20px;height:20px;color:#fff}
+.welcome #homeImport small{display:none}
+.welcome #homeImport kbd{margin-left:auto;background:#ffffff1f;border-color:#ffffff40;color:#fff}
+.welcome #homeImport:hover:not(:disabled),.welcome #homeImport:active:not(:disabled){background:var(--pressed);border-color:var(--pressed);color:#fff}
+.welcome #homeBin{margin-top:12px;border-top-color:var(--line)}
+
+/* 大窗：入口列更舒展 */
+@media (min-width:1200px) and (min-height:760px){
+  .homeCard{min-height:88px;padding:16px 18px;font-size:17px}
+  .homeCard .ico:first-child{width:24px;height:24px}
+  .homeCard small{font-size:14px}
+  .homeRow{min-height:52px}
+}
+/* 短窗 */
+@media (max-height:640px){
+  .homeBrand{height:62px}
+  #homeReel{height:clamp(300px,calc(100vh - 160px),680px)}
+  .homeCard{min-height:68px;padding:12px 16px}
+  .homeRow{min-height:44px}
+  .welcome #homeImport{min-height:48px}
+  #homeIntro h2{font-size:19px;margin-bottom:6px}
+  #homeIntro p{font-size:13px;line-height:1.6}
+}
+/* 窄窗：单列 */
+@media (max-width:719px){
+  .homeContent{padding-bottom:20px}
+  .homeBrand{height:60px}
+  .homeMain{display:flex;flex-direction:column;gap:18px}
+  .homeSide{gap:16px}
+  #homeReel{--gap:8px;grid-template-columns:repeat(5,minmax(0,1fr));grid-template-rows:minmax(0,1fr);height:clamp(96px,19vw,150px)}
+  #homeReel span:nth-of-type(6){display:none}
+  .homeArtStrip{display:block}
+  .homeArtSheet{display:none}
+}
+@media (max-width:600px){
+  #homeReel{--gap:6px;grid-template-columns:repeat(4,minmax(0,1fr));height:clamp(96px,22vw,150px)}
+  #homeReel span:nth-of-type(5){display:none}
+}
+@media (max-width:719px) and (max-height:540px){
+  .homeContent{padding-bottom:14px}
+  .homeBrand{height:52px}
+  .homeMain{gap:14px}
+  .homeSide{gap:12px}
+  #homeReel{height:clamp(84px,18vw,116px)}
+  .homeActions>*+*{margin-top:10px}
+  .homeCard{min-height:60px;padding:10px 14px}
+  .homeRow{min-height:40px}
+  .welcome #homeImport{min-height:44px}
+}
+
+/* 侧栏「首页」：品牌区左上角，#fold 仍右对齐 */
+.brandHome{display:flex;align-items:center;gap:9px;min-width:0;height:36px;margin-left:-7px;padding:0 9px 0 7px;
+  border-radius:8px;color:var(--nav-text);font-size:14px;font-weight:500}
+.brandHome span{overflow:hidden;text-overflow:ellipsis}
+.brandHome .brandmark{width:26px;height:26px}
+.brandHome:hover:not(:disabled){background:var(--nav-hover);color:#171717}
+.brandHome:active:not(:disabled){background:var(--active-bg)}
+.brandHome:focus-visible{outline-offset:1px}

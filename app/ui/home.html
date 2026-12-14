@@ -1,0 +1,62 @@
+<section id="homePage" aria-labelledby="homeTitle">
+  <div class="homeContent">
+    <div class="homeBrand">
+      <h1 id="homeTitle" tabindex="-1">Photo Desk</h1>
+      <button id="homeSettings" class="homeTool" title="设置与快捷键 · ?" aria-keyshortcuts="?" aria-haspopup="dialog" aria-controls="settingsDialog">
+        <svg class="ico"><use href="#gear"/></svg><span>设置</span><kbd>?</kbd>
+      </button>
+    </div>
+    <div class="homeMain">
+      <div class="homeShowcase">
+        <div id="homeReel" aria-hidden="true">
+          <svg class="homeArt homeArtStrip" viewBox="0 0 354 100" preserveAspectRatio="xMidYMax slice">
+            <path stroke="#a8a8a8" stroke-width="1.2" d="M40 34h36M226 16h28"/>
+            <path stroke="#8c8c8c" stroke-width="1.1" d="M166 54 198 30 236 60"/>
+            <circle cx="300" cy="22" r="9" fill="white"/>
+            <path fill="white" stroke="none" d="M0 80 38 64 72 74 118 22 154 56 178 44 214 72 250 36 292 64 320 54 354 70V100H0Z"/>
+            <path d="M0 80 38 64 72 74 118 22 154 56 178 44 214 72 250 36 292 64 320 54 354 70"/>
+            <path stroke-width="1.1" d="M106 44l6 7 6-6 6 6 6-7"/>
+            <path fill="#ddd" stroke="none" d="M0 91 52 79 105 92 164 71 214 86 270 69 316 82 354 76V100H0Z"/>
+            <path stroke-width="1.15" d="M0 91 52 79 105 92 164 71 214 86 270 69 316 82 354 76"/>
+          </svg>
+          <svg class="homeArt homeArtSheet" viewBox="0 0 300 300" preserveAspectRatio="xMidYMax slice">
+            <path stroke="#a8a8a8" stroke-width="1.2" d="M36 172h46M150 168h44M60 100h56M206 124h44"/>
+            <path stroke="#8c8c8c" stroke-width="1.1" d="M176 222 210 196 252 240"/>
+            <circle cx="64" cy="206" r="13" fill="white"/>
+            <path fill="white" stroke="none" d="M0 268 40 244 76 256 124 190 158 226 182 212 218 246 258 208 300 240V300H0Z"/>
+            <path d="M0 268 40 244 76 256 124 190 158 226 182 212 218 246 258 208 300 240"/>
+            <path stroke-width="1.1" d="M112 214l6 7 6-6 6 6 6-7"/>
+            <path fill="#ddd" stroke="none" d="M0 288 40 272 94 283 154 251 215 279 256 255 300 263V300H0Z"/>
+            <path stroke-width="1.15" d="M0 288 40 272 94 283 154 251 215 279 256 255 300 263"/>
+          </svg>
+        </div>
+      </div>
+      <div class="homeSide">
+        <div id="homeIntro" hidden>
+          <h2>导入一个照片目录，开始选片</h2>
+          <p>支持本机与 NAS 目录。原地索引，照片留在原处，评分保存在本机。</p>
+        </div>
+        <div class="homeActions">
+          <button id="homeGallery" class="homeCard" title="进入选片" disabled>
+            <svg class="ico"><use href="#grid"/></svg>
+            <span>选片<small id="homeSummary">正在读取图库…</small></span>
+            <svg class="ico"><use href="#next"/></svg>
+          </button>
+          <button id="homeFrames" class="homeCard" title="相框导出">
+            <svg class="ico"><use href="#frameIcon"/></svg>
+            <span>相框导出<small id="homeQueue">给照片加边框，导出方形图片</small></span>
+            <svg class="ico"><use href="#next"/></svg>
+          </button>
+          <button id="homeImport" class="homeRow" title="导入目录 · Ctrl + I" aria-keyshortcuts="Control+i" disabled>
+            <svg class="ico"><use href="#addAlbum"/></svg>
+            <span>导入目录</span><small></small><kbd>Ctrl + I</kbd>
+          </button>
+          <button id="homeBin" class="homeRow" title="回收站" hidden>
+            <svg class="ico"><use href="#bin"/></svg>
+            <span>回收站</span><small></small>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>

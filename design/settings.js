@@ -11,14 +11,17 @@
     ['上一张 / 下一张','← →'],['照片信息','I'],
     host?['刷新图库','F5']:['打开快捷键','?'],['关闭 / 返回','Esc']
   ];
-  const frameKeys=[['添加图片','Ctrl + I'],['上一张 / 下一张','← →'],['返回选片','Esc']];
+  const homeKeys=[['导入目录','Ctrl + I'],['刷新图库','F5'],['打开快捷键','?'],['关闭弹窗','Esc']];
   function showSettings(shortcuts){
     const framing=!$('framePage').hidden;
-    $('shortcutsTitle').textContent=framing?'相框快捷键':'选片快捷键';
-    $('shortcutList').innerHTML=(framing?frameKeys:galleryKeys).map(([label,keys])=>
+    const onHome=!host?.android&&!framing&&$('homePage')&&!$('homePage').hidden;
+    const frameKeys=[['添加图片','Ctrl + I'],['上一张 / 下一张','← →'],[$('frameBack').textContent.trim()||'返回选片','Esc']];
+    $('shortcutsTitle').textContent=framing?'相框快捷键':onHome?'首页快捷键':'选片快捷键';
+    $('shortcutList').innerHTML=(framing?frameKeys:onHome?homeKeys:galleryKeys).map(([label,keys])=>
       '<div><span>'+label+'</span><kbd>'+keys+'</kbd></div>').join('');
     $('shortcutNote').textContent=framing?
       '临时添加的图片不会进入图库，移除或清空列表不会删除文件。':
+      onHome?'从首页可进入选片、相框导出或回收站。进入工作区后，可点击侧栏左上角「首页」返回，并保留选片进度与相框队列。':
       '单张按 Delete 直接回收，多选时先确认清单。Esc 取消多选，Ctrl + Z 撤销评分或回收。回收站内评分和 Delete 不生效。';
     if(host?.android){
       $('shortcutsTitle').textContent=framing?'相框导出':'触屏操作';

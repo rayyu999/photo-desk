@@ -185,7 +185,11 @@ internal static class DesktopSmoke
                     e.Response.StatusCode == 200 && e.Response.Headers.GetHeader("Cache-Control") == "no-store")
                     responses.Add(new Uri(e.Request.Uri).Segments[1]);
             };
-            await WaitFor(core, "document.body.dataset.busy==='false' && q('.tile .state')?.textContent==='文件离线'");
+            await WaitFor(core, "document.body.dataset.busy==='false' && !q('#homePage').hidden && q('#layout').hidden && " +
+                "!q('#homePage').classList.contains('welcome') && !q('#homeGallery').disabled && " +
+                "!q('#homeReel .loaded') && q('#homeReel').style.getPropertyValue('--ink')==='1'");
+            await Evaluate(core, "hit('#homeGallery')");
+            await WaitFor(core, "q('#homePage').hidden && !q('#layout').hidden && q('.tile .state')?.textContent==='文件离线'");
             await Evaluate(core, "hit('#frameEntry')");
             await WaitFor(core, "q('#frameFolderName').textContent.endsWith('默认 & 输出') && q('#frameFolderMode').textContent==='固定默认'");
             await Evaluate(core, "hit('#frameDestination');hit('#frameLast')");
@@ -315,16 +319,92 @@ internal static class DesktopSmoke
             bytes = 1048576L, file = Path.GetFileName(path), directory = Path.GetDirectoryName(path)
         };
 
-        await Wait("q('#startImport') && q('[data-view=bin]') && !q('[data-view=trash]')");
-        await Shot("empty");
-        await Eval("hit('[data-view=bin]')");
-        await Wait("document.body.dataset.busy==='false' && !q('#empty').hidden && q('#empty strong').textContent==='回收站是空的' && " +
-                   "q('#empty p').textContent.includes('恢复或彻底删除') && !q('#startImport') && !q('#back')");
-        await Eval("hit('[data-view=all]')");
-        await Eval("hit('#startImport')");
-        await Wait("q('#recursive')?.checked && q('#modal').textContent.includes('富士 RAF') && document.activeElement.id==='cancel'");
+        async Task BackdropClick(string selector)
+        {
+            await Eval($$"""
+                const d=q('{{selector}}');
+                d.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:4,clientY:4}));
+                d.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:4,clientY:4}));
+                """);
+        }
+        async Task CheckHomeLayout(bool empty)
+        {
+            var prevW = window.Width;
+            var prevH = window.Height;
+            try
+            {
+                foreach (var (w, h) in new[] { (1440d, 930d), (1024d, 700d), (760d, 600d), (560d, 500d) })
+                {
+                    window.Width = w;
+                    window.Height = h;
+                    await Wait($"Math.abs(innerWidth-({w}-16))<=32 || innerWidth<={w}");
+                    await Task.Delay(120);
+                    var ok = await Eval("""
+                        const home=q('#homePage'),reel=q('#homeReel');
+                        const noOverflow=home.scrollWidth<=home.clientWidth;
+                        const buttons=[...home.querySelectorAll('button')].filter(b=>b.offsetParent!==null);
+                        const fits=buttons.every(b=>b.getBoundingClientRect().bottom<=innerHeight+1 && b.getBoundingClientRect().right<=innerWidth+1);
+                        const mono=[...new Set([...home.querySelectorAll('*')].flatMap(el=>{
+                          const st=getComputedStyle(el);
+                          return ['color','backgroundColor','borderTopColor','outlineColor','boxShadow','fill','stroke'].flatMap(f=>st[f].match(/rgba?\([^)]+\)/g)||[]);
+                        }))].filter(str=>{const [r,g,b]=str.match(/\d+/g);return r!==g||g!==b});
+                        const scenes=[...reel.querySelectorAll('svg')].filter(s=>s.getClientRects().length);
+                        const artOk=scenes.length===1;
+                        return noOverflow && fits && mono.length===0 && artOk;
+                        """);
+                    if (ok != "true") throw new Exception($"Desktop home layout check failed at {w}x{h} (empty={empty})");
+                }
+            }
+            finally
+            {
+                window.Width = prevW;
+                window.Height = prevH;
+                await Task.Delay(120);
+            }
+        }
+
+        await Wait("document.body.dataset.busy==='false' && !q('#homePage').hidden && q('#layout').hidden && " +
+                   "q('#homePage').classList.contains('welcome') && !q('#homeIntro').hidden && q('#homeGallery').hidden && " +
+                   "!q('#homeImport').disabled && q('#homeBin').hidden && q('#homeReel').style.getPropertyValue('--ink')==='1'");
+        await CheckHomeLayout(true);
+        await Shot("home-empty");
+        var weighted = await Eval("""
+            let seed=12345;
+            const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+            const items=[0,1,2,3,4,5].map(s=>({id:'p'+s,stars:s,offline:false,trashed:false}));
+            const hits=[0,0,0,0,0,0];
+            for(let i=0;i<6300;i++)hits[pickHomePhotos(items,1,[],rand)[0].stars]++;
+            const batch=pickHomePhotos([...items,{id:'off',stars:5,offline:true},{id:'tr',stars:5,trashed:true}],6,[],rand);
+            const kept=pickHomePhotos(items,6,batch.slice(0,2),rand);
+            return batch.length===6 && new Set(batch.map(p=>p.id)).size===6 &&
+                   !batch.some(p=>p.offline||p.trashed) &&
+                   kept[0].id===batch[0].id && kept[1].id===batch[1].id &&
+                   hits.every((n,i)=>n>0&&(!i||n>hits[i-1])) && hits[5]>3000 && hits[5]<3450;
+            """);
+        if (weighted != "true") throw new Exception("Desktop home weighted photo sampling failed");
+        Console.WriteLine("PASS desktop home weighted sampling by star rating");
+        await Eval("key('?')");
+        await Wait("q('#settingsDialog').open && q('#shortcutsTitle').textContent==='首页快捷键' && document.querySelectorAll('#shortcutList kbd').length===4");
+        await BackdropClick("#settingsDialog");
+        await Wait("!q('#settingsDialog').open && !q('#homePage').hidden");
+        await Eval("key('1');key('Delete');key(' ');hit('#homeFrames')");
+        await Wait("q('#homePage').hidden && !q('#framePage').hidden && q('#frameBack').textContent.trim()==='返回首页'");
+        await Eval("key('?')");
+        await Wait("q('#settingsDialog').open && q('#shortcutList').textContent.includes('返回首页')");
+        await Eval("key('Escape')");
+        await Wait("!q('#settingsDialog').open && !q('#framePage').hidden");
+        await Eval("key('Escape')");
+        await Wait("!q('#homePage').hidden && q('#layout').hidden");
+        await Eval("key('i',true)");
+        await Wait("q('#modal').open && q('#recursive')?.checked && q('#modal').textContent.includes('富士 RAF') && document.activeElement.id==='cancel'");
+        await BackdropClick("#modal");
+        await Wait("q('#modal').open");
+        await Eval("hit('#cancel')");
+        await Wait("!q('#modal').open && !q('#homePage').hidden");
+        await Eval("hit('#homeImport')");
+        await Wait("q('#modal').open && q('#recursive')?.checked && document.activeElement.id==='cancel'");
         await Eval("hit('#accept')");
-        await Wait("q('#amount').innerText.includes('120') && q('#stop').hidden && q('.tile img')?.naturalWidth>0");
+        await Wait("q('#homePage').hidden && !q('#layout').hidden && q('#amount').innerText.includes('120') && q('#stop').hidden && q('.tile img')?.naturalWidth>0");
         await Wait("q('#name').textContent==='DSC_8426.JPG' && q('.tile.selected')!==null");
         await Wait("document.querySelectorAll('.tile').length < 60 && document.querySelectorAll('.tile').length > 2");
         await Eval("hit('#settings');key('5');key('Delete');key('ArrowRight')");
@@ -654,6 +734,44 @@ internal static class DesktopSmoke
         await Wait("q('#amount').innerText.includes('115')");
         await Eval("key('z',true)");
         await Wait("q('#amount').innerText.includes('116')");
+
+        // Verify populated desktop home page, thumbnail fallback, scroll/filter preservation, and dialog backdrops.
+        await Eval("q('#gridView').scrollTop=600");
+        await Wait("q('#gridView').scrollTop>=400");
+        await Eval("hit('#homeEntry')");
+        await Wait("!q('#homePage').hidden && q('#layout').hidden && !q('#homePage').classList.contains('welcome') && " +
+                   "q('#homeIntro').hidden && !q('#homeGallery').hidden && q('#homeSummary').textContent.includes('120 张照片') && " +
+                   "q('#homeImport small').textContent==='已导入 1 个' && !q('#homeBin').hidden && q('#homeBin small').textContent==='空'");
+        await Wait("document.querySelectorAll('#homeReel .loaded img').length===6 && " +
+                   "Array.from(document.querySelectorAll('#homeReel .loaded img')).every(i=>i.naturalWidth>0) && " +
+                   "q('#homeReel').style.getPropertyValue('--ink')==='0'");
+        await Shot("home");
+        await CheckHomeLayout(false);
+        await Eval("window.badHomeUrl=q('#homeReel img').getAttribute('src');q('#homeReel img').dispatchEvent(new Event('error'))");
+        await Wait("document.querySelectorAll('#homeReel .loaded img').length===6 && " +
+                   "Array.from(document.querySelectorAll('#homeReel img')).every(i=>i.getAttribute('src')!==window.badHomeUrl && i.naturalWidth>0)");
+        await Eval("hit('#homeGallery')");
+        await Wait("q('#homePage').hidden && !q('#layout').hidden && q('#title').textContent==='未评分' && " +
+                   "q('#amount').innerText.includes('116') && q('#advance').getAttribute('aria-checked')==='true' && q('#gridView').scrollTop>=400");
+        await Eval("hit('#frameEntry')");
+        await Wait("!q('#framePage').hidden && q('#frameBack').textContent.trim()==='返回选片'");
+        await Eval("hit('#frameDestination')");
+        await Wait("q('#frameFolderDialog').open");
+        await BackdropClick("#frameFolderDialog");
+        await Wait("!q('#frameFolderDialog').open");
+        await Eval("hit('#frameLibrary')");
+        await Wait("q('#framePicker').open");
+        await BackdropClick("#framePicker");
+        await Wait("!q('#framePicker').open");
+        await Eval("hit('#homeEntry')");
+        await Wait("!q('#homePage').hidden && q('#layout').hidden");
+        await Eval("hit('#homeBin')");
+        await Wait("document.body.dataset.busy==='false' && q('#homePage').hidden && q('#title').textContent==='回收站'");
+        await Eval("hit('#homeEntry')");
+        await Wait("!q('#homePage').hidden");
+        await Eval("hit('#homeGallery')");
+        await Wait("q('#homePage').hidden && q('#title').textContent==='全部照片' && q('#amount').innerText.includes('120')");
+        Console.WriteLine("PASS desktop home page, sidebar return, state preservation, and dialog backdrops");
         var reviewed = await ReviewPair();
         await Shot("review");
         await Eval("hit('#cancel')");

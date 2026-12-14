@@ -39,14 +39,22 @@ internal sealed class Assets
         if (embedded.TryGetValue(name, out var saved)) return saved;
         string mime = name switch
         {
-            "index.html" => "text/html", "desktop.js" or "selection.js" or "thumbnail-size.js" or "frames.js" or "settings.js" => "text/javascript", "desk.css" or "desktop.css" => "text/css",
+            "index.html" => "text/html", "desktop.js" or "home.js" or "selection.js" or "thumbnail-size.js" or "frames.js" or "settings.js" => "text/javascript", "desk.css" or "desktop.css" or "home.css" => "text/css",
             _ => throw new FileNotFoundException()
         };
         using var stream = typeof(Assets).Assembly.GetManifestResourceStream(name)!;
         using var reader = new StreamReader(stream);
         var text = reader.ReadToEnd();
-        if (name == "index.html") text = text.Replace("desk.js", "desktop.js")
-            .Replace("选片台设计稿", "选片台").Replace("</head>", "<link rel=\"stylesheet\" href=\"desktop.css\"></head>");
+        if (name == "index.html")
+        {
+            using var homeStream = typeof(Assets).Assembly.GetManifestResourceStream("home.html")!;
+            using var homeReader = new StreamReader(homeStream);
+            text = text
+                .Replace("<body>", "<body>\n" + homeReader.ReadToEnd())
+                .Replace("<script src=\"desk.js\"></script>", "<script src=\"home.js\"></script>\n<script src=\"desktop.js\"></script>")
+                .Replace("选片台设计稿", "选片台")
+                .Replace("</head>", "<link rel=\"stylesheet\" href=\"desktop.css\">\n<link rel=\"stylesheet\" href=\"home.css\">\n</head>");
+        }
         return embedded[name] = (mime + "; charset=utf-8", Encoding.UTF8.GetBytes(text));
     }
 
