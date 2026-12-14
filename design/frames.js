@@ -7,7 +7,28 @@ function setupFrames({library,source,send}) {
   const canvas=$('frameCanvas'), ctx=canvas.getContext('2d');
   const defaults={size:2048,margin:6,border:0,background:'white',borderAt:'photo',format:'jpg'};
   const groups={frameSize:'size',frameBackground:'background',frameBorderAt:'borderAt',frameFormat:'format'};
-  let settings={...defaults}, queue=[], index=0, preview=null, operation='';
+  const sliders={frameMargin:'margin',frameBorder:'border'};
+  const settingsKey='photoDesk.frames.v1';
+
+  function readSettings(){
+    const result={...defaults};
+    if(!send)return result; // The offline sample gallery resets on reload.
+    try{
+      const saved=JSON.parse(localStorage.getItem(settingsKey));
+      if(!saved)return result;
+      for(const [id,field] of Object.entries(groups)){
+        const value=saved[field];
+        if(typeof value===typeof defaults[field]&&
+           Array.from($(id).children).some(b=>b.dataset.value===String(value)))result[field]=value;
+      }
+      for(const [id,field] of Object.entries(sliders)){
+        const value=saved[field],input=$(id);
+        if(Number.isInteger(value)&&value>=+input.min&&value<=+input.max)result[field]=value;
+      }
+    }catch{ /* Missing storage or malformed data leaves the defaults usable. */ }
+    return result;
+  }
+  let settings=readSettings(), queue=[], index=0, preview=null, operation='';
   const current=()=>queue[index];
   const pathKey=p=>p.path.toUpperCase();
   const gap=()=>Math.round(settings.size*settings.margin/100);
@@ -94,7 +115,7 @@ function setupFrames({library,source,send}) {
     for(const [id,field] of Object.entries(groups)){
       for(const button of $(id).children)pressed(button,String(settings[field])===button.dataset.value);
     }
-    for(const [id,field] of [['frameMargin','margin'],['frameBorder','border']]){
+    for(const [id,field] of Object.entries(sliders)){
       $(id).value=settings[field];
       $(id).style.setProperty('--fill',settings[field]/$(id).max*100+'%');
     }
@@ -105,15 +126,26 @@ function setupFrames({library,source,send}) {
     $('frameBorderAt').hidden=!settings.border;
     draw();
   }
+  function changeSettings(patch){
+    settings=patch?{...settings,...patch}:{...defaults};
+    controls();
+    if(!send)return;
+    try{
+      // Store the controls, not the export override that suppresses borders on black.
+      if(patch)localStorage.setItem(settingsKey,JSON.stringify(settings));
+      else localStorage.removeItem(settingsKey);
+    }catch{ /* Keep the session usable if storage is disabled or full. */ }
+  }
   for(const [id,field] of Object.entries(groups)){
     $(id).onclick=e=>{
       const value=e.target.closest('button')?.dataset.value;
-      if(value){settings[field]=field==='size'?Number(value):value;controls()}
+      if(value)changeSettings({[field]:field==='size'?Number(value):value});
     };
   }
-  $('frameMargin').oninput=e=>{settings.margin=+e.target.value;controls()};
-  $('frameBorder').oninput=e=>{settings.border=+e.target.value;controls()};
-  $('frameReset').onclick=()=>{settings={...defaults};controls()};
+  for(const [id,field] of Object.entries(sliders)){
+    $(id).oninput=e=>changeSettings({[field]:+e.target.value});
+  }
+  $('frameReset').onclick=()=>changeSettings();
 
   function load(){
     const p=current();

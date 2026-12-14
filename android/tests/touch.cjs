@@ -16,7 +16,7 @@ const assert=require('node:assert/strict');
       return route.fulfill({path:file});
     });
     await p.goto('https://photodesk.invalid/');
-    await p.evaluate(()=>{
+    const connect=()=>p.evaluate(()=>{
       const channel=new MessageChannel();
       window.sent=[];
       const reply=(type,data)=>channel.port1.postMessage(JSON.stringify({type,data}));
@@ -33,6 +33,7 @@ const assert=require('node:assert/strict');
       };
       window.postMessage('PhotoDesk',location.origin,[channel.port2]);
     });
+    await connect();
     const tap=sel=>p.locator(sel).tap(), back=()=>p.evaluate(()=>window.photoDeskBack());
     const tile='#tiles .tile', visible=s=>p.locator(s).isVisible();
     const image=file=>p.screenshot({path:path.join(process.argv[2],'..',file+'.png')});
@@ -134,8 +135,65 @@ const assert=require('node:assert/strict');
     await p.locator('#frameGrid button').first().tap();await tap('#frameConfirm');
     await p.waitForFunction(()=>!document.getElementById('frameExport').disabled&&!document.getElementById('frameCanvas').hidden);
     await image('frame');
+    await tap('#frameSize [data-value="4096"]');
+    await p.evaluate(()=>{
+      for(const [id,value] of [['frameMargin',12],['frameBorder',23]]){
+        const slider=document.getElementById(id);
+        slider.value=value;slider.dispatchEvent(new Event('input'));
+      }
+    });
+    await tap('#frameBorderAt [data-value=canvas]');
+    await tap('#frameFormat [data-value=png]');
+    await tap('#frameBackground [data-value=black]');
+    assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('photoDesk.frames.v1'))),
+      {size:4096,margin:12,border:23,background:'black',borderAt:'canvas',format:'png'});
+    async function reopenFrames(){
+      await p.reload();await connect();
+      await p.locator('#openAlbum').waitFor();
+      await tap('#menu');await tap('#frameEntry');
+      assert.ok(await visible('#frameEmpty'));
+      assert.equal(await p.locator('#frameStrip button').count(),0);
+    }
+    // Leave before exporting. Restore the user's border even though black hides it.
+    await reopenFrames();
+    assert.equal(await p.locator('#frameDimensions').textContent(),'4096 × 4096 px');
+    assert.equal(await p.locator('#frameMarginText').textContent(),'12% · 492 px');
+    assert.ok(!await visible('#frameStroke'));
+    await tap('#frameBackground [data-value=white]');
+    assert.equal(await p.locator('#frameBorderText').textContent(),'23 px');
+    await p.evaluate(()=>publish('full',[{...samples[0],system:true,mediaOnly:true}]));
+    await p.waitForFunction(()=>document.getElementById('amount').textContent==='1 张');
+    await tap('#frameLibrary');await p.locator('#frameGrid button').first().tap();await tap('#frameConfirm');
     await tap('#frameExport');
     await p.waitForFunction(()=>sent.some(m=>m.action==='exportFrames'&&m.items.length===1));
+    assert.deepEqual(await p.evaluate(()=>sent.find(m=>m.action==='exportFrames').options),
+      {size:4096,margin:12,border:23,background:'white',borderAt:'canvas',format:'png'});
+    await reopenFrames();
+    await tap('#frameReset');await reopenFrames();
+    assert.equal(await p.locator('#frameMargin').inputValue(),'6');
+    assert.equal(await p.locator('#frameBorder').inputValue(),'0');
+    assert.equal(await p.locator('#frameSize [aria-pressed=true]').textContent(),'2048');
+    assert.equal(await p.locator('#frameFormat [aria-pressed=true]').textContent(),'JPEG');
+    await p.evaluate(()=>localStorage.setItem('photoDesk.frames.v1',JSON.stringify({
+      size:32768,margin:-1,border:81,background:'blue',borderAt:'screen',format:'png'
+    })));
+    await reopenFrames();
+    assert.equal(await p.locator('#frameDimensions').textContent(),'2048 × 2048 px');
+    assert.equal(await p.locator('#frameMargin').inputValue(),'6');
+    assert.equal(await p.locator('#frameBorder').inputValue(),'0');
+    assert.equal(await p.locator('#frameFormat [aria-pressed=true]').textContent(),'PNG');
+    await p.evaluate(()=>localStorage.setItem('photoDesk.frames.v1','{'));
+    await reopenFrames();
+    assert.equal(await p.locator('#frameFormat [aria-pressed=true]').textContent(),'JPEG');
+    await p.addInitScript(()=>Object.defineProperty(window,'localStorage',{
+      get(){throw new DOMException('Storage disabled','SecurityError')}
+    }));
+    await reopenFrames();
+    await tap('#frameSize [data-value="1080"]');
+    assert.equal(await p.locator('#frameDimensions').textContent(),'1080 × 1080 px');
+    await tap('#frameReset');
+    assert.equal(await p.locator('#frameDimensions').textContent(),'2048 × 2048 px');
+    console.log('PASS frame settings after reload, private queue, export options, reset and storage fallback');
     assert.deepEqual(errors,[]);
     console.log('PASS Android touch, bridge, swipe, selection, filters, recycle cancellation, settings and frame queue');
   }finally{await browser.close()}

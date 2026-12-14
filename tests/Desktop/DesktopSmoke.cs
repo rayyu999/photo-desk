@@ -179,6 +179,17 @@ internal static class DesktopSmoke
                     responses.Add(new Uri(e.Request.Uri).Segments[1]);
             };
             await WaitFor(core, "document.body.dataset.busy==='false' && q('.tile .state')?.textContent==='文件离线'");
+            await Evaluate(core, "hit('#frameEntry')");
+            await WaitFor(core, """
+                !q('#frameEmpty').hidden && q('#frameExport').disabled &&
+                q('#frameDimensions').textContent==='4096 × 4096 px' && q('#frameMarginText').textContent==='8% · 328 px' &&
+                q('#frameStroke').hidden && q('#frameFormat [aria-pressed=true]').dataset.value==='png'
+                """);
+            await Evaluate(core, "hit('#frameBackground [data-value=white]')");
+            await WaitFor(core, "!q('#frameStroke').hidden && q('#frameBorderText').textContent==='14 px' && q('#frameBorderAt [aria-pressed=true]').dataset.value==='canvas'");
+            await Evaluate(core, "hit('#frameReset');hit('#frameBack')");
+            await WaitFor(core, "q('#framePage').hidden && q('#frameMargin').value==='6' && q('#frameBorder').value==='0'");
+            Console.WriteLine("PASS WebView2 restart remembers frame controls without restoring the queue");
             await Evaluate(core, "hit('[data-view=none]')");
             var small = $".tile[data-id='{thumbOnly.Id}']";
             await WaitFor(core, $"q(\"{small} img\")?.naturalWidth>0");
@@ -419,7 +430,12 @@ internal static class DesktopSmoke
         finally { File.Move(missingInput + ".away", missingInput); }
         await Eval("hit('#frameFinish');key('Escape')");
         await Wait("q('#framePage').hidden && !q('#bigView').hidden && q('#selectionCount').textContent==='已选 2 张' && q('#amount').textContent==='120 张' && q('[data-view=bin] .qty').textContent==='0'");
-        await Eval("hit('#frameEntry');hit('#frameRemove');hit('#frameClear');hit('#frameBack');hit('#showGrid')");
+        await Eval("""
+            hit('#frameEntry');hit('#frameRemove');hit('#frameClear');
+            hit('#frameSize [data-value="4096"]');hit('#frameBorderAt [data-value=canvas]');
+            hit('#frameBackground [data-value=black]');hit('#frameFormat [data-value=png]');
+            hit('#frameBack');hit('#showGrid');
+            """);
         await Wait("q('#frameExport').disabled && document.querySelectorAll('.tile.selected').length===2 && document.querySelectorAll('.tile[data-stars=\"4\"]').length===2");
         if (await Eval("return CSS.supports('appearance:base-select')") == "true")
         {
