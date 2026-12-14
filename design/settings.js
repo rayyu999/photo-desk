@@ -20,6 +20,11 @@
     $('shortcutNote').textContent=framing?
       '临时添加的图片不会进入图库，移除或清空列表不会删除文件。':
       '单张按 Delete 直接回收，多选时先确认清单。Esc 取消多选，Ctrl + Z 撤销评分或回收。回收站内评分和 Delete 不生效。';
+    if(host?.android){
+      $('shortcutsTitle').textContent=framing?'相框导出':'触屏操作';
+      $('shortcutList').hidden=true;
+      if(!framing)$('shortcutNote').textContent='点照片查看大图，左右滑动换片，上滑返回。长按照片可多选，再点同一星级可清空评分。单张回收后可点提示条撤销。卸载应用或清除数据前，请先恢复回收站里的照片。';
+    }
     $('layout').classList.remove('open');
     dialog.showModal();
     dialog.scrollTop=0;
@@ -35,7 +40,7 @@
     if(document.querySelector('dialog[open]:not(#settingsDialog)'))return;
     if(!dialog.open){
       if(e.key!=='?'||e.ctrlKey||e.altKey||e.metaKey||$('layout').inert||
-        e.target.closest('textarea,input[type=text],input[type=search],:is(select:open)'))return;
+        e.target.closest(host?.android?'textarea,input,select':'textarea,input[type=text],input[type=search],:is(select:open)'))return;
       e.preventDefault();
       e.stopImmediatePropagation();
       showSettings(true);
@@ -81,6 +86,7 @@
       available:'发现新版本 v'+latest+'，可前往 GitHub 查看更新说明并下载。',
       current:'当前已是最新版本。',
       ahead:'当前版本高于 GitHub 发布的 v'+latest+'，无需更新。',
+      noAndroid:'GitHub 暂无可下载的 Android 版本。',
       offline:'无法连接 GitHub，请检查网络后重试。',
       invalid:'无法识别最新版本，请在 GitHub 发布页核对。'
     }[state]||'暂时无法获取版本信息，请稍后重试。';

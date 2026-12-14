@@ -1,0 +1,120 @@
+package io.github.rayyu999.photodesk;
+
+import android.app.Activity;
+import android.graphics.*;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.DocumentsContract;
+import android.util.Log;
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.util.*;
+import org.json.*;
+import static io.github.rayyu999.photodesk.Library.json;
+
+public final class Smoke extends Activity implements Library.Host {
+    private static final String TAG="PhotoDeskSmoke";
+    private JSONObject result;
+    private Library lib;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        new Thread(()->{
+            try { runTests(); Log.i(TAG,"PASS all"); }
+            catch(Throwable e) { Log.e(TAG,"FAIL",e); }
+            finally { if(lib!=null)lib.close(); runOnUiThread(this::finish); }
+        }).start();
+    }
+    @Override public void post(String type,Object data) {
+        if("error".equals(type))throw new AssertionError(data);
+        if(type.equals("binResult")||type.equals("frameResult")||type.equals("editResult")||type.equals("done"))
+            result=(JSONObject)data;
+    }
+    private void expect(boolean ok,String what) {
+        if(!ok)throw new AssertionError(what+" "+result);
+        Log.i(TAG,"PASS "+what);
+    }
+    private void start() {
+        lib=new Library(getApplicationContext(),this);
+        lib.receive("ready",json());
+    }
+    private void action(String name,JSONObject args,int count) throws Exception {
+        result=null;
+        lib.receive(name,args);
+        expect(result!=null&&result.getInt("count")==count,name+" "+count);
+    }
+    private Uri tree(File dir){ return DocumentsContract.buildTreeDocumentUri(Fixtures.AUTH,dir.getName()); }
+    private void runTests() throws Exception {
+        if(!getPackageName().endsWith(".tests"))throw new AssertionError();
+        deleteDatabase("photos.db");
+        File folder=Files.createTempDirectory(getFilesDir().toPath(),"input").toFile();
+        File output=Files.createTempDirectory(getFilesDir().toPath(),"output").toFile();
+        File jpg=new File(folder,"sample.jpg"), raf=new File(folder,"sample.RAF");
+        Bitmap red=Bitmap.createBitmap(180,90,Bitmap.Config.ARGB_8888);
+        red.eraseColor(Color.RED);
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        red.compress(Bitmap.CompressFormat.JPEG,95,bytes);red.recycle();
+        byte[] jpeg=bytes.toByteArray();
+        Files.write(jpg.toPath(),jpeg);
+        ByteBuffer raw=ByteBuffer.allocate(128+jpeg.length);
+        raw.put("FUJIFILMCCD-RAW ".getBytes("US-ASCII"));
+        raw.position(28);raw.put("X-SAMPLE".getBytes("US-ASCII"));
+        raw.position(84);raw.putInt(128).putInt(jpeg.length);
+        raw.position(128);raw.put(jpeg);Files.write(raf.toPath(),raw.array());
+        Files.write(new File(folder,"broken.RAF").toPath(),new byte[26]);
+        start();
+        lib.scan(tree(folder),true);
+        expect(lib.photos.size()==2&&result.getInt("skipped")==1,"JPEG and RAF imported, invalid RAF skipped");
+        JSONObject a=null,b=null;
+        for(JSONObject p:lib.photos.values()) {
+            if(p.getString("file").endsWith(".jpg"))a=p;else b=p;
+            try(InputStream in=lib.preview(p.getString("id"),p.getString("version"),false)){
+                expect(BitmapFactory.decodeStream(in).getWidth()==180,"preview "+p.getString("file"));
+            }
+        }
+        expect(b.getJSONObject("info").getString("camera").equals("X-SAMPLE"),"RAF header");
+        String id=a.getString("id");
+        lib.receive("edit",json("editId",1,"id",id,"version",a.getString("version"),"stars",4));
+        lib.close();start();
+        expect(lib.photos.get(id).getInt("stars")==4&&lib.photos.get(b.getString("id")).getInt("stars")==0,"SQLite rating after restart");
+        JSONArray items=new JSONArray().put(a).put(b);
+        JSONObject batch=json("items",items);
+        Fixtures.readOnly=true;
+        action("recycle",batch,0);
+        expect(jpg.exists()&&raf.exists(),"no deletion if move unsupported");
+        Fixtures.readOnly=false;
+        action("recycle",batch,2);
+        String token=result.getString("token");
+        expect(!jpg.exists()&&!raf.exists(),"both originals moved");
+        action("undoBatch",json("token",token),2);
+        expect(Arrays.equals(jpeg,Files.readAllBytes(jpg.toPath()))&&Arrays.equals(raw.array(),Files.readAllBytes(raf.toPath())),"batch undo exact bytes");
+        JSONObject options=json("size",1080,"margin",10,"border",10,"borderAt","photo","background","white","format","png");
+        lib.export(tree(output),json("items",items,"options",options));
+        expect(result.getJSONArray("saved").length()==2&&output.list().length==2,"export with name collision");
+        for(File file:output.listFiles()){
+            Bitmap square=BitmapFactory.decodeFile(file.toString());
+            expect(square.getWidth()==1080&&square.getHeight()==1080&&square.getPixel(0,0)==Color.WHITE
+                &&square.getPixel(110,540)==Color.BLACK&&Color.red(square.getPixel(540,540))>240,"square pixels");
+            square.recycle();
+        }
+        lib.addFrames(Collections.singleton(Uri.parse(b.getString("uri"))));
+        JSONObject temp=result.getJSONArray("added").getJSONObject(0);
+        lib.export(tree(output),json("items",new JSONArray().put(temp),"options",options.put("format","jpg")));
+        expect(result.getJSONArray("saved").length()==1&&output.list().length==3,"temporary frame input");
+        action("recycle",json("items",new JSONArray().put(a)),1);
+        lib.close();start();
+        expect(lib.photos.get(id).optBoolean("trashed"),"bin persisted and skipped on scan");
+        Files.write(jpg.toPath(),new byte[]{7});
+        action("restore",json("item",a),0);
+        expect(jpg.length()==1,"conflict preserved");
+        Files.delete(jpg.toPath());
+        action("restore",json("item",a),1);
+        action("recycle",batch,2);
+        JSONObject moved=lib.photos.get(id);
+        File changed=new File(getFilesDir(),DocumentsContract.getDocumentId(Uri.parse(moved.getString("trashUri"))));
+        Files.write(changed.toPath(),new byte[jpeg.length]);changed.setLastModified(moved.getLong("modified"));
+        action("emptyBin",json("items",items,"keep",new JSONArray()),1);
+        expect(changed.exists()&&lib.photos.size()==1&&lib.photos.containsKey(id),"changed content retained, unmodified item purged");
+    }
+}

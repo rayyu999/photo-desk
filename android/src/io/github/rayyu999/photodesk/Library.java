@@ -1,0 +1,395 @@
+package io.github.rayyu999.photodesk;
+
+import android.content.*;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import org.json.*;
+
+import static io.github.rayyu999.photodesk.Documents.*;
+
+final class Library {
+    interface Host { void post(String type, Object data); }
+    final Host host;
+    final Documents docs;
+    final Map<String, JSONObject> photos = new ConcurrentHashMap<>();
+    private final Map<String, JSONObject> temporary = new ConcurrentHashMap<>();
+    private final Map<String, JSONObject> folders = new LinkedHashMap<>();
+    private final Context context;
+    private final Bin bin;
+    private final File cache;
+    private SQLiteDatabase db;
+    volatile boolean stopScan, stopFrames;
+
+    static JSONObject json(Object... fields) {
+        JSONObject o = new JSONObject();
+        try {
+            for (int i = 0; i < fields.length; i += 2) o.put((String)fields[i],fields[i+1]);
+        } catch (JSONException e) { throw new IllegalArgumentException(e); }
+        return o;
+    }
+    static String token() { return UUID.randomUUID().toString().replace("-",""); }
+    static JSONObject copy(JSONObject o) throws Exception { return new JSONObject(o.toString()); }
+    static String reason(Exception e) {
+        if (e instanceof SecurityException) return "授权不足，请重新选择可读写的目录";
+        if (e instanceof FileNotFoundException) return "文件不存在或已离线";
+        return e instanceof IOException && e.getMessage() != null ? e.getMessage() : "文件无法处理，请检查权限或连接";
+    }
+
+    Library(Context c, Host host) {
+        this.context = c;
+        this.host = host;
+        docs = new Documents(c.getContentResolver());
+        cache = new File(c.getCacheDir(),"previews");
+        bin = new Bin(this);
+    }
+
+    // All catalog mutations run on the activity's serial worker. Preview readers
+    // only see immutable, committed snapshots, never a path supplied by the page.
+    private void open() throws Exception {
+        db = context.openOrCreateDatabase("photos.db",0,null);
+        db.execSQL("CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, data TEXT NOT NULL)");
+        try (Cursor c = db.rawQuery("SELECT id, data FROM records",null)) {
+            while (c.moveToNext()) {
+                String key = c.getString(0);
+                JSONObject row = new JSONObject(c.getString(1));
+                if (key.startsWith("root:")) folders.put(row.getString("root"),row);
+                else photos.put(key,row);
+            }
+        }
+        cache.mkdirs();
+        prune();
+        bin.recover();
+    }
+    void close() { if (db != null) db.close(); }
+    private void write(String key, JSONObject p) {
+        db.execSQL("INSERT OR REPLACE INTO records(id,data) VALUES(?,?)",new Object[]{key,p.toString()});
+    }
+    void save(JSONObject p) {
+        String id = p.optString("id");
+        write(id,p);
+        photos.put(id,p);
+    }
+    void remove(JSONObject p) {
+        String id = p.optString("id");
+        db.delete("records","id=?",new String[]{id});
+        photos.remove(id);
+        new File(cache,p.optString("version")).delete();
+    }
+    private void commit(List<JSONObject> changes) {
+        db.beginTransaction();
+        try {
+            for (JSONObject p : changes) write(p.optString("id"),p);
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+        for (JSONObject p : changes) photos.put(p.optString("id"),p);
+    }
+    static JSONObject show(JSONObject p) throws Exception {
+        JSONObject row = new JSONObject();
+        for (String key : new String[]{"id","version","file","path","directory","bytes","info","stars","offline",
+                "trashed","trashAt","trashBatch","trashPath","binStatus","root"}) row.put(key,p.opt(key));
+        row.put("offline",p.optBoolean("offline") || p.has("pending")).put("trashed",p.optBoolean("trashed"));
+        return row;
+    }
+    private JSONArray roots() {
+        JSONArray result = new JSONArray();
+        for (JSONObject f : folders.values())
+            result.put(json("path",f.optString("path"),"recursive",f.optBoolean("recursive"),"root",f.optString("root")));
+        return result;
+    }
+    private boolean active(JSONObject p) {
+        return p.optBoolean("trashed") || folders.containsKey(p.optString("root")) && !p.optBoolean("hidden");
+    }
+    void publish() throws Exception {
+        JSONArray results = new JSONArray();
+        for (JSONObject p : photos.values()) if (active(p)) results.put(show(p));
+        host.post("library",json("folders",roots(),"photos",results));
+    }
+
+    void receive(String action, JSONObject m) {
+        try {
+            switch (action) {
+                case "ready":
+                    open();
+                    host.post("appVersion",context.getPackageManager().getPackageInfo(context.getPackageName(),0).versionName);
+                    publish();
+                    if (!folders.isEmpty()) scan(null,false);
+                    break;
+                case "refresh": scan(null,false); break;
+                case "edit": edit(m); break;
+                case "detach":
+                    for (JSONObject f : new ArrayList<>(folders.values())) {
+                        if (f.getString("path").equals(m.getString("path"))) {
+                            db.delete("records","id=?",new String[]{"root:"+f.getString("root")});
+                            folders.remove(f.getString("root"));
+                            break;
+                        }
+                    }
+                    publish();
+                    break;
+                case "removeFrames":
+                    JSONArray ids = m.getJSONArray("ids");
+                    for (int i=0; i<ids.length(); i++) temporary.remove(ids.getString(i));
+                    break;
+                case "refreshBin": case "recycle": case "restore": case "purge":
+                case "undoBatch": case "emptyBin": case "forgetMissing":
+                    bin.execute(action,m);
+                    break;
+            }
+        } catch (Exception e) { host.post("error",reason(e)); }
+    }
+
+    JSONObject ticket(JSONObject key, boolean trashed) throws Exception {
+        JSONObject p = photos.get(key.getString("id"));
+        if (p == null || !active(p) || trashed != p.optBoolean("trashed") ||
+                !p.getString("version").equals(key.getString("version"))) throw new IOException("照片已变化，请刷新图库");
+        return p;
+    }
+    FileInfo live(JSONObject p) throws Exception {
+        FileInfo f = docs.stat(Uri.parse(p.getString("uri")));
+        if (p.has("pending") || !f.matches(p) || p.has("identity") && !docs.hash(f.uri).equals(p.getString("identity"))) throw new IOException("原文件已变化，请刷新图库");
+        return f;
+    }
+    private void edit(JSONObject m) throws Exception {
+        JSONArray items = m.has("items") ? m.getJSONArray("items") : new JSONArray().put(m);
+        List<JSONObject> changes = new ArrayList<>();
+        JSONObject answer = json("editId",m.getLong("editId"));
+        try {
+            for (int i=0; i<items.length(); i++) {
+                JSONObject input = items.getJSONObject(i);
+                JSONObject p = ticket(input,false);
+                int stars = input.getInt("stars");
+                if (stars < 0 || stars > 5) throw new IOException("星级无效");
+                live(p);
+                changes.add(copy(p).put("stars",stars));
+            }
+            commit(changes);
+        } catch (Exception e) {
+            JSONArray current = new JSONArray();
+            for (int i=0; i<items.length(); i++) {
+                JSONObject p = photos.get(items.getJSONObject(i).getString("id"));
+                if (p != null && active(p)) current.put(show(p));
+            }
+            answer.put("error",reason(e)).put("photos",current);
+        }
+        host.post("editResult",answer);
+    }
+
+    private String label(Uri tree) throws Exception {
+        FileInfo f = docs.stat(root(tree));
+        if (!f.folder || f.name.equalsIgnoreCase(Bin.NAME) ||
+                Arrays.asList(DocumentsContract.getDocumentId(f.uri).toLowerCase(Locale.ROOT).split("[:/]")).contains(Bin.NAME))
+            throw new IOException("请选择照片目录，不能直接导入回收站");
+        String path = "授权目录\\" + f.name;
+        for (JSONObject other : folders.values()) {
+            if (other.optString("root").equals(tree.toString())) return other.getString("path");
+            if (path.equalsIgnoreCase(other.optString("path"))) path += " · " + f.id().substring(0,6);
+        }
+        return path;
+    }
+    void chosen(Uri tree) {
+        try { host.post("chosen",label(tree)); }
+        catch (Exception e) { host.post("error",reason(e)); }
+    }
+
+    private static final class Scan {
+        int skipped, unsupported, count;
+        final JSONArray issues = new JSONArray();
+        final List<JSONObject> batch = new ArrayList<>();
+        void skip(String label, Exception e) {
+            skipped++;
+            if (issues.length()<100) issues.put(json("path",label,"reason",reason(e)));
+        }
+    }
+    void scan(Uri tree, boolean recursive) {
+        stopScan = false;
+        Scan s = new Scan();
+        try {
+            Collection<JSONObject> targets = folders.values();
+            if (tree != null) {
+                String path = label(tree);
+                JSONObject f = json("path",path,"root",tree.toString(),"recursive",recursive);
+                write("root:"+tree,f);
+                folders.put(tree.toString(),f);
+                targets = Collections.singletonList(f);
+            }
+            for (JSONObject f : targets) {
+                if (stopScan) break;
+                String path = f.getString("path");
+                host.post("scanning",json("folders",roots(),"path",path,"imported",tree!=null));
+                String key = f.getString("root");
+                Set<String> seen = new HashSet<>();
+                boolean reachable = true;
+                try {
+                    walk(f,root(Uri.parse(key)),path,s,seen,new HashSet<>(),0);
+                } catch (Exception e) { s.skip(path,e); reachable = false; }
+                flush(s);
+                if (stopScan) break;
+                List<JSONObject> stale = new ArrayList<>();
+                for (JSONObject p : photos.values()) {
+                    if (!p.has("pending") && !p.optBoolean("trashed") && key.equals(p.optString("root")) && !seen.contains(p.optString("id")))
+                        stale.add(copy(p).put("hidden",reachable).put("offline",!reachable));
+                }
+                commit(stale);
+            }
+            publish();
+            prune();
+        } catch (Exception e) { s.skip("图库",e); }
+        finally {
+            host.post("done",json("cancelled",stopScan,"issues",s.issues,"skipped",s.skipped,"unsupported",s.unsupported));
+        }
+    }
+    private void walk(JSONObject folder, Uri parent, String path, Scan s, Set<String> seen, Set<Uri> visited, int depth) throws Exception {
+        if (!visited.add(parent) || depth > 64) return;
+        for (FileInfo f : docs.children(parent)) {
+            if (stopScan) return;
+            String full = path + "\\" + f.name;
+            if (f.folder) {
+                if (folder.getBoolean("recursive") && !f.name.equalsIgnoreCase(Bin.NAME) &&
+                        !f.name.equalsIgnoreCase("@eaDir") && !f.name.equalsIgnoreCase("#recycle"))
+                    walk(folder,f.uri,full,s,seen,visited,depth+1);
+                continue;
+            }
+            if (!Images.supported(f.name)) { s.unsupported++; continue; }
+            String id = f.id();
+            JSONObject before = photos.get(id);
+            if (before != null && before.has("pending")) {
+                s.skip(full,new IOException("上次移动尚未核实，请先刷新回收站")); continue;
+            }
+            if (before != null && before.optBoolean("trashed")) {
+                s.skip(full,new IOException("原路径有未恢复的同名回收记录")); continue;
+            }
+            try {
+                // For providers without timestamps, use content identity instead of
+                // silently dropping ratings or reusing a stale thumbnail on each scan.
+                String hash = f.date > 0 && f.size > 0 ? null : docs.hash(f.uri);
+                boolean same = before != null && f.matches(before) && (hash == null || hash.equals(before.optString("identity")));
+                JSONObject info = same ? before.getJSONObject("info") : Images.info(docs.resolver,f.uri,f.name,f.date);
+                JSONObject p = json("id",id,"uri",f.uri.toString(),"parent",parent.toString(),"root",folder.getString("root"),
+                    "path",full,"directory",path,"file",f.name,"bytes",f.size,"modified",f.date,"identity",hash,"info",info,
+                    "version",same ? before.getString("version") : token(),"stars",same ? before.optInt("stars") : 0);
+                seen.add(id);
+                s.batch.add(p);
+                if (s.batch.size() >= 48 || s.count == 0 && s.batch.size() >= 8) flush(s);
+            } catch (Exception e) { s.skip(full,e); }
+        }
+    }
+    private void flush(Scan s) throws Exception {
+        if (s.batch.isEmpty()) return;
+        commit(s.batch);
+        JSONArray rows = new JSONArray();
+        for (JSONObject p : s.batch) rows.put(show(p));
+        s.count += s.batch.size();
+        s.batch.clear();
+        host.post("batch",json("photos",rows,"count",s.count,"skipped",s.skipped,"unsupported",s.unsupported));
+    }
+
+    InputStream preview(String id, String version, boolean large) throws Exception {
+        JSONObject p = temporary.get(id);
+        boolean temp = p != null;
+        if (!temp) p = photos.get(id);
+        if (p == null || !p.getString("version").equals(version)) throw new FileNotFoundException();
+        File file = new File(cache,p.getString("version"));
+        if (!large && !temp && file.isFile()) {
+            file.setLastModified(System.currentTimeMillis());
+            return new FileInputStream(file);
+        }
+        Uri uri = Uri.parse(p.getString(p.optBoolean("trashed") ? "trashUri" : "uri"));
+        byte[] bytes = Images.preview(docs.resolver,uri,p.getString("file"),large ? 2560 : 512);
+        if (!large && !temp) {
+            try {
+                File tmp = File.createTempFile("thumb",null,cache);
+                try (OutputStream out = new FileOutputStream(tmp)) { out.write(bytes); }
+                if (!tmp.renameTo(file)) tmp.delete();
+            } catch (IOException ignored) { }
+        }
+        return new ByteArrayInputStream(bytes);
+    }
+    private void prune() {
+        File[] files = cache.listFiles();
+        if (files == null) return;
+        long bytes = 0;
+        for (File f : files) bytes += f.length();
+        if (bytes < 256L * 1024 * 1024) return;
+        Arrays.sort(files, Comparator.comparingLong(File::lastModified));
+        for (File f : files) {
+            if (bytes < 224L * 1024 * 1024) break;
+            long size = f.length();
+            if (f.delete()) bytes -= size;
+        }
+    }
+
+    void addFrames(Set<Uri> files) {
+        stopFrames = false;
+        JSONArray added = new JSONArray(), issues = new JSONArray();
+        int n=0;
+        for (Uri uri : files) {
+            if (stopFrames) break;
+            String name = "文件 " + (n+1);
+            try {
+                if (!"content".equals(uri.getScheme())) throw new IOException("文件来源不可用");
+                try (Cursor c = docs.resolver.query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
+                    if (c != null && c.moveToFirst()) name = c.getString(0);
+                }
+                if (!Images.supported(name)) throw new IOException("不支持此文件格式");
+                String id = "frame-"+token();
+                String key = digest(uri.toString().getBytes("UTF-8")).substring(0,12);
+                JSONObject p = json("id",id,"uri",uri.toString(),"file",name,"path","临时图片\\"+key+"\\"+name,
+                    "version",token(),"info",Images.info(docs.resolver,uri,name,0),"stars",0);
+                temporary.put(id,p);
+                added.put(show(p));
+            } catch (Exception e) { issues.put(json("path",name,"reason",reason(e))); }
+            host.post("frameProgress",json("current",++n,"total",files.size()));
+        }
+        host.post("frameResult",json("added",added,"issues",issues,"cancelled",stopFrames));
+    }
+    void export(Uri tree, JSONObject job) {
+        stopFrames = false;
+        JSONArray saved = new JSONArray(), issues = new JSONArray();
+        String path = "";
+        try {
+            Uri directory = root(tree);
+            path = docs.stat(directory).name;
+            JSONArray items = job.getJSONArray("items");
+            JSONObject options = job.getJSONObject("options");
+            boolean png = "png".equals(options.getString("format"));
+            Set<String> names = new HashSet<>();
+            for (FileInfo f: docs.children(directory)) names.add(f.name.toLowerCase(Locale.ROOT));
+            for (int i=0; i<items.length() && !stopFrames; i++) {
+                String name = "图片 "+(i+1);
+                Uri result = null;
+                try {
+                    JSONObject key = items.getJSONObject(i);
+                    JSONObject p = temporary.get(key.getString("id"));
+                    if (p == null) { p = ticket(key,false); live(p); }
+                    if (!key.getString("version").equals(p.getString("version"))) throw new IOException("请重新选择图片");
+                    name = p.getString("file");
+                    String stem = name.replaceFirst("\\.[^.]*$","").replaceAll("[/\\\\]","_")+"-相框";
+                    String file;
+                    int number = 1;
+                    do {
+                        file = stem + (number==1 ? "" : " ("+number+")") + (png?".png":".jpg");
+                        number++;
+                    } while (!names.add(file.toLowerCase(Locale.ROOT)));
+                    result = DocumentsContract.createDocument(docs.resolver,directory,png?"image/png":"image/jpeg",file);
+                    if (result == null) throw new IOException("无法创建文件，请检查目录权限");
+                    try (OutputStream out = docs.resolver.openOutputStream(result,"w")) {
+                        if (out == null) throw new IOException("无法写入文件");
+                        Images.export(docs.resolver,Uri.parse(p.getString("uri")),name,options,out);
+                    }
+                    saved.put(path+"\\"+file);
+                } catch (Exception | OutOfMemoryError e) {
+                    if (result != null) try { DocumentsContract.deleteDocument(docs.resolver,result); } catch (Exception ignored) {}
+                    issues.put(json("path",name,"reason",e instanceof Exception?reason((Exception)e):"内存不足，请降低导出尺寸"));
+                }
+                host.post("frameProgress",json("current",i+1,"total",items.length()));
+            }
+        } catch (Exception e) { issues.put(json("path",path,"reason",reason(e))); }
+        host.post("frameResult",json("saved",saved,"directory",path,"issues",issues,"cancelled",stopFrames));
+    }
+}

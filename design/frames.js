@@ -12,7 +12,7 @@ function setupFrames({library,source,send}) {
   const pathKey=p=>p.path.toUpperCase();
   const gap=()=>Math.round(settings.size*settings.margin/100);
   const options=()=>({...settings,border:settings.background==='black'?0:settings.border});
-  const raw=p=>!/\.(png|jpeg|jpg)$/i.test(p.file);
+  const raw=p=>!/\.(png|jpeg|jpg|heic|heif|webp)$/i.test(p.file);
   const pressed=(button,yes)=>button.setAttribute('aria-pressed',String(yes));
 
   const importTitle=$('import').title;
@@ -189,7 +189,7 @@ function setupFrames({library,source,send}) {
       }else if(queue[i].id!==p.id||queue[i].version!==p.version){
         unused.push(queue[i]);queue[i]=p;
       }
-      first??=i;
+      if(first==null)first=i;
     }
     release(unused);
     if(first!==undefined){index=first;render()}

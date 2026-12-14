@@ -1,0 +1,85 @@
+/* The app content already lives inside the Android system insets. */
+:root{--bar:66px;--pad:12px;--aside:min(280px,84vw)}
+body{-webkit-tap-highlight-color:transparent;-webkit-user-select:none;overscroll-behavior:none}
+button,.tile{touch-action:manipulation}
+button:focus{outline:none}
+kbd,#fileInfo,#selectionInfo,#left,#hint,.views,.arrow,#rating::before,.picking #title,.picking #amount{display:none}
+header{min-height:56px;flex-wrap:nowrap;gap:0}
+.heading{height:56px;gap:5px}
+#amount{display:inline-block;font-size:12px;padding:2px 6px}
+#title{font-size:18px;letter-spacing:0}
+#menu,#infoButton,#frameMenu,#fold,#demo,#closeInfo,.iconbtn{width:44px;height:44px;flex-shrink:0}
+#menu,#frameMenu{margin-left:-9px}
+.viewTools{gap:0;flex:none}
+#touchFilter,#touchMulti,#touchAll,#closeSheet,#review{font-size:14px;height:44px;min-width:44px;padding:0 7px}
+#touchFilter.on{background:var(--active-bg);font-weight:600}
+#touchCount{font-size:16px}
+#touchSheet{margin:auto auto 0;width:min(100vw,510px);max-width:none;padding:14px 20px 22px;border-radius:20px 20px 0 0}
+#touchSheet h3{margin-bottom:10px}
+#touchSheet #tools{padding:0;display:grid;grid-template-columns:1fr;gap:12px}
+#touchSheet select{width:100%;font-size:15px;height:46px;-webkit-appearance:none}
+#touchSheet #sizeBox{display:flex;padding:0;margin:0;border:none;height:46px}
+#touchSheet #size{flex:1;min-width:0;height:36px;margin:0 10px}
+#touchSheet #advance{display:flex;height:46px;font-size:14px}
+#advance span{display:inline;margin-left:6px}
+nav button,#import,#settings{min-height:44px}
+#folderList .dir .manage{display:flex;width:38px;height:40px}
+#folderList .dir .qty{display:none}
+#gridView{padding:14px var(--pad)}
+#tiles .frame{aspect-ratio:auto;height:0;padding-top:66.66667%}
+#tiles .frame img{position:absolute;left:0;top:0}
+#tiles .caption{font-size:12px}
+#tiles .check{width:24px;height:24px}
+#tiles .caption b{min-width:0}
+.canvas{touch-action:none}
+#controls{height:var(--bar);padding:0 10px;display:flex;gap:0;justify-content:space-evenly}
+#controls #rating button{width:min(13vw,48px);height:46px}
+#rating button svg{width:25px;height:25px}
+#controls #rating button:not(.lit) svg{fill:none;color:var(--muted-icon)}
+#controls #rating button.lit svg{fill:var(--star);color:var(--star)}
+.action{flex:none}
+#mark,#purge,#forget{min-width:46px;height:44px;padding:0 12px}
+#mark.restore span{display:inline}
+#mark svg{width:19px;height:19px}
+#toast{max-width:calc(100vw - 20px)}
+#undo{min-height:40px}
+#framePage .segments button,#framePage button.secondary,.frameActions button,#frameBack,#frameReset,#framePicker button{min-height:42px}
+#touchSheet #size,#framePage input[type=range]{
+  -webkit-appearance:none;height:40px;margin-block:0;background-size:100% 4px;background-position:center;background-repeat:no-repeat;
+}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none}
+#touchSheet #size::-webkit-slider-thumb,#framePage input[type=range]::-webkit-slider-thumb{width:22px;height:22px}
+#frameCanvas{top:0;left:0}
+#frameEmpty{padding:8px}
+#frameGrid img{height:100px}
+@media (max-width:525px){
+  .frameHead{display:grid;grid-template-columns:40px 1fr auto;padding:8px 12px;gap:4px}
+  #frameSources{grid-column:1/-1;width:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .framePanel{flex:none}
+  #frameEmpty small,#frameEmpty span{display:none}
+}
+@media (max-width:380px){
+  #menu{margin-right:-5px}
+  #amount{display:none}
+  #touchFilter svg{display:none}
+  #purge,#forget,#mark.restore{font-size:12px;padding:0 7px}
+}
+@supports not (inset:0){
+  .canvas{left:var(--stage-x);right:var(--stage-x);top:14px;bottom:40px}
+  #tiles .mini svg.ico:nth-child(n+2),#tiles .mini.none svg.ico{display:none}
+  #tiles .mini i{display:inline}
+  #import .ico,#settings .ico,#frameMenu .ico,nav button .ico{margin-right:8px}
+  aside,#veil{top:0;bottom:0;left:0}
+  #veil{right:0;width:100vw;height:100vh}
+  .action button:not([hidden])+button,.dialogActions button+button,#toast #undo{margin-left:8px}
+  .libraryStatus span,.checkRow span,#startImport .ico,.importFolder .ico,#notice .ico,#frameEntry .ico{margin-right:6px}
+  .libraryStatus img,.checkRow input{margin-right:8px}
+  .frame .missing{left:0;top:0;right:0;bottom:0}
+  #toast{bottom:calc(var(--bar) + 10px)}
+  .framePaper{min-width:0;min-height:0}
+  #rating button.lit svg{fill:currentColor}
+  .picker select{-webkit-appearance:none}
+}
+@media(max-width:490px){
+  #controls #mark:not(.restore) span{display:none}
+}

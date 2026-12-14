@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.rayyu999.photodesk.tests">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <application android:label="Photo Desk tests" android:allowBackup="false">
+        <activity android:name="io.github.rayyu999.photodesk.Smoke" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <provider android:name="io.github.rayyu999.photodesk.Fixtures"
+            android:exported="true" android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS"
+            android:authorities="io.github.rayyu999.photodesk.tests.docs"/>
+    </application>
+</manifest>

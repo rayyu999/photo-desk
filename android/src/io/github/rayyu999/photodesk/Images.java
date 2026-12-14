@@ -1,0 +1,653 @@
+package io.github.rayyu999.photodesk;
+
+import android.content.ContentResolver;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.media.ExifInterface;
+import android.net.Uri;
+
+import org.json.JSONObject;
+
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.Locale;
+
+/**
+ * Reads image metadata and previews from Android content URIs and composites
+ * framed exports. Files are only ever opened through the resolver; the caller
+ * owns the URI and the output stream.
+ *
+ * Fujifilm RAF files use the camera-embedded JPEG, located through the bounded
+ * header documented for the format. Everything else goes through
+ * BitmapFactory, with the EXIF thumbnail as a last-resort preview. The
+ * platform ExifInterface covers JPEG/PNG/WebP/HEIF; its EXIF fallback also
+ * works for some RAW containers on newer releases.
+ */
+final class Images {
+    private Images() {}
+
+    // Matches app/RafPreview.cs. Only these offsets are read from the RAW.
+    private static final int RAF_HEADER = 108;
+    private static final int RAF_CAMERA_OFFSET = 28;
+    private static final int RAF_CAMERA_LENGTH = 32;
+    private static final int RAF_JPEG_OFFSET = 84;
+    private static final int RAF_JPEG_LENGTH = 88;
+    private static final byte[] RAF_MAGIC =
+            "FUJIFILMCCD-RAW ".getBytes(StandardCharsets.US_ASCII);
+
+    // A camera preview far smaller than this. Reading more would be a corrupt
+    // header, and the decoded bitmap needs to fit beside it in memory.
+    private static final int MAX_EMBEDDED_BYTES = 64 * 1024 * 1024;
+    // Bounds and EXIF for embedded JPEGs live in the first bytes; avoid
+    // pulling a whole multi-megabyte preview just to list a file.
+    private static final int INFO_PREFIX_BYTES = 1024 * 1024;
+
+    private static final long MAX_PREVIEW_DECODE_PIXELS = 24_000_000L;
+    private static final long MAX_EXPORT_DECODE_PIXELS = 32_000_000L;
+
+    private static final String DATE_TAG_FORMAT = "yyyy:MM:dd HH:mm:ss";
+    private static final String DATE_OUTPUT_FORMAT = "yyyy.MM.dd HH:mm:ss";
+
+    static boolean supported(String name) {
+        switch (extension(name)) {
+            case "jpg":
+            case "jpeg":
+            case "png":
+            case "heic":
+            case "heif":
+            case "webp":
+            case "raf":
+            case "arw":
+            case "nef":
+            case "nrw":
+            case "cr2":
+            case "cr3":
+            case "dng":
+            case "orf":
+            case "rw2":
+            case "pef":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static JSONObject info(ContentResolver resolver, Uri uri, String name, long modifiedMs)
+            throws Exception {
+        Exif exif;
+        int rawWidth;
+        int rawHeight;
+        String headerCamera = null;
+
+        if ("raf".equals(extension(name))) {
+            RawEmbedded embedded = findRafEmbedded(resolver, uri);
+            if (embedded == null) throw new IOException("无法读取 RAF 内嵌预览");
+            headerCamera = embedded.camera;
+            byte[] head = readAt(resolver, uri, embedded.offset, embedded.length,
+                    INFO_PREFIX_BYTES);
+            BitmapFactory.Options bounds = boundsOfBytes(head);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                if (head.length < embedded.length) {
+                    head = readAt(resolver, uri, embedded.offset, embedded.length,
+                            MAX_EMBEDDED_BYTES);
+                    bounds = boundsOfBytes(head);
+                }
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
+                throw new IOException("无法读取 RAW 预览尺寸");
+            exif = exifOfBytes(head);
+            rawWidth = bounds.outWidth;
+            rawHeight = bounds.outHeight;
+        } else {
+            BitmapFactory.Options bounds = boundsOfStream(resolver, uri);
+            exif = exifOfStream(resolver, uri);
+            rawWidth = bounds.outWidth;
+            rawHeight = bounds.outHeight;
+            // HEIF/RAW codecs unavailable on older releases may still expose
+            // their dimensions in EXIF.
+            if (rawWidth <= 0 || rawHeight <= 0) {
+                rawWidth = exif.pixelWidth;
+                rawHeight = exif.pixelHeight;
+            }
+            if (rawWidth <= 0 || rawHeight <= 0) throw new IOException("无法读取图片尺寸");
+        }
+
+        int orientation = normalizeOrientation(exif.orientation);
+        boolean swap = orientation >= 5;
+        String camera = clean(exif.camera);
+        if (camera == null) camera = clean(headerCamera);
+        String lens = clean(exif.lens);
+        boolean fromExif = exif.taken != null;
+        String date = formatDate(fromExif ? exif.taken : new Date(modifiedMs));
+
+        JSONObject json = new JSONObject();
+        json.put("preview","raf".equals(extension(name)));
+        json.put("width", swap ? rawHeight : rawWidth);
+        json.put("height", swap ? rawWidth : rawHeight);
+        json.put("orientation", orientation);
+        json.put("date", date);
+        json.put("fromExif", fromExif);
+        json.put("camera", camera == null ? JSONObject.NULL : camera);
+        json.put("lens", lens == null ? JSONObject.NULL : lens);
+        return json;
+    }
+
+    static byte[] preview(ContentResolver resolver, Uri uri, String name, int edge)
+            throws Exception {
+        if (edge <= 0) throw new IllegalArgumentException("无效的预览尺寸");
+        Bitmap bitmap = decode(resolver, uri, name, edge, false);
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            int quality = edge > 512 ? 94 : 86;
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out))
+                throw new IOException("无法编码预览");
+            return out.toByteArray();
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    static void export(ContentResolver resolver, Uri uri, String name, JSONObject options,
+                       OutputStream out) throws Exception {
+        if (out == null) throw new IllegalArgumentException("缺少导出位置");
+        if (options == null) options = new JSONObject();
+
+        int size = options.optInt("size", 2048);
+        int margin = options.optInt("margin", 6);
+        int border = options.optInt("border", 0);
+        String background = optionText(options, "background", "white");
+        String borderAt = optionText(options, "borderAt", "photo");
+        String format = optionText(options, "format", "jpg");
+
+        boolean light = "white".equals(background);
+        if (!(size == 1080 || size == 2048 || size == 4096) ||
+                margin < 0 || margin > 25 || border < 0 || border > 80 ||
+                !(light || "black".equals(background)) ||
+                !("photo".equals(borderAt) || "canvas".equals(borderAt)) ||
+                !("jpg".equals(format) || "png".equals(format)))
+            throw new IllegalArgumentException("无效的相框设置，请重新选择");
+
+        // design/frames.js hides the stroke on a black canvas and sends 0.
+        if (!light) border = 0;
+        int gap = (size * margin + 50) / 100;
+        int edge = size - 2 * (gap + border);
+
+        Bitmap photo = decode(resolver, uri, name, edge, true);
+        Bitmap frame = null;
+        try {
+            int width = photo.getWidth();
+            int height = photo.getHeight();
+            int x = (size - width) / 2;
+            int y = (size - height) / 2;
+
+            frame = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(frame);
+            canvas.drawColor(light ? Color.WHITE : Color.BLACK);
+            if (border > 0 && light) {
+                Paint ink = new Paint();
+                ink.setColor(Color.BLACK);
+                if ("canvas".equals(borderAt)) {
+                    canvas.drawRect(0, 0, size, size, ink);
+                    ink.setColor(Color.WHITE);
+                    canvas.drawRect(border, border, size - border, size - border, ink);
+                } else {
+                    canvas.drawRect(x - border, y - border, x + width + border,
+                            y + height + border, ink);
+                    ink.setColor(Color.WHITE);
+                    canvas.drawRect(x, y, x + width, y + height, ink);
+                }
+            }
+            Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+            canvas.drawBitmap(photo, x, y, smooth);
+            photo.recycle();
+            photo = null;
+
+            Bitmap.CompressFormat codec = "png".equals(format)
+                    ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG;
+            // The caller owns out; flush what we write, never close it.
+            BufferedOutputStream buffered = new BufferedOutputStream(out, 64 * 1024);
+            if (!frame.compress(codec, 95, buffered)) throw new IOException("无法编码相框图片");
+            buffered.flush();
+        } finally {
+            if (photo != null) photo.recycle();
+            if (frame != null) frame.recycle();
+        }
+    }
+
+    // ---- decoding ---------------------------------------------------------
+
+    private static Bitmap decode(ContentResolver resolver, Uri uri, String name, int edge,
+                                 boolean exact) throws Exception {
+        if ("raf".equals(extension(name))) {
+            RawEmbedded embedded = findRafEmbedded(resolver, uri);
+            if (embedded == null) throw new IOException("无法读取 RAF 内嵌预览");
+            byte[] jpeg = readAt(resolver, uri, embedded.offset, embedded.length,
+                    MAX_EMBEDDED_BYTES);
+            if (jpeg.length != embedded.length) throw new IOException("RAF 内嵌预览不完整");
+            if (jpeg.length < 2 || (jpeg[0] & 0xFF) != 0xFF || (jpeg[1] & 0xFF) != 0xD8)
+                throw new IOException("RAF 内嵌预览不是 JPEG");
+            BitmapFactory.Options bounds = boundsOfBytes(jpeg);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
+                throw new IOException("无法读取 RAW 预览尺寸");
+            Exif exif = exifOfBytes(jpeg);
+            int sample = sampleSize(bounds.outWidth, bounds.outHeight, edge,
+                    exact ? MAX_EXPORT_DECODE_PIXELS : MAX_PREVIEW_DECODE_PIXELS);
+            Bitmap source = decodeBytes(jpeg, sample);
+            if (source == null) throw new IOException("无法解码 RAF 内嵌预览");
+            return finish(source, exif.orientation, edge, exact);
+        }
+
+        BitmapFactory.Options bounds = boundsOfStream(resolver, uri);
+        Exif exif = exifOfStream(resolver, uri);
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            int sample = sampleSize(bounds.outWidth, bounds.outHeight, edge,
+                    exact ? MAX_EXPORT_DECODE_PIXELS : MAX_PREVIEW_DECODE_PIXELS);
+            Bitmap source = decodeStream(resolver, uri, sample);
+            if (source != null) return finish(source, exif.orientation, edge, exact);
+        }
+        // DNG and some system RAW decoders expose only a thumbnail, or the
+        // full image is damaged but the EXIF preview survived.
+        Bitmap thumbnail = thumbnailOf(resolver, uri);
+        if (thumbnail != null) return finish(thumbnail, exif.orientation, edge, exact);
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
+            throw new IOException("无法读取图片尺寸");
+        throw new IOException("无法解码图片");
+    }
+
+    // Scales (down for previews, exactly to edge for exports) and applies the
+    // EXIF orientation in one draw, so only the decoded source and the result
+    // coexist in memory.
+    private static Bitmap finish(Bitmap source, int orientation, int edge, boolean exact) {
+        int sourceWidth = source.getWidth();
+        int sourceHeight = source.getHeight();
+        long longest = Math.max(sourceWidth, sourceHeight);
+        double scale = 1.0;
+        if (exact || longest > edge) scale = (double) edge / longest;
+        int scaledWidth = Math.max(1, (int) Math.round(sourceWidth * scale));
+        int scaledHeight = Math.max(1, (int) Math.round(sourceHeight * scale));
+
+        orientation = normalizeOrientation(orientation);
+        if (orientation == 1 && scale == 1.0) return source;
+
+        boolean swap = orientation >= 5;
+        Bitmap result = Bitmap.createBitmap(
+                swap ? scaledHeight : scaledWidth,
+                swap ? scaledWidth : scaledHeight,
+                Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(result);
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+        Matrix matrix = orientationMatrix(orientation, sourceWidth, sourceHeight);
+        if (scale != 1.0) matrix.postScale((float) scale, (float) scale);
+        canvas.drawBitmap(source, matrix, paint);
+        source.recycle();
+        return result;
+    }
+
+    // Maps the stored pixel grid onto the upright image. Values are the three
+    // rows of an android.graphics.Matrix, matching the WIC transforms used by
+    // app/Photos.cs. Orientation 5..8 swap the output dimensions.
+    private static Matrix orientationMatrix(int orientation, int width, int height) {
+        Matrix matrix = new Matrix();
+        switch (orientation) {
+            case 2: // mirror horizontally
+                matrix.setValues(new float[]{-1, 0, width, 0, 1, 0, 0, 0, 1});
+                break;
+            case 3: // rotate 180
+                matrix.setValues(new float[]{-1, 0, width, 0, -1, height, 0, 0, 1});
+                break;
+            case 4: // mirror vertically
+                matrix.setValues(new float[]{1, 0, 0, 0, -1, height, 0, 0, 1});
+                break;
+            case 5: // transpose
+                matrix.setValues(new float[]{0, 1, 0, 1, 0, 0, 0, 0, 1});
+                break;
+            case 6: // rotate 90 clockwise
+                matrix.setValues(new float[]{0, -1, height, 1, 0, 0, 0, 0, 1});
+                break;
+            case 7: // transverse
+                matrix.setValues(new float[]{0, -1, height, -1, 0, width, 0, 0, 1});
+                break;
+            case 8: // rotate 270 clockwise
+                matrix.setValues(new float[]{0, 1, 0, -1, 0, width, 0, 0, 1});
+                break;
+            default: // 1, or an invalid value
+                break;
+        }
+        return matrix;
+    }
+
+    private static Bitmap decodeStream(ContentResolver resolver, Uri uri, int sample)
+            throws IOException {
+        int attempt = 0;
+        while (true) {
+            InputStream in = null;
+            try {
+                in = open(resolver, uri);
+                return BitmapFactory.decodeStream(in, null, pixelOptions(sample));
+            } catch (OutOfMemoryError e) {
+                // BitmapFactory only samples in powers of two. Step down once
+                // or twice before giving up on a very large photograph.
+                if (++attempt >= 3) throw e;
+                sample *= 2;
+            } finally {
+                closeQuietly(in);
+            }
+        }
+    }
+
+    private static Bitmap decodeBytes(byte[] data, int sample) {
+        int attempt = 0;
+        while (true) {
+            try {
+                return BitmapFactory.decodeByteArray(data, 0, data.length,
+                        pixelOptions(sample));
+            } catch (OutOfMemoryError e) {
+                if (++attempt >= 3) throw e;
+                sample *= 2;
+            }
+        }
+    }
+
+    private static BitmapFactory.Options pixelOptions(int sample) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = Math.max(1, sample);
+        options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        options.inScaled = false;
+        return options;
+    }
+
+    // Longest decoded side stays at or above edge, then memory use is capped.
+    // The result can be slightly smaller than edge for extremely large files;
+    // finish() then scales the last step smoothly.
+    private static int sampleSize(int width, int height, int edge, long maxPixels) {
+        long longest = Math.max(width, height);
+        int sample = 1;
+        while (sample < 1024 && longest / (sample * 2L) >= edge) sample *= 2;
+        while (sample < 1024 && decodedPixels(width, height, sample) > maxPixels) sample *= 2;
+        return sample;
+    }
+
+    private static long decodedPixels(int width, int height, int sample) {
+        long w = (width + (long) sample - 1) / sample;
+        long h = (height + (long) sample - 1) / sample;
+        return w * h;
+    }
+
+    private static Bitmap thumbnailOf(ContentResolver resolver, Uri uri) {
+        InputStream in = null;
+        try {
+            in = open(resolver, uri);
+            ExifInterface exif = new ExifInterface(in);
+            byte[] bytes = exif.getThumbnail();
+            if (bytes == null || bytes.length < 4) return null;
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            closeQuietly(in);
+        }
+    }
+
+    // ---- metadata ---------------------------------------------------------
+
+    private static final class Exif {
+        int orientation = 1;
+        Date taken;
+        String camera;
+        String lens;
+        int pixelWidth;
+        int pixelHeight;
+    }
+
+    private static Exif readExif(InputStream in) {
+        Exif result = new Exif();
+        try {
+            ExifInterface exif = new ExifInterface(in);
+            result.orientation = normalizeOrientation(
+                    exif.getAttributeInt("Orientation", 1));
+            result.camera = clean(exif.getAttribute("Model"));
+            result.pixelWidth = exif.getAttributeInt("PixelXDimension", 0);
+            result.pixelHeight = exif.getAttributeInt("PixelYDimension", 0);
+            if (result.pixelWidth <= 0 || result.pixelHeight <= 0) {
+                int width = exif.getAttributeInt("ImageWidth", 0);
+                int height = exif.getAttributeInt("ImageLength", 0);
+                if (width > 0 && height > 0) {
+                    result.pixelWidth = width;
+                    result.pixelHeight = height;
+                }
+            }
+            String text = exif.getAttribute("DateTimeOriginal");
+            if (text == null) text = exif.getAttribute("DateTimeDigitized");
+            if (text == null) text = exif.getAttribute("DateTime");
+            result.taken = parseExifDate(text);
+            // The platform reader does not expose LensModel on every release;
+            // unknown names simply return null.
+            result.lens = clean(exif.getAttribute("LensModel"));
+        } catch (Exception ignored) {
+            // Metadata is optional; the file time still supplies a date.
+        }
+        return result;
+    }
+
+    private static Exif exifOfStream(ContentResolver resolver, Uri uri) {
+        InputStream in = null;
+        try {
+            in = open(resolver, uri);
+            return readExif(in);
+        } catch (Exception ignored) {
+            return new Exif();
+        } finally {
+            closeQuietly(in);
+        }
+    }
+
+    private static Exif exifOfBytes(byte[] data) {
+        ByteArrayInputStream in = new ByteArrayInputStream(data);
+        try {
+            return readExif(in);
+        } finally {
+            closeQuietly(in);
+        }
+    }
+
+    private static Date parseExifDate(String value) {
+        if (value == null) return null;
+        String text = value.trim();
+        // Some writers append subseconds or a UTC offset; the wall clock is
+        // the first 19 characters.
+        if (text.length() > DATE_TAG_FORMAT.length())
+            text = text.substring(0, DATE_TAG_FORMAT.length());
+        if (text.length() != DATE_TAG_FORMAT.length()) return null;
+        SimpleDateFormat format = new SimpleDateFormat(DATE_TAG_FORMAT, Locale.US);
+        format.setLenient(false);
+        try {
+            return format.parse(text);
+        } catch (ParseException e) {
+            return null;
+        }
+    }
+
+    private static String formatDate(Date date) {
+        return new SimpleDateFormat(DATE_OUTPUT_FORMAT, Locale.US).format(date);
+    }
+
+    // JSONObject.optString turns an explicit JSON null into "null"; the
+    // framing UI may send null for an unset choice.
+    private static String optionText(JSONObject options, String key, String fallback) {
+        if (!options.has(key) || options.isNull(key)) return fallback;
+        String value = options.optString(key, fallback);
+        return value == null ? fallback : value;
+    }
+
+    private static int normalizeOrientation(int value) {
+        return value >= 1 && value <= 8 ? value : 1;
+    }
+
+    private static String clean(String value) {
+        if (value == null) return null;
+        String text = value.trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    // ---- Fujifilm RAF -----------------------------------------------------
+
+    private static final class RawEmbedded {
+        final long offset;
+        final int length;
+        final String camera;
+
+        RawEmbedded(long offset, int length, String camera) {
+            this.offset = offset;
+            this.length = length;
+            this.camera = camera;
+        }
+    }
+
+    // Only the 108-byte directory is read here. The offset/length pair is
+    // checked for sanity and the JPEG payload for the SOI marker; the RAW
+    // sensor data is never read.
+    private static RawEmbedded findRafEmbedded(ContentResolver resolver, Uri uri) {
+        InputStream in = null;
+        try {
+            in = open(resolver, uri);
+            byte[] header = new byte[RAF_HEADER];
+            if (!readFully(in, header, 0, header.length)) return null;
+            for (int i = 0; i < RAF_MAGIC.length; i++)
+                if (header[i] != RAF_MAGIC[i]) return null;
+            long offset = uint32(header, RAF_JPEG_OFFSET);
+            long length = uint32(header, RAF_JPEG_LENGTH);
+            if (length < 2 || length > MAX_EMBEDDED_BYTES || offset < RAF_HEADER) return null;
+            return new RawEmbedded(offset, (int) length, readCamera(header));
+        } catch (IOException e) {
+            return null;
+        } finally {
+            closeQuietly(in);
+        }
+    }
+
+    private static long uint32(byte[] data, int at) {
+        return ((long) (data[at] & 0xFF) << 24)
+                | ((long) (data[at + 1] & 0xFF) << 16)
+                | ((long) (data[at + 2] & 0xFF) << 8)
+                | (data[at + 3] & 0xFF);
+    }
+
+    private static String readCamera(byte[] header) {
+        int start = RAF_CAMERA_OFFSET;
+        int limit = start + RAF_CAMERA_LENGTH;
+        int stop = start;
+        while (stop < limit && header[stop] != 0) {
+            int value = header[stop] & 0xFF;
+            if (value < 0x20 || value > 0x7E) return null;
+            stop++;
+        }
+        if (stop == start) return null;
+        String camera = new String(header, start, stop - start, StandardCharsets.US_ASCII);
+        return clean(camera);
+    }
+
+    // ---- streams ----------------------------------------------------------
+
+    private static BitmapFactory.Options boundsOfStream(ContentResolver resolver, Uri uri)
+            throws IOException {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        InputStream in = null;
+        try {
+            in = open(resolver, uri);
+            BitmapFactory.decodeStream(in, null, options);
+        } finally {
+            closeQuietly(in);
+        }
+        return options;
+    }
+
+    private static BitmapFactory.Options boundsOfBytes(byte[] data) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        if (data != null && data.length > 0)
+            BitmapFactory.decodeByteArray(data, 0, data.length, options);
+        return options;
+    }
+
+    // Reads [offset, offset+min(length, limit)) without seeking past the end.
+    private static byte[] readAt(ContentResolver resolver, Uri uri, long offset, int length,
+                                 int limit) throws IOException {
+        int want = Math.min(length, limit);
+        InputStream in = null;
+        try {
+            in = open(resolver, uri);
+            skipFully(in, offset);
+            byte[] data = new byte[want];
+            int read = 0;
+            while (read < want) {
+                int count = in.read(data, read, want - read);
+                if (count <= 0) break;
+                read += count;
+            }
+            return read == want ? data : Arrays.copyOf(data, read);
+        } finally {
+            closeQuietly(in);
+        }
+    }
+
+    private static InputStream open(ContentResolver resolver, Uri uri) throws IOException {
+        if (resolver == null || uri == null) throw new IOException("缺少图片位置");
+        InputStream in = resolver.openInputStream(uri);
+        if (in == null) throw new IOException("无法打开图片");
+        return in;
+    }
+
+    private static boolean readFully(InputStream in, byte[] buffer, int offset, int length)
+            throws IOException {
+        int read = 0;
+        while (read < length) {
+            int count = in.read(buffer, offset + read, length - read);
+            if (count <= 0) return false;
+            read += count;
+        }
+        return true;
+    }
+
+    private static void skipFully(InputStream in, long count) throws IOException {
+        byte[] buffer = null;
+        while (count > 0) {
+            long skipped = in.skip(count);
+            if (skipped > 0) {
+                count -= skipped;
+                continue;
+            }
+            if (buffer == null) buffer = new byte[8192];
+            int read = in.read(buffer, 0, (int) Math.min(buffer.length, count));
+            if (read <= 0) throw new IOException("图片文件不完整");
+            count -= read;
+        }
+    }
+
+    private static void closeQuietly(InputStream in) {
+        if (in == null) return;
+        try {
+            in.close();
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static String extension(String name) {
+        if (name == null) return "";
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.US);
+    }
+}

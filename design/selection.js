@@ -10,7 +10,7 @@ class PhotoSelection {
   pick(rows,focus,id,{ctrlKey,shiftKey,target}={}) {
     const at=target=>rows.findIndex(p=>this.idOf(p)===target);
     if(shiftKey){
-      this.anchor??=focus;
+      if(this.anchor==null)this.anchor=focus;
       const start=at(this.anchor),end=at(id);
       if(start>=0&&end>=0){
         const range=rows.slice(Math.min(start,end),Math.max(start,end)+1);

@@ -1,4 +1,4 @@
-// Desktop-only controller for the shared Photo Desk markup. The native host
+// Shared controller for the native Photo Desk apps. The host
 // embeds these files and owns all paths, image decoding and persistent writes.
 (() => {
 'use strict';
@@ -6,6 +6,7 @@ const $ = id => document.getElementById(id);
 const icon = id => '<svg class="ico" aria-hidden="true"><use href="#'+id+'"/></svg>';
 const esc = text => String(text ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const send = (action, args = {}) => chrome.webview.postMessage({ action, ...args });
+const touch=!!chrome.webview.android;
 const key = p => ({id:p.id,version:p.version});
 const mb = n => (n / 1048576).toFixed(2)+' MB';
 const pad = n => String(n).padStart(2,'0');
@@ -33,7 +34,7 @@ const busy = () => scanning||locked();
 const galleryPhotos = () => Array.from(photos.values()).filter(p=>!p.trashed);
 const narrow = () => matchMedia('(max-width:820px)').matches;
 const folder = () => folders.find(f=>f.path===album);
-const belongs = (p,f) => p.directory.toUpperCase()===f.path.toUpperCase() ||
+const belongs = (p,f) => touch ? p.root===f.root : p.directory.toUpperCase()===f.path.toUpperCase() ||
     f.recursive && p.path.toUpperCase().startsWith(f.prefix);
 const byDate = (a,b) => (a.info.date<b.info.date?1:a.info.date>b.info.date?-1:0) || a.id.localeCompare(b.id);
 const byName = new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
@@ -166,6 +167,7 @@ function draw(reset=false,follow=true) {
     const fresh=!folders.length, bin=inBin();
     const title=bin?'回收站是空的':scanning?'正在查找照片…':fresh?'导入第一个照片目录':!galleryPhotos().length?'图库里没有照片':'没有符合条件的照片';
     const note=bin?'移入回收站的照片可在这里恢复或彻底删除。':scanning?'发现照片后就可以开始选片。':
+      fresh&&touch?'选择一个照片文件夹。支持 JPEG、PNG、WebP、HEIC 和相机 RAW（含富士 RAF），部分格式需要设备支持。':
       fresh?'支持本机与 NAS 目录中的 JPEG、PNG 和相机 RAW（含富士 RAF）。评分只存到本机图库。':
       !galleryPhotos().length?'可在回收站恢复照片，或导入新的目录。':'试试其他评分条件，或导入新的目录。';
     $('empty').innerHTML='<span class="glyph">'+icon(bin?'bin':fresh?'addAlbum':'photo')+'</span><strong>'+title+'</strong><p>'+note+'</p>'+
@@ -259,7 +261,7 @@ function render(follow=false) {
   const box=big?$('strip'):$('tiles'), scroll=big?box:$('gridView');
   if(!rows.length||!box.clientWidth) {box.replaceChildren();return}
   const gap=innerWidth<=610?12:innerWidth<=820?14:innerWidth<=1220?16:20;
-  const cols=big?1:thumbnailSize.columns(box.clientWidth,gap,Math.floor((box.clientWidth+gap)/165));
+  const cols=big?1:thumbnailSize.columns(box.clientWidth,gap,Math.floor((box.clientWidth+gap)/(touch?110:165)));
   const enlarged=!big&&thumbnailSize.enlarged;
   const width=big?84:(box.clientWidth-(cols-1)*gap)/cols;
   const step=big?94:width*2/3+36+gap;
@@ -299,7 +301,7 @@ function info(p){
   const meta=p.info;
   const group=(name,pairs)=>'<h4>'+name+'</h4><dl>'+pairs.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v||'—')+'</dd></div>').join('')+'</dl>';
   const state=statusText(p);
-  const badge=p.trashed?(state||'回收站'):(p.offline?'离线':isUnc(p.directory)?'NAS':'本机');
+  const badge=p.trashed?(state||'回收站'):(p.offline?'离线':touch?'授权目录':isUnc(p.directory)?'NAS':'本机');
   const bin=p.trashed?group('回收站',[['回收时间',fmtTime(p.trashAt)],['回收位置',p.trashPath],['状态',state||'正常']]):'';
   return '<h3>照片信息<button id="closeInfo" class="iconbtn" aria-label="关闭信息">'+icon('close')+'</button></h3>'+image(p,'class="preview"')+
     '<div class="infoFile"><b>'+esc(p.file)+'</b><span>'+esc(badge)+'</span></div><p class="path">'+esc(p.path)+'</p>'+bin+
@@ -346,13 +348,14 @@ function update(follow=true) {
   $('infoPanel').hidden=!infoVisible;$('infoButton').setAttribute('aria-pressed',infoVisible);
   const p=current(), items=selection.items(rows,p);
   const rating=selection.footer(items);
+  if(touch)touchControls.sync({big,bin:inBin(),count:items.length,filtered:$('ratingFilter').value!=='-1'});
   if(!big||!p){sequence++;focusedKey='';preloaded.clear();$('large').removeAttribute('src')}
   if(!p){$('strip').replaceChildren();$('tiles').replaceChildren();return}
   if($('small').getAttribute('src')!==src(p)){
     $('small').removeAttribute('src');
     $('small').src=src(p);
   }
-  const state=statusText(p), bin=p.trashed;
+  const state=statusText(p), bin=!!p.trashed;
   $('name').textContent=p.file;$('name').title=p.path;
   $('folderName').textContent=bin?(state||'回收站'):(p.offline?'文件离线':folderName(p.directory));
   $('takenAt').textContent=bin?fmtTime(p.trashAt):p.info.date.slice(0,16);
@@ -473,7 +476,7 @@ function rate(value) {
   if(big)showHint=false;
   draw();
   if(many)message(items.length+' 张照片'+(value?'已评 '+value+' 星':'已清空评分'),true);
-  else if(auto||p.id!==selected)message(p.file+(value?' 已评 '+value+' 星':' 已清空评分'),true);
+  else if(touch||auto||p.id!==selected)message(p.file+(value?' 已评 '+value+' 星':' 已清空评分'),true);
 }
 function restoreSelection(h,items) {
   album=h.album;filter=h.filter;big=h.big;
@@ -514,7 +517,8 @@ function importFolder(path) {
   dialog('导入目录','<p>只建立索引，照片保留在原位置。</p><div class="importFolder">'+icon('folder')+
     '<div><b>'+esc(folderName(path))+'</b><small>'+esc(path)+'</small></div></div>'+
     '<label class="checkRow"><input type="checkbox" id="recursive" checked><span>包含子目录<small>支持 JPG、JPEG、PNG 和相机 RAW（含富士 RAF）。同名 RAW 与 JPEG 独立管理。</small></span></label>'+
-    '<p class="note">本机与 NAS 目录都使用 Windows 已保存的凭据，程序不保存账号密码。评分保存在本机，随时可以停止扫描。</p>',
+    (touch?'<p class="note">仅访问授权目录。评分保存在本机，回收和恢复需要目录支持移动文件。</p>':
+      '<p class="note">本机与 NAS 目录都使用 Windows 已保存的凭据，程序不保存账号密码。评分保存在本机，随时可以停止扫描。</p>'),
     '导入目录',()=>send('import',{recursive:$('recursive').checked}));
 }
 function manage(root){
@@ -555,7 +559,7 @@ function purgeDialog(){
   const p=current();
   if(!p||!p.trashed||busy()||!usable(p))return;
   dialog('彻底删除这张照片？','<div class="stats"><div><b>1</b><span>张照片</span></div><div><b>'+mb(p.bytes).split(' ')[0]+'</b><span>MB 合计</span></div></div>'+
-    '<p class="warn">'+icon('info')+'永久删除，不进入 Windows 回收站，无法恢复。</p>'+
+    '<p class="warn">'+icon('info')+'永久删除，不进入'+(touch?'系统相册':' Windows ')+'回收站，无法恢复。</p>'+
     '<p>将删除回收站中的这个文件，合计 1 张。</p><div class="reviewList">'+
     '<div class="reviewItem">'+image(p,'loading="lazy"')+'<div><b>'+esc(p.file)+'</b><small>'+esc(p.trashPath||p.path)+'</small></div><span class="size">'+mb(p.bytes)+'</span></div></div>',
     '彻底删除',()=>{lock('正在彻底删除…');send('purge',{item:key(p)});},true);
@@ -569,7 +573,7 @@ function emptyDialog(){
   const batches=new Set(rows.map(p=>p.trashBatch)).size;
   dialog('清空回收站？','<div class="stats"><div><b>'+rows.length+'</b><span>张照片</span></div><div><b>'+mb(total).split(' ')[0]+
     '</b><span>MB 合计</span></div><div><b>'+batches+'</b><span>个批次</span></div></div>'+
-    '<p class="warn">'+icon('info')+'永久删除，不进入 Windows 回收站，无法恢复。</p>'+
+    '<p class="warn">'+icon('info')+'永久删除，不进入'+(touch?'系统相册':' Windows ')+'回收站，无法恢复。</p>'+
     '<p>将核对并删除其中 '+(target.length-keep.length)+' 个文件。文件缺失、已变化或无法核实的条目会保留并说明原因。</p><div class="reviewList">'+
     rows.map(p=>'<div class="reviewItem">'+image(p,'loading="lazy"')+'<div><b>'+esc(p.file)+'</b><small>'+esc(p.trashPath||p.path)+'</small></div><span class="size">'+
       (usable(p)?mb(p.bytes):statusText(p))+'</span></div>').join('')+'</div>',
@@ -727,7 +731,7 @@ setupFrames({library:()=>galleryPhotos().sort(byDate),source:src,send});
 window.addEventListener('keydown',e=>{
   if(!$('framePage').hidden)return;
   if($('modal').open){if(e.key==='Escape'){e.preventDefault();$('modal').close()}return}
-  if(recycling||e.target.closest(':is(option,select:open)'))return;
+  if(recycling||e.target.closest(touch?'option,select':':is(option,select:open)'))return;
   if(e.key==='Escape'){
     if($('layout').classList.contains('open'))sidebar(false);
     else if(selection.many)cancelSelection();
@@ -753,6 +757,10 @@ window.addEventListener('keydown',e=>{
 new ResizeObserver(()=>render()).observe($('work'));
 window.addEventListener('resize',()=>{if(!narrow())$('layout').classList.remove('open');render()});
 refreshing=true;header();
+const touchControls=touch && setupTouch({
+  choose,view,step,cancelSelection,locked,
+  selectAll(){if(!inBin()&&rows.length){lockOrder();selection.all(rows,selected);update(false)}}
+});
 send('ready');
 
 

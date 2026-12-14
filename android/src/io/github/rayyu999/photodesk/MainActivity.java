@@ -1,0 +1,198 @@
+package io.github.rayyu999.photodesk;
+
+import android.app.Activity;
+import android.content.*;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.*;
+import android.view.View;
+import android.webkit.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+public final class MainActivity extends Activity {
+    private static final String ORIGIN = "https://photodesk.invalid";
+    private static final int FOLDER = 1, FILES = 2, OUTPUT = 3;
+    private final ExecutorService work = Executors.newSingleThreadExecutor();
+    private final ExecutorService network = Executors.newSingleThreadExecutor();
+    private final Semaphore decoders = new Semaphore(2);
+    private WebView web;
+    private WebMessagePort port;
+    private Library library;
+    private JSONObject exporting;
+    private Uri chosen;
+    private int grants;
+    private boolean picking, checking;
+    private volatile boolean closed;
+    private final Updates updates = new Updates();
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        library = new Library(getApplicationContext(), this::post);
+        web = new WebView(this);
+        web.setBackgroundColor(Color.rgb(250,250,250));
+        setContentView(web);
+        if (Build.VERSION.SDK_INT >= 35) {
+            web.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets b = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                    | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
+                v.setPadding(b.left, b.top, b.right, b.bottom);
+                return android.view.WindowInsets.CONSUMED;
+            });
+        }
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        settings.setGeolocationEnabled(false);
+        settings.setSupportMultipleWindows(false);
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) { return true; }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
+                return resource(request.getUrl());
+            }
+            @Override public void onPageFinished(WebView v, String url) {
+                if (closed || !(ORIGIN + "/").equals(url) || port != null) return;
+                WebMessagePort[] channel = v.createWebMessageChannel();
+                port = channel[0];
+                port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+                    @Override public void onMessage(WebMessagePort p, WebMessage message) {
+                        if (!closed) receive(message.getData());
+                    }
+                });
+                v.postWebMessage(new WebMessage("PhotoDesk", new WebMessagePort[]{channel[1]}), Uri.parse(ORIGIN));
+            }
+        });
+        web.loadUrl(ORIGIN + "/");
+    }
+
+    private WebResourceResponse resource(Uri uri) {
+        try {
+            if (!closed && "https".equals(uri.getScheme()) && "photodesk.invalid".equals(uri.getAuthority())) {
+                List<String> parts = uri.getPathSegments();
+                if (parts.size() <= 1) {
+                    String file = parts.isEmpty() ? "index.html" : parts.get(0);
+                    if (file.matches("[a-z-]+\\.(html|js|css)")) {
+                        String type = file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html";
+                        return new WebResourceResponse(type, "UTF-8", 200, "OK",
+                            Collections.singletonMap("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; frame-src 'none'"),
+                            getAssets().open(file));
+                    }
+                } else if (parts.size() == 3 && ("thumb".equals(parts.get(0)) || "large".equals(parts.get(0)))) {
+                    decoders.acquire();
+                    try {
+                        InputStream data = library.preview(parts.get(1), parts.get(2), "large".equals(parts.get(0)));
+                        return new WebResourceResponse("image/jpeg", null, 200, "OK",
+                                Collections.singletonMap("Cache-Control", "no-store"), data);
+                    } finally { decoders.release(); }
+                }
+            }
+        } catch (Exception ignored) { /* The gallery supplies an offline / unsupported indicator. */ }
+        return new WebResourceResponse("text/plain","UTF-8",404,"Not Found",null,null);
+    }
+
+    private void post(String type, Object data) {
+        if (closed) return;
+        String payload = Library.json("type", type, "data", data).toString();
+        runOnUiThread(() -> {
+            if (!closed && port != null) port.postMessage(new WebMessage(payload));
+        });
+    }
+
+    private void receive(String text) {
+        try {
+            JSONObject msg = new JSONObject(text);
+            String action = msg.getString("action");
+            switch (action) {
+                case "choose": picker(FOLDER); break;
+                case "import":
+                    if (chosen == null) throw new IOException("请重新选择文件夹");
+                    Uri tree = chosen;
+                    getContentResolver().takePersistableUriPermission(tree, grants);
+                    chosen = null;
+                    work.execute(() -> library.scan(tree, msg.optBoolean("recursive",true)));
+                    break;
+                case "pickFrames": picker(FILES); break;
+                case "exportFrames": exporting = msg; picker(OUTPUT); break;
+                case "stopFrames": library.stopFrames = true; break;
+                case "stop": library.stopScan = true; break;
+                case "checkUpdate":
+                    if (!checking) {
+                        checking = true;
+                        network.execute(() -> {
+                            JSONObject result = updates.check(getApplicationContext());
+                            runOnUiThread(() -> { checking = false; post("updateResult", result); });
+                        });
+                    }
+                    break;
+                case "openRelease":
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(updates.link))); }
+                    catch (ActivityNotFoundException e) { post("releaseError","请先安装浏览器。"); }
+                    break;
+                default: work.execute(() -> library.receive(action, msg));
+            }
+        } catch (Exception e) { post("error","请在系统文件管理器中重新授权文件夹。"); }
+    }
+
+    private void picker(int kind) {
+        if (picking) return;
+        Intent intent = new Intent(kind == FILES ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT_TREE);
+        if (kind == FILES) {
+            intent.addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try { startActivityForResult(intent,kind); picking = true; }
+        catch (ActivityNotFoundException e) {
+            if (kind == FOLDER) post("error","系统文件选择器不可用。");
+            else post("frameResult", Library.json("issues",new JSONArray().put(Library.json("reason","系统文件选择器不可用"))));
+        }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        picking = false;
+        if (result != RESULT_OK || data == null) {
+            if (request != FOLDER) post("frameResult", Library.json("dismissed",true));
+            exporting = null;
+            return;
+        }
+        Uri uri = data.getData();
+        if (request == FOLDER) {
+            chosen = uri;
+            grants = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            work.execute(() -> library.chosen(uri));
+        } else if (request == FILES) {
+            Set<Uri> files = new LinkedHashSet<>();
+            ClipData clip = data.getClipData();
+            if (clip != null) for (int i=0; i<clip.getItemCount(); i++) files.add(clip.getItemAt(i).getUri());
+            if (uri != null) files.add(uri);
+            files.remove(null);
+            work.execute(() -> library.addFrames(files));
+        } else if (request == OUTPUT && exporting != null) {
+            JSONObject job = exporting;
+            exporting = null;
+            work.execute(() -> library.export(uri, job));
+        }
+    }
+
+    @Override public void onBackPressed() {
+        web.evaluateJavascript("window.photoDeskBack && window.photoDeskBack()", answer -> {
+            if (!"true".equals(answer)) finish();
+        });
+    }
+
+    @Override protected void onDestroy() {
+        closed = true;
+        library.stopScan = library.stopFrames = true;
+        if (port != null) port.close();
+        web.destroy();
+        work.execute(library::close);
+        work.shutdown();
+        network.shutdownNow();
+        super.onDestroy();
+    }
+}
