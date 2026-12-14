@@ -43,7 +43,7 @@ nav button,#import,#settings{min-height:44px}
 #mark svg{width:19px;height:19px}
 #toast{max-width:calc(100vw - 20px)}
 #undo{min-height:40px}
-#framePage .segments button,#framePage button.secondary,.frameActions button,#frameBack,#frameReset,#framePicker button{min-height:42px}
+#framePage .segments button,#framePage button.secondary,.frameActions button,#frameBack,#frameReset,#framePicker .dialogActions button{min-height:42px}
 #touchSheet #size,#framePage input[type=range]{
   -webkit-appearance:none;height:40px;margin-block:0;background-size:100% 4px;background-position:center;background-repeat:no-repeat;
 }
