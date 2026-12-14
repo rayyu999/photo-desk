@@ -145,9 +145,25 @@ const assert=require('node:assert/strict');
     await tap('#menu');await tap('#settings');await tap('#checkUpdate');
     await p.waitForFunction(()=>document.getElementById('updateStatus').textContent.includes('Android'));
     assert.ok(await back());
+    await p.evaluate(()=>publish('full',Array.from({length:48},(_,i)=>({
+      ...samples[i%samples.length],id:'layout'+i,file:i+'.jpg',path:'样片/'+i+'.jpg',system:true
+    }))));
+    await p.waitForFunction(()=>document.getElementById('amount').textContent==='48 张');
     await tap('#menu');await tap('#frameEntry');await tap('#frameLibrary');
-    await p.locator('#frameGrid button').first().tap();await tap('#frameConfirm');
+    const frameCards=p.locator('#frameGrid button');
+    assert.equal(await frameCards.count(),48);
+    for(const [width,height] of [[690,716],[320,620],[820,420]]){
+      await p.setViewportSize({width,height});
+      const overflowing=await frameCards.evaluateAll(cards=>cards.filter(card=>card.scrollHeight>card.clientHeight+1).length);
+      assert.equal(overflowing,0,`Frame picker cards overflow at ${width}×${height}`);
+    }
+    await p.setViewportSize({width:360,height:720});
+    const lastFrame=frameCards.last();
+    const lastFrameName=await lastFrame.innerText();
+    await lastFrame.tap();await tap('#frameConfirm');
     await p.waitForFunction(()=>!document.getElementById('frameExport').disabled&&!document.getElementById('frameCanvas').hidden);
+    assert.equal(await p.locator('#frameName').innerText(),lastFrameName);
+    console.log('PASS frame picker keeps thumbnails and labels within each scrollable row');
     await image('frame');
     await tap('#frameSize [data-value="4096"]');
     await p.evaluate(()=>{
