@@ -1,10 +1,10 @@
 # Photo Desk · 本地选片台
 
-Photo Desk 是一款 Windows 选片工具。直接浏览电脑、移动硬盘或 NAS 上的 JPEG、PNG 和相机 RAW，用数字键打星，再筛出值得精修的照片。也可以独立打开相框工具，把横竖照片统一导出为正方形。导入时只建立索引，评分保存在本机，不改写原图或 EXIF。
+Photo Desk 是一款支持 Windows 和 Android 的本地选片工具。直接浏览照片，用数字键或触屏打星，再筛出值得精修的照片。也可以独立打开相框工具，把横竖照片统一导出为正方形。导入时只建立索引，评分保存在各自设备上，不改写原图或 EXIF。
 
 **[下载 Windows x64 版](https://github.com/rayyu999/photo-desk/releases/latest)**　·　[直接下载免安装版](https://github.com/rayyu999/photo-desk/releases/latest/download/PhotoDesk.exe)　·　[安装与更新](#安装与更新)　·　[相框导出](#相框导出)　·　[评分筛选与多选](#评分筛选与多选)　·　[RAW 选片](#raw-选片)　·　[构建与验证](#构建与验证)
 
-**[Android 试用版](android/README.md)**　支持触屏选片、目录授权、软件回收站和相框导出。安卓端的构建、格式限制与安装说明见独立文档。
+**[下载 Android v0.1.0 试用版 APK](https://github.com/rayyu999/photo-desk/releases/download/android-v0.1.0/PhotoDesk-Android.apk)**　·　[安卓安装与使用说明](android/README.md)　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/android-v0.1.0)
 
 ![Photo Desk 网格视图，左侧按文件夹和评分分类，右侧四列缩略图显示文件名和星级](docs/screenshots/grid.webp)
 
