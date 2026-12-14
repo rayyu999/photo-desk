@@ -360,6 +360,18 @@ try{
  await p.goto(url,{waitUntil:'load'});
  assert.equal(await count('.tile'),24);assert.equal(await p.locator('#tiles img').evaluateAll(img=>img.filter(im=>im.naturalWidth>0).length),24);
  await p.setViewportSize({width:1250,height:790});await snap('offline');await checkMono();
- assert.deepEqual(err,[]);console.log('PASS monochrome controls, offline, filter, advance, undo, scoring, import, recycle bin, square frame, responsive');
+ for (const width of [1250,320]){
+   await p.setViewportSize({width,height:700});
+   if(width<821)await click('#menu');
+   await click('#settings');
+   assert.equal(await p.locator('#settingsDialog').isVisible(),true);
+   assert.equal(await txt('#appVersion'),'离线设计稿');
+   assert.equal(await p.locator('#checkUpdate').isVisible(),false);
+   assert.ok(await p.locator('#settingsDialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
+   await key('Delete');await key('Escape');
+   assert.equal(await count('.tile'),24);
+   assert.equal(await p.locator('#settingsDialog').isVisible(),false);
+ }
+ assert.deepEqual(err,[]);console.log('PASS settings, monochrome controls, offline, filter, advance, undo, scoring, import, recycle bin, square frame, responsive');
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

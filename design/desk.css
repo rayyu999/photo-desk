@@ -51,7 +51,7 @@ aside{
 aside svg.ico,#menu .ico{width:18px;height:18px;stroke-width:1.5}
 aside .iconbtn{color:var(--nav-dim)}
 aside button:hover:not(:disabled),aside summary:hover{color:#171717;background:var(--nav-hover)}
-#import,nav button,#keys,nav summary{
+#import,nav button,#keys,#settings,nav summary{
   min-height:40px;width:100%;padding:0 12px;border-radius:8px;
   display:flex;gap:10px;align-items:center;justify-content:flex-start;
   color:var(--nav-text);font-size:14px;font-weight:400;line-height:1.45;
@@ -72,7 +72,7 @@ nav summary .ico{width:15px;height:15px;transition:transform .15s}
 details:not([open]) summary .ico{transform:rotate(-90deg)}
 nav .dir{font-weight:400}
 .asidefoot{padding:9px 0 14px;flex:none}
-#keys{margin-bottom:8px}
+#settings{margin-bottom:8px}
 .libraryStatus{display:flex;align-items:center;gap:9px;height:46px;padding:0 4px 0 11px}
 .libraryStatus img{border-radius:50%;flex:none}
 .libraryStatus span{font-size:14px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
@@ -281,6 +281,15 @@ dd{margin:0;text-align:right}
 #empty p{margin:0;color:var(--faint);font-size:13px}
 #empty .secondary{margin-top:10px;padding:0 18px}
 dialog{background:var(--surface);color:var(--text);border:1px solid var(--line);width:min(440px,calc(100vw - 32px));max-height:85vh;padding:24px 26px 26px;box-shadow:0 24px 72px #00000038,0 2px 10px #00000014;border-radius:20px}
+#settingsDialog .versionRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 0 16px;margin-bottom:14px;border-bottom:1px solid var(--hair)}
+#settingsDialog strong{font-size:16px;font-weight:600}
+#appVersion{margin-top:3px}
+#updateStatus.available{font-weight:600;color:var(--text)}
+#settingsDialog .secondary:hover{background:var(--hover)}
+@media(max-width:420px){
+  #releaseActions{flex-direction:column-reverse}
+  #releaseActions button{width:100%}
+}
 dialog::backdrop{background:#00000040;backdrop-filter:blur(3px)}
 dialog h3{display:flex;align-items:center;justify-content:space-between;font-size:18px;font-weight:650;margin:0 0 14px}
 dialog p{color:var(--sub);font-size:13px;margin:10px 0}
@@ -408,10 +417,10 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
 @media(max-height:670px){
   .brand{height:58px}
   #import{margin:0 0 6px}
-  nav button,#import,#keys{min-height:36px}
+  nav button,#import,#keys,#settings{min-height:36px}
   #folders{margin-top:10px}
   .asidefoot{padding:6px 0 9px}
-  #keys{margin-bottom:1px}
+  #settings{margin-bottom:1px}
 }
 @media(prefers-reduced-motion:reduce){
   *{transition:none!important;scroll-behavior:auto!important}

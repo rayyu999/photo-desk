@@ -87,15 +87,17 @@ internal sealed class DeskWindow : Window
     readonly Catalog catalog;
     readonly Func<string?> picker;
     readonly FramePickers framePickers;
+    readonly Updates? updates;
     readonly WebView2 web = new();
     readonly Assets assets;
     readonly CancellationTokenSource lifetime = new();
     Session? session;
     internal CoreWebView2 Browser => web.CoreWebView2;
 
-    internal DeskWindow(string home, Func<string?>? picker = null, FramePickers? frames = null)
+    internal DeskWindow(string home, Func<string?>? picker = null, FramePickers? frames = null, Updates? updates = null)
     {
         this.home = home;
+        this.updates = updates;
         this.picker = picker ?? (() => PickFolder("选择照片目录"));
         framePickers = frames ?? new FramePickers(home, PickFrameFiles, () => PickFolder("选择相框导出文件夹"));
         catalog = new Catalog(home);
@@ -168,7 +170,7 @@ internal sealed class DeskWindow : Window
         core.DownloadStarting += (_, e) => e.Cancel = true;
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += (_, e) => assets.Handle(env, e, lifetime.Token);
-        session = new Session(catalog, Dispatcher, picker, core.PostWebMessageAsJson, lifetime.Token, assets, framePickers);
+        session = new Session(catalog, Dispatcher, picker, core.PostWebMessageAsJson, lifetime.Token, assets, framePickers, updates);
         core.WebMessageReceived += async (_, e) =>
         {
             if (e.Source == Assets.Origin) await session.Receive(e.WebMessageAsJson);

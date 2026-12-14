@@ -2,6 +2,8 @@
 param(
     [switch]$Test,
     [switch]$Scale,
+    [switch]$Installer,
+    [string]$MakeNSIS = 'makensis.exe',
     [string]$Dotnet = 'dotnet',
     [string]$NasTestRoot,
     [string]$MappedTestRoot
@@ -39,7 +41,7 @@ New-Item -ItemType Directory -Path $stage, "$stage\design", "$stage\tests", $dis
 try {
     # Use a native Windows directory for MSBuild even when the sources are under WSL.
     Copy-Item -LiteralPath "$root\app" -Destination $stage -Recurse
-    Copy-Item -LiteralPath "$root\design\index.html","$root\design\desk.css","$root\design\selection.js","$root\design\thumbnail-size.js","$root\design\frames.js" -Destination "$stage\design"
+    Copy-Item -LiteralPath "$root\design\index.html","$root\design\desk.css","$root\design\selection.js","$root\design\thumbnail-size.js","$root\design\frames.js","$root\design\settings.js" -Destination "$stage\design"
     Push-Location $stage
     try {
         if ($Test -or $Scale) {
@@ -64,6 +66,10 @@ try {
             } finally { $smoke.Dispose() }
         }
         if ($NasTestRoot) { Invoke-PhotoDeskShareTest }
+        if ($Installer) {
+            & "$root\installer\Build-Setup.ps1" -AppExe "$stage\publish\PhotoDesk.exe" -Stage $stage -MakeNSIS $MakeNSIS -Test:($Test -or $Scale)
+            Copy-Item -LiteralPath "$stage\PhotoDesk-Setup.exe" -Destination $dist -Force
+        }
         Copy-Item -LiteralPath "$stage\publish\PhotoDesk.exe" -Destination $dist -Force
     } finally {
         Pop-Location
@@ -72,3 +78,6 @@ try {
     Remove-Item -LiteralPath $stage -Recurse -Force
 }
 Get-FileHash -LiteralPath "$dist\PhotoDesk.exe" -Algorithm SHA256 | Select-Object Algorithm, Hash
+if ($Installer) {
+    Get-FileHash -LiteralPath "$dist\PhotoDesk-Setup.exe" -Algorithm SHA256 | Select-Object Algorithm, Hash
+}

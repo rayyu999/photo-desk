@@ -31,6 +31,7 @@ if (args is [_, "--live-share"])
 }
 if (args is [_, "--live-copy-test"]) { await NetworkTests.LiveCopyTest(fixture); return; }
 if (args.Contains("--ui")) { await DesktopSmoke.Run(fixture); return; }
+await UpdateTests.Run();
 var home = Directory.CreateTempSubdirectory("PhotoDesk-test-").FullName;
 FrameTests.Run(home, fixture);
 RafPreviewTests.Run(fixture);

@@ -2,17 +2,22 @@
 
 Photo Desk 是一款 Windows 选片工具。直接浏览电脑、移动硬盘或 NAS 上的 JPEG、PNG 和相机 RAW，用数字键打星，再筛出值得精修的照片。也可以独立打开相框工具，把横竖照片统一导出为正方形。导入时只建立索引，评分保存在本机，不改写原图或 EXIF。
 
-**[下载 Windows x64 版](https://github.com/rayyu999/photo-desk/releases/latest/download/PhotoDesk.exe)**　·　[最新发布说明](https://github.com/rayyu999/photo-desk/releases/latest)　·　[相框导出](#相框导出)　·　[评分筛选与多选](#评分筛选与多选)　·　[RAW 选片](#raw-选片)　·　[构建与验证](#构建与验证)
+**[下载 Windows x64 版](https://github.com/rayyu999/photo-desk/releases/latest)**　·　[直接下载免安装版](https://github.com/rayyu999/photo-desk/releases/latest/download/PhotoDesk.exe)　·　[安装与更新](#安装与更新)　·　[相框导出](#相框导出)　·　[评分筛选与多选](#评分筛选与多选)　·　[RAW 选片](#raw-选片)　·　[构建与验证](#构建与验证)
 
 ![Photo Desk 网格视图，左侧按文件夹和评分分类，右侧四列缩略图显示文件名和星级](docs/screenshots/grid.webp)
 
-选片截图来自 v0.5.0，相框截图来自 v0.6.0，使用[公开样片](design/credits.md)和示例评分。下载前可在发布说明中核对版本。
+选片截图来自 v0.5.0，相框截图来自 v0.6.0，设置截图来自 v0.7.0，使用[公开样片](design/credits.md)和示例评分。下载前可在发布说明中核对版本。
 
-## 下载与运行
+## 安装与更新
 
-在 Windows 11 x64 上下载并双击 `PhotoDesk.exe`。单文件版自带 .NET，需要本机 Microsoft Edge WebView2 运行时。试用版未签名，建议先用照片副本试用。
+在 Windows 11 x64 上打开 [GitHub 发布页](https://github.com/rayyu999/photo-desk/releases/latest)，在 Assets 中选择程序。两种版本均自带 .NET，需要本机已有 Microsoft Edge WebView2 运行时。试用版未签名，建议先用照片副本试用。
 
-升级前请关闭旧版，可先备份[本机图库](#本机数据)。v0.6 可直接沿用 v0.2 至 v0.5 的图库，也可升级 v0.1 的图库。旧版只标为「待删除」的照片会重新显示在图库中，文件位置和评分不变。已移入软件回收站的照片仍可在那里恢复。旧版移入 Windows 回收站的文件仍需在那里找回。
+- **安装版**　从 v0.7.0 起，运行 `PhotoDesk-Setup.exe`，安装到当前用户的 `%LOCALAPPDATA%\Programs\PhotoDesk`，以后从开始菜单打开。可在 Windows「设置 → 应用 → 已安装的应用」中卸载，卸载保留本机图库、缓存、回收站和照片。
+- **免安装版**　直接运行 `PhotoDesk.exe`。同一 Windows 用户的两个版本共用[本机图库](#本机数据)，切换时先关闭正在运行的版本，无需重新导入。
+
+打开侧栏底部的 **[设置](docs/screenshots/settings.png) → 检查更新**。发现新版后点 **前往 GitHub 下载**，默认浏览器会打开对应版本的发布页。检查失败可重试，或点 **打开 GitHub 发布页** 自行查看。程序仅在手动检查时请求公开发布页的响应头，不上传照片、路径或图库信息，也不会自动下载或安装。
+
+升级前先退出旧版，建议备份图库。安装版直接运行新版安装包，免安装版替换原程序。旧版只标为「待删除」的照片会重新显示在图库中，文件位置和评分不变。已移入软件回收站的照片仍可在那里恢复。旧版移入 Windows 回收站的文件仍需在那里找回。
 
 ## 导入与选片
 
@@ -92,9 +97,11 @@ Photo Desk 是一款 Windows 选片工具。直接浏览电脑、移动硬盘或
 .\build.ps1
 .\build.ps1 -Test
 .\build.ps1 -Scale
+.\build.ps1 -Installer -Test -MakeNSIS 'C:\Program Files (x86)\NSIS\makensis.exe'
 ```
 
 - `-Test` 使用临时图库和样片副本，包含相框像素与混合来源导出、RAF 和 TIFF 系列容器测试，以及 120 张混合样片的桌面交互回归。发布到构建临时目录后，脚本还会给单文件程序传入 `--smoke-test`，用独立空图库等待 WebView2 页面就绪并自动退出。
+- `-Installer` 用 [NSIS 3](https://nsis.sourceforge.io/)（已用 3.13 验证）额外生成 `dist\PhotoDesk-Setup.exe`。若 `makensis.exe` 已加入 PATH，可省略 `-MakeNSIS`。配合 `-Test` 时会单独构建一个测试安装包，使用临时目录、临时快捷方式和独立注册表项，验证安装、升级、程序占用、阻止降级和卸载。更新检查用模拟响应验证，不会真的打开浏览器。
 - `-Scale` 将本机扫描测试扩大到 1,001 张。上述命令均不访问 NAS。
 - 真实共享验证仅在显式传入 `-Test -NasTestRoot` 时运行。仅使用专用、可写的测试目录。可选的 `-MappedTestRoot` 必须是同一目录的现有映射盘路径。以下变量由调用方临时设置。请勿将共享地址或账号写入仓库。
 

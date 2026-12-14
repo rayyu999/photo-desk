@@ -8,11 +8,13 @@ namespace PhotoDesk;
 // known library records, never to arbitrary filesystem paths from HTML.
 internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<string?> picker,
                               Action<string> send, CancellationToken lifetime, Assets? assets = null,
-                              FramePickers? framePickers = null)
+                              FramePickers? framePickers = null, Updates? updates = null)
 {
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     CancellationTokenSource? scanning;
     string? chosen;
+    readonly Updates releases = updates ?? new();
+    bool checkingUpdate;
     bool choosing;
     bool closing;
     Task lastCommand = Task.CompletedTask;
@@ -142,6 +144,20 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         {
             var m = JsonSerializer.Deserialize<JsonElement>(payload);
             var action = m.GetProperty("action").GetString();
+            // Update checks are independent of the scan and photo write queue.
+            if (action == "checkUpdate")
+            {
+                if (checkingUpdate) return;
+                checkingUpdate = true;
+                try { Post("updateResult", await releases.Check(lifetime)); }
+                finally { checkingUpdate = false; }
+                return;
+            }
+            if (action == "openRelease")
+            {
+                if (!releases.OpenRelease()) Post("releaseError", "无法打开默认浏览器，请检查 Windows 的默认应用设置。");
+                return;
+            }
             if (action == "stop") { scanning?.Cancel(); return; }
             if (action == "stopFrames") { frameJob?.Cancel(); return; }
             bool frame = action is "pickFrames" or "exportFrames" or "removeFrames";
@@ -160,6 +176,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             switch (action)
             {
                 case "ready":
+                    Post("appVersion", Updates.Current);
                     await RefreshBin(inspectAll: false);
                     if (db.Interrupted != 0) Post("message", "上次回收中断，已停止操作，请重新核对文件。");
                     await StartScan(db.Folders.ToArray(), false);

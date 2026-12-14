@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
@@ -52,11 +53,40 @@ internal static class DesktopSmoke
             File.Copy(files[8], external[0]); File.Copy(files[5], external[1]);
             int folderChoices = 0;
             var framePickers = new FramePickers(home, () => external, () => ++folderChoices==1 ? null : output);
-            var window = new DeskWindow(home, () => photos, framePickers)
+            var response = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var handler = new UpdateTests.Stub(_ => response.Task);
+            using var http = new HttpClient(handler);
+            var opened = new List<string>();
+            var updates = new Updates(http, opened.Add);
+            var window = new DeskWindow(home, () => photos, framePickers, updates)
             {
                 ShowActivated = false, ShowInTaskbar = false,
                 WindowStartupLocation = WindowStartupLocation.Manual, Left = -2400, Top = -2000
             };
+            async Task CheckUpdates()
+            {
+                if (handler.Calls != 0) throw new Exception("Unrequested network check");
+                await Evaluate(window.Browser, "hit('#checkUpdate');hit('#checkUpdate');key('Escape');hit('#settings')");
+                await WaitFor(window.Browser, "q('#settingsDialog').open && q('#checkUpdate').disabled && q('#releaseActions').hidden");
+                response.SetException(new HttpRequestException());
+                await WaitFor(window.Browser, "q('#updateStatus').textContent.includes('无法连接') && !q('#checkUpdate').disabled && !q('#releaseActions').hidden");
+                if (handler.Calls != 1) throw new Exception("Duplicate update check");
+                response = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                await Evaluate(window.Browser, "hit('#openRelease');hit('#checkUpdate')");
+                response.SetResult(UpdateTests.Redirect(UpdateTests.Releases + "tag/v99.1.2"));
+                await WaitFor(window.Browser, "q('#updateStatus').textContent.includes('v99.1.2') && q('#openRelease').textContent==='前往 GitHub 下载'");
+                if (opened.Count != 1 || opened[0] != UpdateTests.Releases + "latest")
+                    throw new Exception("Offline download fallback");
+                await Evaluate(window.Browser, "hit('#openRelease');hit('#later')");
+                await WaitFor(window.Browser, "!q('#settingsDialog').open");
+                response = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                await Evaluate(window.Browser, "hit('#settings');hit('#checkUpdate')");
+                response.SetResult(UpdateTests.Redirect(UpdateTests.Releases + "tag/v" + Updates.Current));
+                await WaitFor(window.Browser, "q('#updateStatus').textContent.includes('已是最新') && q('#updateTime').textContent && q('#later').hidden");
+                await Evaluate(window.Browser, "hit('#closeSettings')");
+                if (handler.Calls != 3 || opened.Count != 2 || opened[1] != UpdateTests.Releases + "tag/v99.1.2")
+                    throw new Exception("Incorrect browser request");
+            }
             window.Loaded += async (_,_) =>
             {
                 try
@@ -64,7 +94,7 @@ internal static class DesktopSmoke
                     await window.Start();
                     var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     window.Browser.Environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
-                    var (rated, lastEdit) = await Exercise(window, photos, hashes);
+                    var (rated, lastEdit) = await Exercise(window, photos, hashes, CheckUpdates);
                     if (Hash(external[0]) != Hash(files[8]) || Hash(external[1]) != Hash(files[5]))
                         throw new Exception("Private frame input changed");
                     var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -179,7 +209,7 @@ internal static class DesktopSmoke
         }
     }
 
-    static async Task<(string, string)> Exercise(DeskWindow window, string photos, IReadOnlyDictionary<string,string> hashes)
+    static async Task<(string, string)> Exercise(DeskWindow window, string photos, IReadOnlyDictionary<string,string> hashes, Func<Task> checkUpdates)
     {
         var core = window.Browser;
         Task<string> Eval(string body) => Evaluate(core, body);
@@ -276,6 +306,11 @@ internal static class DesktopSmoke
         await Wait("q('#amount').innerText.includes('120') && q('#stop').hidden && q('.tile img')?.naturalWidth>0");
         await Wait("q('#name').textContent==='DSC_8426.JPG' && q('.tile.selected')!==null");
         await Wait("document.querySelectorAll('.tile').length < 60 && document.querySelectorAll('.tile').length > 2");
+        await Eval("hit('#settings');key('5');key('Delete');key('ArrowRight')");
+        await Wait("q('#settingsDialog').open && !q('#checkUpdate').disabled && q('#appVersion').textContent==='当前版本 v" + Updates.Current + "'");
+        await Shot("settings");
+        await checkUpdates();
+        await Wait("!q('#settingsDialog').open && q('#name').textContent==='DSC_8426.JPG' && !q('#rating .lit')");
         await Eval("key('ArrowRight');key('ArrowRight')");
         await Wait("q('#name').textContent==='DSC_8420.RAF' && q('.tile.selected img').naturalHeight===512");
         await Eval("""
@@ -317,7 +352,9 @@ internal static class DesktopSmoke
         await Wait("document.querySelectorAll('.tile[data-stars=\"4\"]').length===2 && q('#advance').hidden");
         await Refresh();
         // Framing keeps the current gallery selection and has a private, mixed-source queue.
-        await Eval("key(' ');hit('#frameEntry');key('Delete');key('1');key('z',true);hit('#frameLibrary')");
+        await Eval("key(' ');hit('#frameEntry');hit('#settings');key('Escape')");
+        await Wait("!q('#settingsDialog').open && !q('#framePage').hidden");
+        await Eval("key('Delete');key('1');key('z',true);hit('#frameLibrary')");
         await Wait("!q('#framePage').hidden && q('#galleryPage').hidden && q('#framePicker').open && document.querySelectorAll('#frameGrid button').length===120");
         await Eval("q('#frameRating').value='4';q('#frameRating').dispatchEvent(new Event('change'));hit('#frameSelectAll')");
         await Wait("q('#frameConfirm').textContent==='添加 3 张' && document.querySelectorAll('#frameGrid button').length===3");
