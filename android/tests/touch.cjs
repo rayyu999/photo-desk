@@ -20,12 +20,14 @@ const assert=require('node:assert/strict');
       const channel=new MessageChannel();
       window.sent=[];
       const reply=(type,data)=>channel.port1.postMessage(JSON.stringify({type,data}));
+      window.publish=(access,photos=[],folders=[])=>reply('library',{albumAccess:access,photos,folders});
       channel.port1.onmessage=e=>{
         const m=JSON.parse(e.data);window.sent.push(m);
         if(m.action==='ready'){
           const photos=Array.from({length:9},(_,i)=>({id:'x'+i,version:'v'+i,file:i+'.jpg',path:'照片/'+i+'.jpg',
             bytes:1200,root:'tree',directory:'照片',info:{date:'2026.01.01 00:00:00',width:640,height:480},stars:i%6}));
-          reply('library',{folders:[{root:'tree',path:'照片',recursive:true}],photos});
+          window.samples=photos;
+          publish('none');
         }else if(m.action==='edit')reply('editResult',{editId:m.editId});
         else if(m.action==='checkUpdate')reply('updateResult',{state:'noAndroid'});
       };
@@ -34,7 +36,57 @@ const assert=require('node:assert/strict');
     const tap=sel=>p.locator(sel).tap(), back=()=>p.evaluate(()=>window.photoDeskBack());
     const tile='#tiles .tile', visible=s=>p.locator(s).isVisible();
     const image=file=>p.screenshot({path:path.join(process.argv[2],'..',file+'.png')});
+    await p.locator('#openAlbum').waitFor();
+    assert.equal(await p.locator('#title').innerText(),'系统相册');
+    assert.ok(await visible('#startImport'));
+    assert.ok(!await p.evaluate(()=>sent.some(m=>m.action==='albumAccess')));
+    await image('permission');
+    await tap('#openAlbum');
+    await p.waitForFunction(()=>sent.some(m=>m.action==='albumAccess'));
+    await p.evaluate(()=>publish('settings'));
+    await p.waitForFunction(()=>document.getElementById('openAlbum').textContent==='去设置');
+    await tap('#startImport');
+    await p.waitForFunction(()=>sent.some(m=>m.action==='choose'));
+    await p.evaluate(()=>publish('partial',[{...samples[0],system:true,mediaOnly:true},samples[1]],
+      [{root:'tree',path:'照片',recursive:true}]));
     await p.locator(tile).first().waitFor();
+    assert.equal(await p.locator(tile).count(),1);
+    await tap('#morePhotos');
+    await p.waitForFunction(()=>sent.filter(m=>m.action==='albumAccess').length===2);
+    await tap('[data-rate="5"]');
+    await p.waitForFunction(()=>sent.some(m=>m.action==='edit'&&m.stars===5));
+    await tap('#undo');
+    await p.waitForFunction(()=>sent.some(m=>m.action==='edit'&&m.id==='x0'&&m.stars===0));
+    assert.equal(await p.locator('#title').innerText(),'系统相册');
+    await tap('#mark');
+    await p.waitForSelector('#modal[open]');
+    assert.ok(!await p.evaluate(()=>sent.some(m=>m.action==='recycle')));
+    await tap('#cancel');
+    await tap('#menu');
+    assert.equal(await p.locator('#systemAlbum span').innerText(),'已选 1 张');
+    await tap('[data-view=all]');
+    assert.equal(await p.locator(tile).count(),2);
+    await tap('#menu');await tap('#systemAlbum');
+    await tap('#menu');await tap('#frameEntry');await tap('#frameLibrary');
+    await p.locator('#frameGrid button').first().tap();await tap('#frameConfirm');
+    await p.waitForFunction(()=>!document.getElementById('frameCanvas').hidden);
+    await tap('#frameLibrary');
+    await p.evaluate(()=>publish('denied',[samples[1]],[{root:'tree',path:'照片',recursive:true}]));
+    await p.waitForFunction(()=>document.getElementById('frameCanvas').hidden&&document.getElementById('frameExport').disabled);
+    assert.equal(await p.locator('#frameGrid button').count(),1);
+    assert.equal(await p.locator('#frameGrid button').innerText(),'1.jpg');
+    assert.ok(await back());assert.ok(await back());
+    await p.waitForFunction(()=>document.getElementById('openAlbum')?.textContent==='重新授权');
+    assert.equal(await p.locator(tile).count(),0);
+    await p.evaluate(()=>publish('full',samples.map(p=>({...p,system:true})),
+      [{root:'tree',path:'照片',recursive:true}]));
+    await p.locator(tile).first().waitFor();
+    assert.ok(!await visible('#albumScope'));
+    await tap('#menu');await tap('[data-view=d0]');
+    await p.waitForFunction(()=>document.getElementById('title').textContent==='照片');
+    await tap('#menu');await tap('[data-view=all]');
+    await p.evaluate(()=>{sent.length=0});
+    console.log('PASS system album default, access states, reselect, safe recycle, manual folders');
     for(const width of [320,360,390,720]){
       await p.setViewportSize({width,height:720});
       await p.waitForTimeout(100);
@@ -47,11 +99,14 @@ const assert=require('node:assert/strict');
     await tap('[data-id=x0]');
     assert.ok(await visible('#bigView'));
     const cdp=await p.context().newCDPSession(p);
-    for(const [type,x] of [['touchStart',290],['touchMove',100],['touchEnd',0]])
+    for(const [type,x] of [['touchStart',290],['touchMove',240],['touchMove',170],['touchMove',100],['touchEnd',0]]){
       await cdp.send('Input.dispatchTouchEvent',{type,touchPoints:x?[{x,y:280}]:[]});
+      if(x)await p.waitForTimeout(x===100?120:40);
+    }
     await p.waitForFunction(()=>document.querySelector('#pos').textContent.startsWith('2 /'));
     await tap('[data-rate="5"]');
-    assert.ok(await visible('#rating button[data-rate="5"].lit'));
+    await p.waitForFunction(()=>sent.some(m=>m.action==='edit'&&m.id==='x1'&&m.stars===5));
+    await p.locator('#rating button[data-rate="5"].lit').waitFor();
     assert.ok(await back());
     const first=await p.locator(tile).first().boundingBox();
     await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:first.x+20,y:first.y+20}]});

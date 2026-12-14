@@ -1,10 +1,16 @@
 package io.github.rayyu999.photodesk;
 
 import android.app.Activity;
+import android.content.ContentValues;
+import android.provider.MediaStore.Images.Media;
+import android.os.Build;
 import android.graphics.*;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
+import android.view.View;
+import android.view.WindowInsets;
+import android.widget.FrameLayout;
 import android.util.Log;
 import java.io.*;
 import java.nio.ByteBuffer;
@@ -15,18 +21,46 @@ import static io.github.rayyu999.photodesk.Library.json;
 
 public final class Smoke extends Activity implements Library.Host {
     private static final String TAG="PhotoDeskSmoke";
-    private JSONObject result;
+    private JSONObject result, snapshot;
     private Library lib;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if(Build.VERSION.SDK_INT>=30){
+            try { insets(); }
+            catch(Throwable e) { Log.e(TAG,"FAIL",e);finish();return; }
+        }
         new Thread(()->{
             try { runTests(); Log.i(TAG,"PASS all"); }
             catch(Throwable e) { Log.e(TAG,"FAIL",e); }
             finally { if(lib!=null)lib.close(); runOnUiThread(this::finish); }
         }).start();
     }
+    private void insets() {
+        View page=new View(this);
+        FrameLayout viewport=MainActivity.safeViewport(page);
+        WindowInsets bars=new WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.statusBars(),Insets.of(0,36,0,0))
+            .setInsets(WindowInsets.Type.navigationBars(),Insets.of(0,0,0,36)).build();
+        viewport.dispatchApplyWindowInsets(bars);
+        viewport.dispatchApplyWindowInsets(bars);
+        layout(viewport,540,1080);
+        expect(page.getTop()==36 && page.getBottom()==1044,"page between status and gesture bars, no double padding");
+        viewport.dispatchApplyWindowInsets(new WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.displayCutout(),Insets.of(68,0,0,0))
+            .setInsets(WindowInsets.Type.navigationBars(),Insets.of(0,0,40,0))
+            .setInsets(WindowInsets.Type.ime(),Insets.of(0,0,0,240)).build());
+        layout(viewport,1080,540);
+        expect(page.getLeft()==68 && page.getTop()==0 && page.getRight()==1040 &&
+            page.getBottom()==300,"rotation, display cutout, side navigation and keyboard");
+    }
+    private void layout(View v,int w,int h) {
+        v.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
+                  View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
+        v.layout(0,0,w,h);
+    }
     @Override public void post(String type,Object data) {
+        if("library".equals(type))snapshot=(JSONObject)data;
         if("error".equals(type))throw new AssertionError(data);
         if(type.equals("binResult")||type.equals("frameResult")||type.equals("editResult")||type.equals("done"))
             result=(JSONObject)data;
@@ -116,5 +150,81 @@ public final class Smoke extends Activity implements Library.Host {
         Files.write(changed.toPath(),new byte[jpeg.length]);changed.setLastModified(moved.getLong("modified"));
         action("emptyBin",json("items",items,"keep",new JSONArray()),1);
         expect(changed.exists()&&lib.photos.size()==1&&lib.photos.containsKey(id),"changed content retained, unmodified item purged");
+        if(Build.VERSION.SDK_INT>=29)systemAlbum(jpeg,output);
+    }
+
+    private JSONObject find(String name) throws Exception {
+        JSONObject found=null;
+        JSONArray list=snapshot.getJSONArray("photos");
+        for(int i=0;i<list.length();i++){
+            JSONObject p=list.getJSONObject(i);
+            if(!name.equals(p.getString("file")))continue;
+            if(found!=null)throw new AssertionError("duplicate "+name);
+            found=p;
+        }
+        return found;
+    }
+
+    private void systemAlbum(byte[] jpeg,File output) throws Exception {
+        expect(SystemAlbum.canRead(this),"test package granted photo access");
+        String name="PD-"+UUID.randomUUID()+".jpg";
+        ContentValues values=new ContentValues();
+        values.put(Media.DISPLAY_NAME,name);
+        values.put(Media.MIME_TYPE,"image/jpeg");
+        values.put(Media.IS_PENDING,1);
+        values.put(Media.RELATIVE_PATH,"Pictures/PhotoDeskTests/");
+        Uri uri=getContentResolver().insert(Media.getContentUri("external_primary"),values);
+        if(uri==null)throw new AssertionError("fixture insert");
+        try {
+            try(OutputStream out=getContentResolver().openOutputStream(uri)){out.write(jpeg);}
+            lib.refreshAlbum();
+            expect(find(name)==null,"unpublished media excluded");
+            values.clear();
+            values.put(Media.IS_PENDING,0);
+            getContentResolver().update(uri,values,null,null);
+            JSONObject p=null;
+            for(int attempt=0;attempt<30;attempt++){
+                lib.refreshAlbum();
+                p=find(name);
+                if(p!=null&&p.getLong("bytes")==jpeg.length)break;
+                Thread.sleep(200);
+            }
+            expect(p!=null&&p.getBoolean("system")&&p.getBoolean("mediaOnly"),"visible through MediaStore");
+            String id=p.getString("id"),version=p.getString("version");
+            String expected=Documents.digest(("com.android.externalstorage.documents\nprimary:Pictures/PhotoDeskTests/"+name).getBytes("UTF-8"));
+            expect(id.equals(expected),"system and document identities match");
+            expect(SystemAlbum.excluded("DCIM/.photodesk-trash/abc/"),"bin excluded from gallery");
+            try(InputStream in=lib.preview(id,version,false)){
+                expect(BitmapFactory.decodeStream(in).getWidth()==180,"system thumbnail");
+            }
+            lib.receive("edit",json("editId",12,"id",id,"version",version,"stars",5));
+            expect(!result.has("error"),"system edit");
+            lib.close();start();
+            p=find(name);
+            expect(p!=null&&p.getInt("stars")==5,"system rating retained after restart");
+            action("recycle",json("items",new JSONArray().put(p)),0);
+            expect(result.getJSONArray("issues").length()==1,"read permission cannot recycle");
+            lib.export(tree(output),json("items",new JSONArray().put(p),"options",json("size",1080,"format","jpg")));
+            expect(result.getJSONArray("saved").length()==1,"system photo exported");
+            // Model a standard local document joining the same catalog id. The
+            // isolated fixture provider cannot claim Android's storage authority.
+            JSONObject source=snapshot.getJSONArray("folders").getJSONObject(0);
+            JSONObject document=Library.copy(lib.photos.get(id));
+            document.remove("mediaOnly");
+            document.put("root",source.getString("root")).put("modified",document.getLong("modified")+321);
+            expect(SystemAlbum.sameFile(lib.photos.get(id),document),"document millisecond precision");
+            lib.save(document);
+            lib.refreshAlbum();
+            JSONObject merged=find(name);
+            expect(merged.getBoolean("system")&&!merged.optBoolean("mediaOnly")&&merged.getInt("stars")==5,
+                "single rated entry for overlapping sources");
+            lib.receive("detach",json("path",source.getString("path")));
+            expect(find(name).getBoolean("mediaOnly")&&find(name).getInt("stars")==5,
+                "detaching folder retains the system entry and rating");
+        } finally {
+            getContentResolver().delete(uri,null,null);
+        }
+        lib.refreshAlbum();
+        expect(find(name)==null,"stale media record hidden after removal");
     }
 }

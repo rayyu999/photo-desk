@@ -26,6 +26,8 @@ const states = {ok:'回收站',missing:'文件缺失',offline:'离线',changed:'
 let folders=[], rows=[], album='all', filter='-1', sort='new', selected, big=false, auto=false;
 let scanning=false, recycling=false, refreshing=false, importing=false, pinned=false, pending=0, showHint=true, timer, issues=[];
 let sequence=0, detailsKey='', focusedKey='', infoVisible=false, binContext=null, restoreName='';
+const systemAlbum = () => touch && album==='system';
+let albumAccess, initialLibrary=true;
 const inBin = () => album==='bin';
 const current = () => photos.get(selected);
 // Session accepts edits and their undo during a scan, but no other writes.
@@ -89,7 +91,7 @@ function lock(text) {
 function unlock() { recycling=false;refreshing=false;$('layout').inert=false; }
 function setFolders(data) {
   folders=data.map(f=>({...f,prefix:f.path.toUpperCase().replace(/\\?$/,'\\')}));
-  if(!albums[album]&&!folder()) {album='all';filter='-1';selection.clear()}
+  if(!albums[album]&&!folder()&&!systemAlbum()) {album='all';filter='-1';selection.clear()}
 }
 function navigation() {
   const active=galleryPhotos();
@@ -101,7 +103,8 @@ function navigation() {
     (idx!=null?'<span title="目录选项" class="manage">···</span>':'')+'</button>';
   $('collection').innerHTML=Object.keys(albums).map(a=>nav(a,albums[a],counts[a],icons[a])).join('');
   $('folderList').innerHTML=folders.map((f,i)=>nav(f.path,folderName(f.path),active.reduce((n,p)=>n+Number(belongs(p,f)),0),'folder',i)).join('');
-  $('folders').hidden=!folders.length;
+  $('folders').hidden=!touch&&!folders.length;
+  if(touch)touchControls.albumNavigation(albumAccess,systemAlbum(),active.filter(p=>p.system).length);
   document.querySelector('.libraryStatus small').textContent=counts.all+' 张';
   const cover=active.find(p=>!p.offline);
   $('libraryCover').hidden=!cover;
@@ -111,7 +114,7 @@ function header() {
   const sizes=[0,0,0,0,0,0];
   for(const p of rows)sizes[p.stars]++;
   const bin=inBin();
-  $('title').textContent=albums[album]||folderName(album);
+  $('title').textContent=systemAlbum()?'系统相册':albums[album]||folderName(album);
   $('amount').textContent=rows.length+' 张';
   $('left').hidden=bin||album==='none'||!sizes[0];
   $('left').textContent='未评 '+sizes[0];
@@ -139,7 +142,7 @@ function results() {
   const dir=folder();
   const matches=Array.from(photos.values()).filter(p=>{
     if(inBin())return p.trashed;
-    if(p.trashed)return false;
+    if(p.trashed||systemAlbum()&&!p.system)return false;
     if(album==='none'&&p.stars||album==='good'&&p.stars<4||dir&&!belongs(p,dir))return false;
     return PhotoSelection.matches(p.stars,filter);
   });
@@ -164,7 +167,7 @@ function draw(reset=false,follow=true) {
   $('bigView').hidden=!big||!rows.length;
   $('empty').hidden=!!rows.length;
   if(!rows.length){
-    const fresh=!folders.length, bin=inBin();
+    const fresh=!folders.length&&!galleryPhotos().length, bin=inBin();
     const title=bin?'回收站是空的':scanning?'正在查找照片…':fresh?'导入第一个照片目录':!galleryPhotos().length?'图库里没有照片':'没有符合条件的照片';
     const note=bin?'移入回收站的照片可在这里恢复或彻底删除。':scanning?'发现照片后就可以开始选片。':
       fresh&&touch?'选择一个照片文件夹。支持 JPEG、PNG、WebP、HEIC 和相机 RAW（含富士 RAF），部分格式需要设备支持。':
@@ -173,6 +176,7 @@ function draw(reset=false,follow=true) {
     $('empty').innerHTML='<span class="glyph">'+icon(bin?'bin':fresh?'addAlbum':'photo')+'</span><strong>'+title+'</strong><p>'+note+'</p>'+
       (scanning||bin?'':filter!=='-1'?'<button class="secondary" id="clearFilter">清除评分筛选</button>':fresh||album==='all'?'<button class="primary" id="startImport">'+icon('folder')+'导入目录</button>':'<button class="secondary" id="back">返回全部照片</button>');
   }
+  if(touch)touchControls.albumPage(albumAccess,systemAlbum(),!rows.length&&filter==='-1'&&!scanning,rows.length);
   navigation();header();
   if(reset)$('gridView').scrollTop=0;
   $('resort').hidden=!pending;
@@ -192,7 +196,7 @@ function refresh(binOnly=false) {
   refreshing=true;
   message(binOnly?'正在核对回收站…':'正在核对并刷新图库…');
   header();update(false);
-  send(binOnly?'refreshBin':'refresh');
+  send(binOnly?'refreshBin':systemAlbum()?'refreshAlbum':'refresh');
 }
 
 // Virtualize both axes independently. Only visible items and a small margin
@@ -301,7 +305,7 @@ function info(p){
   const meta=p.info;
   const group=(name,pairs)=>'<h4>'+name+'</h4><dl>'+pairs.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v||'—')+'</dd></div>').join('')+'</dl>';
   const state=statusText(p);
-  const badge=p.trashed?(state||'回收站'):(p.offline?'离线':touch?'授权目录':isUnc(p.directory)?'NAS':'本机');
+  const badge=p.trashed?(state||'回收站'):(p.offline?'离线':p.mediaOnly?'系统相册':touch?'授权目录':isUnc(p.directory)?'NAS':'本机');
   const bin=p.trashed?group('回收站',[['回收时间',fmtTime(p.trashAt)],['回收位置',p.trashPath],['状态',state||'正常']]):'';
   return '<h3>照片信息<button id="closeInfo" class="iconbtn" aria-label="关闭信息">'+icon('close')+'</button></h3>'+image(p,'class="preview"')+
     '<div class="infoFile"><b>'+esc(p.file)+'</b><span>'+esc(badge)+'</span></div><p class="path">'+esc(p.path)+'</p>'+bin+
@@ -368,6 +372,11 @@ function update(follow=true) {
   $('mark').classList.toggle('restore',bin);
   $('mark').innerHTML=bin?icon('restore')+'<span>恢复照片</span>':icon('trash')+'<span>移入回收站</span><kbd>Delete</kbd>';
   $('mark').title=bin?'恢复照片':scanning?'请先停止扫描或等待扫描完成':selection.many?'移入回收站前核对所选照片':'移入回收站 · Ctrl+Z 撤销';
+  if(touch&&items.some(q=>q.mediaOnly)){
+    $('mark').innerHTML=icon('folder')+'<span>授权原目录</span>';
+    $('mark').title='回收前需授权照片所在目录';
+    $('mark').setAttribute('aria-label',$('mark').title);
+  }
   $('mark').disabled=busy()||(bin?!usable(p):items.every(q=>q.offline));
   if(offline&&!bin)$('rating').title='选区中有离线照片，请先取消选中或重新连接';
   else $('rating').removeAttribute('title');
@@ -483,7 +492,9 @@ function restoreSelection(h,items) {
   selected=items.some(p=>p.id===h.selected)?h.selected:items[0].id;
   selection.clear();selection.replace(items);
   const root=folder();
-  if(!albums[album]&&(!root||items.some(p=>!belongs(p,root))))album='all';
+  if(systemAlbum()){
+    if(items.some(p=>!p.system))album='all';
+  }else if(!albums[album]&&(!root||items.some(p=>!belongs(p,root))))album='all';
 }
 function undo() {
   if(locked())return message('正在核对回收站，请稍后');
@@ -530,6 +541,11 @@ function recycle(){
   if(inBin()||!current()||locked()||$('modal').open)return;
   if(scanning)return message('请先停止扫描或等待扫描完成');
   const target=selection.items(rows,current());
+  if(touch&&target.some(p=>p.mediaOnly)){
+    dialog('授权照片所在目录','<p>系统相册只允许读取。要把照片移入软件回收站，请先导入原文件夹，再选择要回收的照片。</p><p class="note">本次不会移动任何文件。</p>',
+      '导入目录',addFolder);
+    return;
+  }
   if(target.every(p=>p.offline))return message('照片离线，请重新连接后刷新图库');
   const items=target.map(key);
   const move=()=>{
@@ -595,6 +611,11 @@ function reorder(){
 chrome.webview.addEventListener('message',({data:{type,data}})=>{
   switch(type) {
     case 'library':
+      if(touch){
+        albumAccess=data.albumAccess;
+        if(initialLibrary&&albumAccess&&(!data.folders.length||albumAccess==='full'||albumAccess==='partial'))album='system';
+        initialLibrary=false;
+      }
       photos.clear();
       setFolders(data.folders);data.photos.forEach(mergePhoto);
       pruneHistory();
@@ -671,6 +692,7 @@ $('nav').onclick=e=>{
   if(!b||$('modal').open||recycling)return;
   const dest=b.dataset.view;
   const root=dest.startsWith('d')?folders[Number(dest.slice(1))]:null;
+  if(touch&&dest==='system'){go('system');return}
   if(root&&e.target.closest('.manage'))manage(root);else go(root?.path||dest);
 };
 $('folderList').oncontextmenu=e=>{e.preventDefault();if($('modal').open||recycling)return;const btn=e.target.closest('button');if(btn)manage(folders[+btn.dataset.view.slice(1)])};
@@ -758,7 +780,7 @@ new ResizeObserver(()=>render()).observe($('work'));
 window.addEventListener('resize',()=>{if(!narrow())$('layout').classList.remove('open');render()});
 refreshing=true;header();
 const touchControls=touch && setupTouch({
-  choose,view,step,cancelSelection,locked,
+  send,icon,choose,view,step,cancelSelection,locked,
   selectAll(){if(!inBin()&&rows.length){lockOrder();selection.all(rows,selected);update(false)}}
 });
 send('ready');

@@ -6,9 +6,9 @@ cd "$(dirname "$0")/../.."
 if [[ "$ANDROID_SERIAL" != emulator-* ]]; then echo 'Use an emulator for this test' >&2; exit 1; fi
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 android/build.sh --test
-adb install --no-incremental -r dist/PhotoDesk-Tests.apk
+adb install --no-incremental -r -g dist/PhotoDesk-Tests.apk
 pkg=io.github.rayyu999.photodesk.tests
-adb shell am start -S -n "$pkg/io.github.rayyu999.photodesk.Smoke"
+adb shell am start -W -S -n "$pkg/io.github.rayyu999.photodesk.Smoke"
 pid="$(adb shell pidof "$pkg" | tr -d '\r')"
 for n in {1..90}; do
     log=$(adb logcat -d --pid="$pid" -s PhotoDeskSmoke)

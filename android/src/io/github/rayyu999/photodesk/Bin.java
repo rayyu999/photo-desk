@@ -135,6 +135,7 @@ final class Bin {
             try {
                 JSONObject p = library.ticket(items.getJSONObject(i),!"recycle".equals(action));
                 label = p.getString("path");
+                if (p.optBoolean("mediaOnly")) throw new IOException("请先导入照片所在目录以授权移动文件");
                 if (p.has("pending") || keep.contains(p.getString("id"))) throw new IOException("无法核对，已跳过");
                 switch (action) {
                     case "recycle": move(p,true,batch); break;
@@ -152,7 +153,8 @@ final class Bin {
             } catch (Exception e) { issues.put(json("path",label,"reason",reason(e))); }
         }
         if (issues.length()>0) refresh();
-        library.publish();
+        if (count>0 && ("restore".equals(action) || "undoBatch".equals(action))) library.refreshAlbum();
+        else library.publish();
         boolean undo = count>0 && "recycle".equals(action);
         if (undo) batches.add(batch);
         library.host.post("binResult",json("action",action,"issues",issues,"count",count,"batch",batch,"token",undo?batch:null));

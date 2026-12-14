@@ -1,6 +1,33 @@
 'use strict';
-function setupTouch({choose,view,step,cancelSelection,selectAll,locked}){
+function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked}){
   const $=id=>document.getElementById(id);
+  // Keep this separate from removable SAF directories, even with zero grants.
+  $('folderList').insertAdjacentHTML('beforebegin',
+    '<button id="systemAlbum" data-view="system">'+icon('photo')+'<b>系统相册</b><span></span></button>');
+  $('notice').insertAdjacentHTML('beforebegin',
+    '<div id="albumScope" hidden><span>仅显示已授权的照片</span><button id="morePhotos">选择更多照片</button></div>');
+  $('morePhotos').onclick=()=>send('albumAccess');
+  function albumNavigation(access,active,total){
+    const entry=$('systemAlbum');
+    entry.classList.toggle('active',active);
+    entry.setAttribute('aria-current',active?'page':'false');
+    entry.querySelector('span').textContent=({none:'授权',denied:'未授权',settings:'未授权',error:'重试',
+      partial:'已选 '+total+' 张'})[access]||String(total);
+  }
+  function albumPage(access,active,empty,total){
+    $('albumScope').hidden=!active||access!=='partial'||!total;
+    if(!active||!empty)return;
+    const [title,note,action]=({
+      full:['系统相册里还没有照片','拍照后刷新，或直接导入一个照片目录。','刷新相册'],
+      partial:['没有可显示的照片','仅显示已授权的照片。你可以继续选择照片。','选择更多照片'],
+      denied:['尚未授权系统相册','可重新允许照片访问，或只导入指定文件夹。','重新授权'],
+      settings:['尚未授权系统相册','请在系统设置中允许访问照片，也可只导入指定文件夹。','去设置'],
+      error:['系统相册暂时不可用','请检查存储设备和照片权限后重试。','重试']
+    })[access]||['浏览系统相册','授权后即可浏览手机照片，无需逐个导入目录。评分保存在本机，照片留在原处。','授权系统相册'];
+    $('empty').innerHTML='<span class="glyph">'+icon('photo')+'</span><strong>'+title+'</strong><p>'+note+'</p>'+
+      '<button id="openAlbum" class="primary">'+action+'</button><button class="secondary" id="startImport">导入目录</button>';
+    $('openAlbum').onclick=()=>send(access==='full'||access==='error'?'refreshAlbum':'albumAccess');
+  }
   const header=document.querySelector('.viewTools');
   header.append($('review'));
   header.insertAdjacentHTML('beforeend',
@@ -103,7 +130,7 @@ function setupTouch({choose,view,step,cancelSelection,selectAll,locked}){
       style.width=style.height=Math.floor(.9*Math.min(width,height))+'px';
     }).observe($('frameStage'));
   }
-  return {sync(state){
+  return {albumNavigation,albumPage,sync(state){
     bin=state.bin;big=state.big;count=state.count;
     if(bin||big||!count)picking=false;
     $('touchFilter').classList.toggle('on',state.filtered);

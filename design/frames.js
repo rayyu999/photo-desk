@@ -119,7 +119,11 @@ function setupFrames({library,source,send}) {
     const p=current();
     canvas.hidden=true;
     $('frameLoad').hidden=!p;
-    if(!p){preview=null;return}
+    if(!p){
+      preview=null;ctx.clearRect(0,0,canvas.width,canvas.height);
+      $('frameName').textContent=$('frameName').title=$('framePosition').textContent='';
+      return;
+    }
     $('frameLoad').textContent='正在加载预览…';
     const image=new Image();
     preview=image;
@@ -289,7 +293,23 @@ function setupFrames({library,source,send}) {
     $('frameOne').onclick=()=>start('exportFrames',[current()]);
     $('frameExport').onclick=()=>start('exportFrames',queue);
     chrome.webview.addEventListener('message',({data:{type,data}})=>{
-      if(type==='frameProgress'){
+      if(type==='library'&&chrome.webview.android&&(picker.open||queue.length)){
+        // Returning from Android's photo picker can narrow an existing grant.
+        // A cached preview must disappear along with its MediaStore entry.
+        const available=new Map(data.photos.filter(p=>!p.trashed).map(p=>[p.id,p.version]));
+        const revoked=p=>p.mediaOnly&&available.get(p.id)!==p.version;
+        if(picker.open&&catalog.some(revoked)){
+          catalog=catalog.filter(p=>!revoked(p));
+          for(const p of chosen.values())if(revoked(p))chosen.delete(p.id);
+          showMatches();
+        }
+        if(queue.some(revoked)){
+          const active=current();
+          queue=queue.filter(p=>!revoked(p));
+          if(queue.includes(active))index=queue.indexOf(active);
+          render();
+        }
+      }else if(type==='frameProgress'){
         $('frameProgress').max=data.total;
         $('frameProgress').value=data.current;
         $('frameDetails').textContent=(operation==='pickFrames'?'已读取 ':'已处理 ')+data.current+' / '+data.total;

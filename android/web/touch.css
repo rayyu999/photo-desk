@@ -83,3 +83,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none}
 @media(max-width:490px){
   #controls #mark:not(.restore) span{display:none}
 }
+#albumScope{display:flex;align-items:center;justify-content:space-between;padding:0 var(--pad);font-size:13px;color:var(--faint);border-bottom:1px solid var(--hair)}
+#morePhotos{min-height:44px;color:var(--text);padding:0 8px;font-weight:500}
+#openAlbum{min-height:44px;margin-top:12px;padding:0 24px}
+#empty{max-width:460px;max-height:100%;overflow:auto}
+#empty #startImport.secondary{min-height:44px;margin-top:8px}

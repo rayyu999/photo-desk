@@ -5,7 +5,10 @@ import android.content.*;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.*;
+import android.provider.Settings;
 import android.view.View;
+import android.view.WindowInsets;
+import android.widget.FrameLayout;
 import android.webkit.*;
 import java.io.*;
 import java.util.*;
@@ -14,7 +17,7 @@ import org.json.*;
 
 public final class MainActivity extends Activity {
     private static final String ORIGIN = "https://photodesk.invalid";
-    private static final int FOLDER = 1, FILES = 2, OUTPUT = 3;
+    private static final int FOLDER = 1, FILES = 2, OUTPUT = 3, ALBUM = 4;
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final Semaphore decoders = new Semaphore(2);
@@ -24,24 +27,36 @@ public final class MainActivity extends Activity {
     private JSONObject exporting;
     private Uri chosen;
     private int grants;
-    private boolean picking, checking;
+    private boolean picking, checking, ready, requesting, resumed;
     private volatile boolean closed;
     private final Updates updates = new Updates();
+
+    static FrameLayout safeViewport(View content) {
+        // WebView padding does not constrain its HTML viewport. Lay out the entire
+        // child inside the safe area instead, including fixed bars and dialogs.
+        FrameLayout viewport = new FrameLayout(content.getContext());
+        viewport.setBackgroundColor(Color.rgb(250,250,250));
+        viewport.addView(content, new FrameLayout.LayoutParams(-1,-1));
+        if (Build.VERSION.SDK_INT >= 30) {
+            viewport.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets b = insets.getInsets(WindowInsets.Type.systemBars()
+                    | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(b.left, b.top, b.right, b.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        return viewport;
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         library = new Library(getApplicationContext(), this::post);
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(250,250,250));
-        setContentView(web);
-        if (Build.VERSION.SDK_INT >= 35) {
-            web.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets b = insets.getInsets(android.view.WindowInsets.Type.systemBars()
-                    | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
-                v.setPadding(b.left, b.top, b.right, b.bottom);
-                return android.view.WindowInsets.CONSUMED;
-            });
-        }
+        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
+        FrameLayout viewport = safeViewport(web);
+        setContentView(viewport);
+        viewport.requestApplyInsets();
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setAllowFileAccess(false);
@@ -107,6 +122,22 @@ public final class MainActivity extends Activity {
             JSONObject msg = new JSONObject(text);
             String action = msg.getString("action");
             switch (action) {
+                case "ready":
+                    if (!ready) {
+                        ready = true;
+                        work.execute(() -> library.receive(action, msg));
+                    }
+                    break;
+                case "albumAccess":
+                    if (requesting || picking) break;
+                    if (SystemAlbum.blocked(this)) {
+                        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + getPackageName())));
+                    } else {
+                        requesting = true;
+                        requestPermissions(SystemAlbum.permissions(), ALBUM);
+                    }
+                    break;
                 case "choose": picker(FOLDER); break;
                 case "import":
                     if (chosen == null) throw new IOException("请重新选择文件夹");
@@ -135,6 +166,30 @@ public final class MainActivity extends Activity {
                 default: work.execute(() -> library.receive(action, msg));
             }
         } catch (Exception e) { post("error","请在系统文件管理器中重新授权文件夹。"); }
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        super.onRequestPermissionsResult(code, names, results);
+        if (code != ALBUM) return;
+        requesting = false;
+        if (closed) return;
+        boolean blocked = !SystemAlbum.canRead(this) && !shouldShowRequestPermissionRationale(SystemAlbum.permissions()[0]);
+        getSharedPreferences("album",MODE_PRIVATE).edit().putBoolean("blocked",blocked)
+            .putBoolean("asked",true).apply();
+        // If the system paused this activity the subsequent resume will reload it.
+        if (resumed) work.execute(library::refreshAlbum);
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        // The selected set can change even if the permission still says "partial".
+        if (ready && !requesting && !closed) work.execute(library::refreshAlbum);
     }
 
     private void picker(int kind) {

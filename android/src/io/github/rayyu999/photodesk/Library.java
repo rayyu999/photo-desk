@@ -19,7 +19,8 @@ final class Library {
     final Documents docs;
     final Map<String, JSONObject> photos = new ConcurrentHashMap<>();
     private final Map<String, JSONObject> temporary = new ConcurrentHashMap<>();
-    private final Map<String, JSONObject> folders = new LinkedHashMap<>();
+    private final Map<String, JSONObject> folders = Collections.synchronizedMap(new LinkedHashMap<>());
+    private final SystemAlbum album;
     private final Context context;
     private final Bin bin;
     private final File cache;
@@ -47,6 +48,7 @@ final class Library {
         docs = new Documents(c.getContentResolver());
         cache = new File(c.getCacheDir(),"previews");
         bin = new Bin(this);
+        album = new SystemAlbum(c);
     }
 
     // All catalog mutations run on the activity's serial worker. Preview readers
@@ -79,6 +81,7 @@ final class Library {
         String id = p.optString("id");
         db.delete("records","id=?",new String[]{id});
         photos.remove(id);
+        album.remove(id);
         new File(cache,p.optString("version")).delete();
     }
     private void commit(List<JSONObject> changes) {
@@ -87,12 +90,16 @@ final class Library {
             for (JSONObject p : changes) write(p.optString("id"),p);
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
-        for (JSONObject p : changes) photos.put(p.optString("id"),p);
+        for (JSONObject p : changes) {
+            photos.put(p.optString("id"),p);
+            album.sync(p);
+        }
     }
     static JSONObject show(JSONObject p) throws Exception {
         JSONObject row = new JSONObject();
         for (String key : new String[]{"id","version","file","path","directory","bytes","info","stars","offline",
                 "trashed","trashAt","trashBatch","trashPath","binStatus","root"}) row.put(key,p.opt(key));
+        if (p.optBoolean("mediaOnly")) row.put("mediaOnly",true);
         row.put("offline",p.optBoolean("offline") || p.has("pending")).put("trashed",p.optBoolean("trashed"));
         return row;
     }
@@ -102,13 +109,29 @@ final class Library {
             result.put(json("path",f.optString("path"),"recursive",f.optBoolean("recursive"),"root",f.optString("root")));
         return result;
     }
-    private boolean active(JSONObject p) {
-        return p.optBoolean("trashed") || folders.containsKey(p.optString("root")) && !p.optBoolean("hidden");
+    private boolean manual(JSONObject p) {
+        return p != null && !p.optBoolean("mediaOnly") && (p.optBoolean("trashed") ||
+            p.has("pending") || folders.containsKey(p.optString("root")) && !p.optBoolean("hidden"));
+    }
+    private JSONObject lookup(String id) {
+        JSONObject p = photos.get(id);
+        return manual(p) ? p : album.get(id);
+    }
+    private JSONObject present(JSONObject p) throws Exception {
+        return show(p).put("system",!p.optBoolean("trashed") && album.get(p.getString("id"))!=null);
     }
     void publish() throws Exception {
         JSONArray results = new JSONArray();
-        for (JSONObject p : photos.values()) if (active(p)) results.put(show(p));
-        host.post("library",json("folders",roots(),"photos",results));
+        for (JSONObject p : photos.values()) if (manual(p)) results.put(present(p));
+        for (JSONObject p : album.items())
+            if (!manual(photos.get(p.getString("id")))) results.put(present(p));
+        host.post("library",json("folders",roots(),"photos",results,"albumAccess",album.access()));
+    }
+    void refreshAlbum() {
+        try {
+            album.reload(photos);
+            publish();
+        } catch (Exception e) { host.post("error",reason(e)); }
     }
 
     void receive(String action, JSONObject m) {
@@ -117,10 +140,14 @@ final class Library {
                 case "ready":
                     open();
                     host.post("appVersion",context.getPackageManager().getPackageInfo(context.getPackageName(),0).versionName);
-                    publish();
+                    refreshAlbum();
                     if (!folders.isEmpty()) scan(null,false);
                     break;
-                case "refresh": scan(null,false); break;
+                case "refresh":
+                    album.reload(photos);
+                    if (folders.isEmpty()) publish(); else scan(null,false);
+                    break;
+                case "refreshAlbum": refreshAlbum(); break;
                 case "edit": edit(m); break;
                 case "detach":
                     for (JSONObject f : new ArrayList<>(folders.values())) {
@@ -145,8 +172,8 @@ final class Library {
     }
 
     JSONObject ticket(JSONObject key, boolean trashed) throws Exception {
-        JSONObject p = photos.get(key.getString("id"));
-        if (p == null || !active(p) || trashed != p.optBoolean("trashed") ||
+        JSONObject p = lookup(key.getString("id"));
+        if (p == null || trashed != p.optBoolean("trashed") ||
                 !p.getString("version").equals(key.getString("version"))) throw new IOException("照片已变化，请刷新图库");
         return p;
     }
@@ -154,6 +181,9 @@ final class Library {
         FileInfo f = docs.stat(Uri.parse(p.getString("uri")));
         if (p.has("pending") || !f.matches(p) || p.has("identity") && !docs.hash(f.uri).equals(p.getString("identity"))) throw new IOException("原文件已变化，请刷新图库");
         return f;
+    }
+    private void verifySource(JSONObject p) throws Exception {
+        if (p.optBoolean("mediaOnly")) album.check(p); else live(p);
     }
     private void edit(JSONObject m) throws Exception {
         JSONArray items = m.has("items") ? m.getJSONArray("items") : new JSONArray().put(m);
@@ -165,15 +195,15 @@ final class Library {
                 JSONObject p = ticket(input,false);
                 int stars = input.getInt("stars");
                 if (stars < 0 || stars > 5) throw new IOException("星级无效");
-                live(p);
+                verifySource(p);
                 changes.add(copy(p).put("stars",stars));
             }
             commit(changes);
         } catch (Exception e) {
             JSONArray current = new JSONArray();
             for (int i=0; i<items.length(); i++) {
-                JSONObject p = photos.get(items.getJSONObject(i).getString("id"));
-                if (p != null && active(p)) current.put(show(p));
+                JSONObject p = lookup(items.getJSONObject(i).getString("id"));
+                if (p != null) current.put(present(p));
             }
             answer.put("error",reason(e)).put("photos",current);
         }
@@ -258,6 +288,7 @@ final class Library {
             if (!Images.supported(f.name)) { s.unsupported++; continue; }
             String id = f.id();
             JSONObject before = photos.get(id);
+            if (before == null) before = album.get(id);
             if (before != null && before.has("pending")) {
                 s.skip(full,new IOException("上次移动尚未核实，请先刷新回收站")); continue;
             }
@@ -268,11 +299,14 @@ final class Library {
                 // For providers without timestamps, use content identity instead of
                 // silently dropping ratings or reusing a stale thumbnail on each scan.
                 String hash = f.date > 0 && f.size > 0 ? null : docs.hash(f.uri);
-                boolean same = before != null && f.matches(before) && (hash == null || hash.equals(before.optString("identity")));
+                boolean same = before != null && !before.optBoolean("mediaOnly") && f.matches(before) && (hash == null || hash.equals(before.optString("identity")));
                 JSONObject info = same ? before.getJSONObject("info") : Images.info(docs.resolver,f.uri,f.name,f.date);
                 JSONObject p = json("id",id,"uri",f.uri.toString(),"parent",parent.toString(),"root",folder.getString("root"),
                     "path",full,"directory",path,"file",f.name,"bytes",f.size,"modified",f.date,"identity",hash,"info",info,
                     "version",same ? before.getString("version") : token(),"stars",same ? before.optInt("stars") : 0);
+                // MediaStore timestamps are in seconds, document timestamps are in ms.
+                if (before != null && before.optBoolean("mediaOnly") && SystemAlbum.sameFile(before,p))
+                    p.put("stars",before.optInt("stars")).put("version",before.getString("version"));
                 seen.add(id);
                 s.batch.add(p);
                 if (s.batch.size() >= 48 || s.count == 0 && s.batch.size() >= 8) flush(s);
@@ -283,7 +317,7 @@ final class Library {
         if (s.batch.isEmpty()) return;
         commit(s.batch);
         JSONArray rows = new JSONArray();
-        for (JSONObject p : s.batch) rows.put(show(p));
+        for (JSONObject p : s.batch) rows.put(present(p));
         s.count += s.batch.size();
         s.batch.clear();
         host.post("batch",json("photos",rows,"count",s.count,"skipped",s.skipped,"unsupported",s.unsupported));
@@ -292,8 +326,9 @@ final class Library {
     InputStream preview(String id, String version, boolean large) throws Exception {
         JSONObject p = temporary.get(id);
         boolean temp = p != null;
-        if (!temp) p = photos.get(id);
+        if (!temp) p = lookup(id);
         if (p == null || !p.getString("version").equals(version)) throw new FileNotFoundException();
+        if (p.optBoolean("mediaOnly")) album.check(p);
         File file = new File(cache,p.getString("version"));
         if (!large && !temp && file.isFile()) {
             file.setLastModified(System.currentTimeMillis());
@@ -366,7 +401,7 @@ final class Library {
                 try {
                     JSONObject key = items.getJSONObject(i);
                     JSONObject p = temporary.get(key.getString("id"));
-                    if (p == null) { p = ticket(key,false); live(p); }
+                    if (p == null) { p = ticket(key,false); verifySource(p); }
                     if (!key.getString("version").equals(p.getString("version"))) throw new IOException("请重新选择图片");
                     name = p.getString("file");
                     String stem = name.replaceFirst("\\.[^.]*$","").replaceAll("[/\\\\]","_")+"-相框";
