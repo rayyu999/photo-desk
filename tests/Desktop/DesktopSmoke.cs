@@ -64,7 +64,17 @@ internal static class DesktopSmoke
             using var http = new HttpClient(handler);
             var opened = new List<string>();
             var updates = new Updates(http, opened.Add);
-            var window = new DeskWindow(home, () => photos, framePickers, updates)
+            var editorDir = Directory.CreateDirectory(Path.Combine(testDir, "editors")).FullName;
+            var fakeLr = Path.Combine(editorDir, "Lightroom.exe");
+            var fakeXt = Path.Combine(editorDir, "Xingtu.exe");
+            File.WriteAllText(fakeLr, "stub");
+            File.WriteAllText(fakeXt, "stub");
+            var editorLaunches = new List<(string Exe, string[] Files)>();
+            var editorHooks = new EditorHooks(
+                PickExecutable: () => fakeXt,
+                LaunchProcess: (exe, paths) => editorLaunches.Add((exe, [.. paths])),
+                Detect: () => [new("detected:lightroom-classic", "Adobe Lightroom Classic", "Lightroom.exe", "detected", fakeLr)]);
+            var window = new DeskWindow(home, () => photos, framePickers, updates, editorHooks)
             {
                 ShowActivated = false, ShowInTaskbar = false,
                 WindowStartupLocation = WindowStartupLocation.Manual, Left = -2400, Top = -2000
@@ -100,7 +110,7 @@ internal static class DesktopSmoke
                     await window.Start();
                     var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     window.Browser.Environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
-                    var (rated, lastEdit) = await Exercise(window, photos, hashes, CheckUpdates);
+                    var (rated, lastEdit) = await Exercise(window, photos, hashes, CheckUpdates, editorLaunches, fakeLr);
                     if (folderChoices!=6) throw new Exception("Wrong number of native directory prompts");
                     if (Hash(external[0]) != Hash(files[8]) || Hash(external[1]) != Hash(files[5]))
                         throw new Exception("Private frame input changed");
@@ -234,7 +244,7 @@ internal static class DesktopSmoke
         }
     }
 
-    static async Task<(string, string)> Exercise(DeskWindow window, string photos, IReadOnlyDictionary<string,string> hashes, Func<Task> checkUpdates)
+    static async Task<(string, string)> Exercise(DeskWindow window, string photos, IReadOnlyDictionary<string,string> hashes, Func<Task> checkUpdates, List<(string Exe, string[] Files)> editorLaunches, string fakeLr)
     {
         var core = window.Browser;
         Task<string> Eval(string body) => Evaluate(core, body);
@@ -409,7 +419,7 @@ internal static class DesktopSmoke
         await Wait("document.querySelectorAll('.tile').length < 60 && document.querySelectorAll('.tile').length > 2");
         await Eval("hit('#settings');key('5');key('Delete');key('ArrowRight')");
         await Wait("q('#settingsDialog').open && !q('#checkUpdate').disabled && q('#appVersion').textContent==='当前版本 v" + Updates.Current + "'");
-        await Wait("!q('#keys') && q('#shortcutsTitle').textContent==='选片快捷键' && document.querySelectorAll('#shortcutList kbd').length===12");
+        await Wait("!q('#keys') && q('#shortcutsTitle').textContent==='选片快捷键' && document.querySelectorAll('#shortcutList kbd').length===13");
         await Shot("settings");
         await Eval("key('Escape');key('?')");
         await Wait("q('#settingsDialog').open && document.activeElement.id==='shortcutsTitle'");
@@ -454,6 +464,20 @@ internal static class DesktopSmoke
         await Wait("q('#selectionCount')?.textContent==='已选 2 张' && document.querySelectorAll('.tile.selected').length===2 && !q('#rating .lit')");
         await Eval("hit('[data-rate=\"4\"]')");
         await Wait("document.querySelectorAll('.tile[data-stars=\"4\"]').length===2 && q('#advance').hidden");
+        // External editor handoff with multi-select via E shortcut, custom add/remove, and Escape guard.
+        await Eval("key('e')");
+        await Wait("q('#editorDialog').open && q('#editorSummary').textContent.includes('已选 2 张照片') && q('#editorOpenWith').disabled && q('#editorList [data-editor=\"detected:lightroom-classic\"]')");
+        await Eval("hit('#editorAdd')");
+        await Wait("document.querySelectorAll('#editorList .editorApp').length===2 && q('#editorList [data-remove]')");
+        await Eval("hit('#editorList [data-remove]')");
+        await Wait("q('#editorList [data-remove]').dataset.confirm==='1'");
+        await Eval("hit('#editorList [data-remove]')");
+        await Wait("document.querySelectorAll('#editorList .editorApp').length===1");
+        await Eval("hit('#editorList [data-editor=\"detected:lightroom-classic\"]')");
+        await Wait("!q('#editorDialog').open && q('#toast').textContent.includes('已在 Adobe Lightroom Classic 中打开 2 张')");
+        if (editorLaunches.Count != 1 || editorLaunches[0].Exe != fakeLr || editorLaunches[0].Files.Length != 2)
+            throw new Exception("External editor multi-select launch mismatch");
+        Console.WriteLine("PASS WebView2 external editor shortcut, custom add/remove and multi-file launch");
         await Refresh();
         // Framing keeps the current gallery selection and has a private, mixed-source queue.
         await Eval("key(' ');hit('#frameCurrent')");

@@ -8,7 +8,7 @@ namespace PhotoDesk;
 // known library records, never to arbitrary filesystem paths from HTML.
 internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<string?> picker,
                               Action<string> send, CancellationToken lifetime, Assets? assets = null,
-                              FramePickers? framePickers = null, Updates? updates = null)
+                              FramePickers? framePickers = null, Updates? updates = null, EditorHooks? editorHooks = null)
 {
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     CancellationTokenSource? scanning;
@@ -161,7 +161,8 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             if (action == "stop") { scanning?.Cancel(); return; }
             if (action == "stopFrames") { frameJob?.Cancel(); return; }
             bool frame = action is "pickFrames" or "exportFrames" or "removeFrames" or "setFrameFolder";
-            var write = frame || action is "edit" or "recycle" or "restore" or "undoBatch" or "purge" or "emptyBin" or "forgetMissing";
+            bool editor = action is "listEditors" or "addEditor" or "removeEditor" or "openEditor";
+            var write = frame || action is "edit" or "addEditor" or "removeEditor" or "openEditor" or "recycle" or "restore" or "undoBatch" or "purge" or "emptyBin" or "forgetMissing";
             if (write) lastWrite = finished.Task;
             lastCommand = finished.Task;
             await previous;
@@ -169,6 +170,11 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             if (frame)
             {
                 if (!closing) await FrameCommand(action!, m);
+                return;
+            }
+            if (editor)
+            {
+                if (!closing) await EditorCommand(action!, m);
                 return;
             }
             if (refreshing) throw new InvalidOperationException("正在核对回收记录，请稍后重试");

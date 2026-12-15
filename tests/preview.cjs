@@ -90,7 +90,7 @@ try{
  assert.equal(await count('#keys'),0);
  await key('?');assert.equal(await txt('#shortcutsTitle'),'选片快捷键');
  assert.equal(await p.evaluate(()=>document.activeElement.id),'shortcutsTitle');
- assert.equal(await count('#shortcutList kbd'),12);await key('Escape');
+ assert.equal(await count('#shortcutList kbd'),13);await key('Escape');
  await click('#settings');assert.ok(await p.locator('#settingsDialog').isVisible());
  assert.equal(await txt('#shortcutsTitle'),'选片快捷键');await click('#closeSettings');
  await click('#demo');await click('#cancel');

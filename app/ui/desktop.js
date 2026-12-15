@@ -358,6 +358,7 @@ function lightbox(p) {
 }
 function update(follow=true) {
   syncFrameShortcut();
+  syncEditorShortcut();
   $('infoPanel').hidden=!infoVisible;$('infoButton').setAttribute('aria-pressed',infoVisible);
   const p=current(), items=selection.items(rows,p);
   const rating=selection.footer(items);
@@ -762,9 +763,11 @@ document.addEventListener('click',e=>{
   if(btn&&e.detail&&!btn.closest('dialog'))btn.blur();
 },true);
 const syncFrameShortcut=setupFrames({library:()=>galleryPhotos().sort(byDate),source:src,send,getCurrent:current});
+const syncEditorShortcut=setupEditors({getItems:()=>selection.items(rows,current()),inBin,locked,source:src,send,message,icon,touch});
 window.addEventListener('keydown',e=>{
   if(!$('framePage').hidden)return;
   if($('modal').open){if(e.key==='Escape'){e.preventDefault();$('modal').close()}return}
+  if($('editorDialog')?.open){if(e.key==='Escape'){e.preventDefault();window.photoDeskEditorBack?.()}return}
   if(!touch&&homeControls?.isOpen()){
     if(e.ctrlKey&&e.key.toLowerCase()==='i'){e.preventDefault();if(!e.repeat)addFolder()}
     else if(e.key==='F5'){e.preventDefault();if(!e.repeat)refresh()}
@@ -790,6 +793,7 @@ window.addEventListener('keydown',e=>{
   if(e.repeat)return;
   if(e.key===' '){e.preventDefault();view(!big)}
   else if(e.key.toLowerCase()==='i')$('infoButton').click();
+  else if(!inBin()&&e.key.toLowerCase()==='e')$('editorCurrent')?.click();
   else if(!inBin()&&e.key==='Delete'&&!e.shiftKey){e.preventDefault();recycle()}
   else if(!inBin()&&/^[0-5]$/.test(e.key))rate(+e.key);
 });

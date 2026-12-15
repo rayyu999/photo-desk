@@ -573,6 +573,65 @@ const assert=require('node:assert/strict');
     await tap('#infoButton');
     console.log('PASS LAN NAS (SMB + WebDAV) discovery, login, browse, Back navigation and badges');
 
+    // External photo editors (Lightroom / Xingtu / system share + NAS staging)
+    assert.ok(await visible('#editorCurrent'));
+    const edBtnBox=await p.locator('#editorCurrent').boundingBox();
+    assert.ok(edBtnBox.width>=44&&edBtnBox.height>=44,'editor button >= 44px');
+    // Multi-select both NAS photos and open editor dialog
+    await tap('#touchMulti');
+    await tap('#touchAll');
+    assert.ok(await visible('#editorCurrent'));
+    await tap('#editorCurrent');
+    await p.locator('#editorDialog[open]').waitFor();
+    await p.waitForFunction(()=>sent.some(m=>m.action==='listEditors'));
+    assert.ok((await p.locator('#editorSummary').innerText()).includes('已选 2 张照片'));
+    assert.ok((await p.locator('#editorNoteText').innerText()).includes('不会改动 NAS 原图'));
+    await p.evaluate(()=>frameReply('editorsList',{
+      platform:'android',lastEditorId:'pkg:com.adobe.lrmobile',
+      editors:[
+        {id:'pkg:com.adobe.lrmobile',name:'Adobe Lightroom',detail:'支持单张与批量',source:'detected',supportsMultiple:true,installed:true},
+        {id:'pkg:com.xt.retouch',name:'醒图',detail:'仅支持单张',source:'detected',supportsMultiple:false,installed:true}
+      ]
+    }));
+    await p.locator('#editorList .editorApp[data-editor="pkg:com.adobe.lrmobile"]').waitFor();
+    assert.equal(await p.locator('#editorList .editorApp[data-editor="pkg:com.xt.retouch"]').getAttribute('aria-disabled'),'true');
+    // Tapping single-only app during multi-select explains why instead of launching
+    await p.locator('#editorList .editorApp[data-editor="pkg:com.xt.retouch"]').tap({force:true});
+    await p.locator('#editorError:not([hidden])').waitFor();
+    assert.ok((await p.locator('#editorErrorText').innerText()).includes('仅支持单张'));
+    // Tapping Lightroom enters preparing state for NAS photos, ignores backdrop click, cancels via Back
+    await tap('#editorList .editorApp[data-editor="pkg:com.adobe.lrmobile"]');
+    await p.waitForFunction(()=>sent.some(m=>m.action==='openEditor'&&m.editorId==='pkg:com.adobe.lrmobile'&&m.items.length===2));
+    await p.evaluate(()=>frameReply('editorProgress',{done:1,total:2,file:'0.jpg',remote:true}));
+    assert.ok(await visible('#editorProgress'));
+    assert.ok((await p.locator('#editorProgressLabel').innerText()).includes('正在从 NAS 准备原图 (1/2)'));
+    // Backdrop tap during preparing must NOT dismiss
+    await p.mouse.click(10,5);
+    assert.ok(await visible('#editorDialog'));
+    assert.ok(await back());
+    await p.waitForFunction(()=>sent.some(m=>m.action==='cancelEditor'));
+    await p.evaluate(()=>frameReply('editorResult',{ok:false,cancelled:true,launched:0,skipped:0,issues:[]}));
+    await p.waitForFunction(()=>!document.getElementById('editorDialog').open);
+    // Re-open in compact landscape 600x312 and launch successfully
+    await p.setViewportSize({width:600,height:312});
+    await tap('#editorCurrent');
+    await p.locator('#editorDialog[open]').waitFor();
+    await p.evaluate(()=>frameReply('editorsList',{
+      platform:'android',lastEditorId:'pkg:com.adobe.lrmobile',
+      editors:[
+        {id:'pkg:com.adobe.lrmobile',name:'Adobe Lightroom',detail:'支持单张与批量',source:'detected',supportsMultiple:true,installed:true},
+        {id:'pkg:com.xt.retouch',name:'醒图',detail:'仅支持单张',source:'detected',supportsMultiple:false,installed:true}
+      ]
+    }));
+    const dlgBox=await p.locator('#editorDialog').boundingBox();
+    assert.ok(dlgBox.x>=0&&dlgBox.x+dlgBox.width<=600&&dlgBox.y>=0&&dlgBox.y+dlgBox.height<=312,'compact landscape editorDialog fits viewport');
+    await image('editor-landscape');
+    await tap('#editorList .editorApp[data-editor="pkg:com.adobe.lrmobile"]');
+    await p.evaluate(()=>frameReply('editorResult',{ok:true,launched:2,skipped:0,issues:[],editorName:'Adobe Lightroom',lastEditorId:'pkg:com.adobe.lrmobile'}));
+    await p.waitForFunction(()=>!document.getElementById('editorDialog').open);
+    assert.ok((await p.locator('#toast').innerText()).includes('已在 Adobe Lightroom 中打开 2 张'));
+    console.log('PASS Android external editor entry, single-only guard, NAS staging cancel, launch and compact landscape');
+
     assert.deepEqual(errors,[]);
     console.log('PASS Android touch, bridge, swipe, selection, filters, recycle cancellation, settings and frame queue');
   }finally{await browser.close()}

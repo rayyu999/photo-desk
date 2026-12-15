@@ -22,11 +22,13 @@ public final class MainActivity extends Activity {
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final ExecutorService nasNet = Executors.newSingleThreadExecutor();
+    private final ExecutorService editorExec = Executors.newSingleThreadExecutor();
     private final Semaphore decoders = new Semaphore(2);
     private WebView web;
     private WebMessagePort port;
     private Library library;
     private LanDiscovery discovery;
+    private ExternalEditors editors;
     private JSONObject exporting;
     private Uri chosen;
     private int grants;
@@ -55,6 +57,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         library = new Library(getApplicationContext(), this::post);
         discovery = new LanDiscovery(getApplicationContext());
+        editors = new ExternalEditors(getApplicationContext());
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(250,250,250));
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
@@ -193,6 +196,15 @@ public final class MainActivity extends Activity {
                     discovery.stop();
                     work.execute(() -> library.receive(action, msg));
                     break;
+                case "listEditors":
+                    editorExec.execute(() -> post("editorsList", editors.listPayload()));
+                    break;
+                case "cancelEditor":
+                    library.stopEditor = true;
+                    break;
+                case "openEditor":
+                    editorExec.execute(() -> handleOpenEditor(msg));
+                    break;
                 default: work.execute(() -> library.receive(action, msg));
             }
         } catch (Exception e) { post("error","请在系统文件管理器中重新授权文件夹。"); }
@@ -280,16 +292,79 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void handleOpenEditor(JSONObject msg) {
+        String editorId = msg.optString("editorId");
+        JSONArray items = msg.optJSONArray("items");
+        if (items == null || items.length() == 0) {
+            post("editorResult", Library.json("ok", false, "launched", 0, "skipped", 0,
+                "issues", new JSONArray(), "error", "请先选择照片"));
+            return;
+        }
+        String editorName = "系统分享";
+        if (!"systemShare".equals(editorId)) {
+            ExternalEditors.AppTarget target = editors.find(editorId);
+            if (target == null) {
+                post("editorResult", Library.json("ok", false, "launched", 0, "skipped", 0,
+                    "issues", new JSONArray(), "error", "未找到该修图软件，可能已卸载"));
+                return;
+            }
+            editorName = target.name;
+            if (items.length() > 1 && !target.supportsMultiple()) {
+                post("editorResult", Library.json("ok", false, "launched", 0, "skipped", 0,
+                    "issues", new JSONArray(), "editorName", target.name,
+                    "error", target.name + " 仅支持单张接收，请单选照片或改用支持批量导入的修图软件"));
+                return;
+            }
+        }
+        Library.StagedBatch batch = library.stageForEditor(items);
+        if (batch.cancelled) {
+            post("editorResult", Library.json("ok", false, "launched", 0, "skipped", batch.issues.length(),
+                "issues", batch.issues, "cancelled", true, "editorName", editorName,
+                "lastEditorId", editors.lastEditorId()));
+            return;
+        }
+        if (batch.uris.isEmpty()) {
+            post("editorResult", Library.json("ok", false, "launched", 0, "skipped", batch.issues.length(),
+                "issues", batch.issues, "editorName", editorName,
+                "error", "所选照片离线或已变化，请刷新图库后重试"));
+            return;
+        }
+        final String finalName = editorName;
+        final Intent intent;
+        try {
+            intent = editors.buildIntent(editorId, batch.uris, batch.names);
+        } catch (Exception e) {
+            post("editorResult", Library.json("ok", false, "launched", 0, "skipped", batch.issues.length(),
+                "issues", batch.issues, "editorName", finalName, "error", e.getMessage()));
+            return;
+        }
+        runOnUiThread(() -> {
+            if (closed) return;
+            try {
+                startActivity(intent);
+                if (editorId.startsWith("pkg:")) editors.rememberLast(editorId);
+                post("editorResult", Library.json("ok", true, "launched", batch.uris.size(),
+                    "skipped", batch.issues.length(), "issues", batch.issues,
+                    "editorName", finalName, "lastEditorId", editors.lastEditorId()));
+            } catch (Exception e) {
+                post("editorResult", Library.json("ok", false, "launched", 0, "skipped", batch.issues.length(),
+                    "issues", batch.issues, "editorName", finalName,
+                    "error", "无法打开 " + finalName + "，请确认应用已正确安装。"));
+            }
+        });
+    }
+
     @Override protected void onDestroy() {
         closed = true;
         if (discovery != null) discovery.stop();
-        library.stopScan = library.stopFrames = true;
+        library.stopScan = library.stopFrames = library.stopEditor = true;
         if (port != null) port.close();
         web.destroy();
         work.execute(library::close);
         work.shutdown();
         network.shutdownNow();
         nasNet.shutdownNow();
+        editorExec.shutdownNow();
         super.onDestroy();
     }
 }

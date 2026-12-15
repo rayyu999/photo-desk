@@ -29,7 +29,7 @@ final class Library {
     private final Bin bin;
     private final File cache;
     private SQLiteDatabase db;
-    volatile boolean stopScan, stopFrames;
+    volatile boolean stopScan, stopFrames, stopEditor;
 
     static JSONObject json(Object... fields) {
         JSONObject o = new JSONObject();
@@ -716,5 +716,86 @@ final class Library {
         }
         host.post("frameResult",json("saved",saved,"directory",path,"issues",issues,"cancelled",stopFrames,
             "folderError",folderError,"warning",warning));
+    }
+
+    static final class StagedBatch {
+        final List<Uri> uris = new ArrayList<>();
+        final List<String> names = new ArrayList<>();
+        final JSONArray issues = new JSONArray();
+        boolean cancelled;
+    }
+
+    StagedBatch stageForEditor(JSONArray items) {
+        stopEditor = false;
+        StagedBatch batch = new StagedBatch();
+        Set<String> keepTokens = new HashSet<>();
+        Set<String> seenIds = new HashSet<>();
+        int total = items == null ? 0 : items.length();
+        for (int i = 0; i < total; i++) {
+            if (stopEditor) { batch.cancelled = true; break; }
+            String label = "照片 " + (i + 1);
+            try {
+                JSONObject key = items.getJSONObject(i);
+                String id = key.getString("id");
+                if (!seenIds.add(id)) continue;
+                JSONObject p = lookup(id);
+                if (p == null || !key.getString("version").equals(p.getString("version"))
+                        || p.optBoolean("trashed") || p.has("pending") || p.optBoolean("offline")) {
+                    batch.issues.put(json("path", p != null ? p.optString("path", label) : label,
+                        "reason", "照片离线、已变化或已移入回收站"));
+                    continue;
+                }
+                label = p.optString("file", label);
+                if (p.optBoolean("mediaOnly")) album.check(p);
+                boolean remote = isRemote(p);
+                String version = p.getString("version");
+                String safeToken = ShareProvider.safeToken(version);
+                String safeName = ShareProvider.safeFileName(label);
+                File dest = ShareProvider.handoffFile(context, safeToken, safeName);
+                long expected = p.optLong("bytes");
+                boolean hit = dest.isFile() && dest.length() > 0 && (expected <= 0 || dest.length() == expected);
+                if (remote || total > 1) {
+                    host.post("editorProgress", json("done", i, "total", total, "file", label, "remote", remote && !hit));
+                }
+                if (hit) {
+                    dest.setLastModified(System.currentTimeMillis());
+                } else {
+                    File tmp = new File(dest.getParentFile(), safeName + ".tmp." + token().substring(0, 6));
+                    boolean ok = false;
+                    try (InputStream in = imageSource(p, false).open();
+                         OutputStream out = new FileOutputStream(tmp)) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) >= 0) {
+                            if (stopEditor) { batch.cancelled = true; break; }
+                            out.write(buf, 0, n);
+                        }
+                        if (!batch.cancelled) {
+                            out.flush();
+                            ok = true;
+                        }
+                    } finally {
+                        if (!ok) tmp.delete();
+                    }
+                    if (batch.cancelled) break;
+                    if (dest.exists()) dest.delete();
+                    if (!tmp.renameTo(dest)) {
+                        tmp.delete();
+                        throw new IOException("无法写入临时中转文件");
+                    }
+                }
+                keepTokens.add(safeToken);
+                batch.uris.add(ShareProvider.uriFor(safeToken, safeName));
+                batch.names.add(safeName);
+                if (remote || total > 1) {
+                    host.post("editorProgress", json("done", i + 1, "total", total, "file", label, "remote", remote));
+                }
+            } catch (Exception e) {
+                if (stopEditor) { batch.cancelled = true; break; }
+                batch.issues.put(json("path", label, "reason", reason(e)));
+            }
+        }
+        ShareProvider.pruneHandoff(context, keepTokens);
+        return batch;
     }
 }

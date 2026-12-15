@@ -588,6 +588,7 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
     const open=document.querySelector('dialog[open]');
     if(open){
       if(open.id==='nasDialog')nasBack();
+      else if(open.id==='editorDialog')window.photoDeskEditorBack?.();
       else if(open.id==='frameStatus')$('frameFinish').click();
       else open.close();
     }else if(!home.hidden)return false;

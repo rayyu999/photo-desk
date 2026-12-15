@@ -30,22 +30,27 @@ final class Updates {
                 }
             }
             JSONArray releases = new JSONArray(body.toString("UTF-8"));
-            String latest = null;
+            String latest = null, latestTag = null;
             for (int i=0; i<releases.length(); i++) {
                 JSONObject release = releases.getJSONObject(i);
                 String tag = release.optString("tag_name");
-                if (release.optBoolean("draft") || release.optBoolean("prerelease") ||
-                    !tag.matches("android-v\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}")) continue;
+                if (release.optBoolean("draft") || release.optBoolean("prerelease")) continue;
+                String version;
+                if (tag.matches("android-v\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}")) version = tag.substring(9);
+                else if (tag.matches("v\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}")) version = tag.substring(1);
+                else continue;
                 JSONArray assets = release.getJSONArray("assets");
-                String version = tag.substring(9);
                 for (int j=0; j<assets.length(); j++) {
                     if ("PhotoDesk-Android.apk".equals(assets.getJSONObject(j).optString("name")) &&
-                            (latest == null || compare(version,latest) > 0)) latest = version;
+                            (latest == null || compare(version,latest) > 0)) {
+                        latest = version;
+                        latestTag = tag;
+                    }
                 }
             }
             if (latest == null) return Library.json("state","noAndroid");
             int diff = compare(latest,current);
-            link = RELEASES + "/tag/android-v" + latest;
+            link = RELEASES + "/tag/" + latestTag;
             return Library.json("state",diff>0?"available":diff==0?"current":"ahead","latest",latest);
         } catch (Exception e) { return Library.json("state","offline"); }
         finally { if (c != null) c.disconnect(); }

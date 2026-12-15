@@ -33,6 +33,7 @@ if (args is [_, "--live-copy-test"]) { await NetworkTests.LiveCopyTest(fixture);
 if (args.Contains("--ui")) { await DesktopSmoke.Run(fixture); return; }
 await UpdateTests.Run();
 var home = Directory.CreateTempSubdirectory("PhotoDesk-test-").FullName;
+await EditorTests.Run(home, fixture);
 FrameTests.Run(home, fixture);
 if (args.Contains("--scale")) FrameTests.LargeOriginal(home);
 RafPreviewTests.Run(fixture);

@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.rayyu999.photodesk" android:versionName="0.6.0" android:versionCode="9">
+    package="io.github.rayyu999.photodesk" android:versionName="0.11.0" android:versionCode="10">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -8,6 +8,20 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.EDIT"/>
+            <data android:mimeType="image/*"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND"/>
+            <data android:mimeType="image/*"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND_MULTIPLE"/>
+            <data android:mimeType="image/*"/>
+        </intent>
+    </queries>
     <application android:label="Photo Desk" android:enableOnBackInvokedCallback="false" android:allowBackup="false" android:networkSecurityConfig="@xml/network_security_config"
         android:icon="@drawable/photo_desk" android:theme="@style/AppTheme">
         <activity android:name=".MainActivity" android:exported="true"
@@ -18,5 +32,9 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <provider android:name=".ShareProvider"
+            android:authorities="io.github.rayyu999.photodesk.share"
+            android:exported="false"
+            android:grantUriPermissions="true"/>
     </application>
 </manifest>

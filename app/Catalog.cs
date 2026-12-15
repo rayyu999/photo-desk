@@ -19,6 +19,7 @@ internal sealed partial class Catalog : IDisposable
     public IReadOnlyDictionary<string, Photo> Photos => byId;
     public List<Folder> Folders { get; } = [];
     public FrameFolders FrameFolders { get; private set; } = new();
+    public ExternalEditorPrefs EditorPrefs { get; private set; } = new();
     public int Interrupted { get; private set; }
 
     static Catalog() => SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_winsqlite3());
@@ -39,6 +40,7 @@ internal sealed partial class Catalog : IDisposable
             CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS roots (key TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS frame_folders (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS external_editors (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS receipts (
                 root TEXT NOT NULL, batch TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(root,batch));
             CREATE TABLE IF NOT EXISTS unresolved (op TEXT PRIMARY KEY);
@@ -60,6 +62,8 @@ internal sealed partial class Catalog : IDisposable
         }
 
         try { FrameFolders = Load<FrameFolders>("frame_folders").FirstOrDefault() ?? new(); }
+        catch (JsonException) { /* A damaged preference must not block opening the library. */ }
+        try { EditorPrefs = Load<ExternalEditorPrefs>("external_editors").FirstOrDefault() ?? new(); }
         catch (JsonException) { /* A damaged preference must not block opening the library. */ }
         foreach (var f in Load<Folder>("roots")) Folders.Add(f);
         // Legacy JSON may contain "Marked". It was only a UI flag, never
@@ -102,6 +106,15 @@ internal sealed partial class Catalog : IDisposable
         cmd.Parameters.AddWithValue("$body",JsonSerializer.Serialize(folders));
         cmd.ExecuteNonQuery();
         FrameFolders = folders;
+    }
+
+    public void SaveEditorPrefs(ExternalEditorPrefs prefs)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "INSERT OR REPLACE INTO external_editors(id,body) VALUES(1,$body)";
+        cmd.Parameters.AddWithValue("$body", JsonSerializer.Serialize(prefs));
+        cmd.ExecuteNonQuery();
+        EditorPrefs = prefs;
     }
 
     private void Remember(Photo photo)

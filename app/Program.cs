@@ -88,6 +88,7 @@ internal sealed class DeskWindow : Window
     readonly Catalog catalog;
     readonly Func<string?> picker;
     readonly FramePickers framePickers;
+    readonly EditorHooks editorHooks;
     readonly Updates? updates;
     readonly WebView2 web = new();
     readonly Assets assets;
@@ -95,7 +96,7 @@ internal sealed class DeskWindow : Window
     Session? session;
     internal CoreWebView2 Browser => web.CoreWebView2;
 
-    internal DeskWindow(string home, Func<string?>? picker = null, FramePickers? frames = null, Updates? updates = null)
+    internal DeskWindow(string home, Func<string?>? picker = null, FramePickers? frames = null, Updates? updates = null, EditorHooks? editors = null)
     {
         this.home = home;
         this.updates = updates;
@@ -103,6 +104,7 @@ internal sealed class DeskWindow : Window
         catalog = new Catalog(home);
         framePickers = frames ?? new FramePickers(home, PickFrameFiles,
             () => PickFolder("选择相框导出文件夹", catalog.FrameFolders.Last ?? catalog.FrameFolders.Pinned));
+        editorHooks = editors ?? new EditorHooks(PickEditorExecutable);
         assets = new Assets(catalog, new PreviewCache(home, liveIds: catalog.Photos.Keys.ToHashSet()));
         Title = "Photo Desk  ·  选片台";
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -143,6 +145,16 @@ internal sealed class DeskWindow : Window
         return dialog.ShowDialog(this) == true ? dialog.FileNames : [];
     }
 
+    string? PickEditorExecutable()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "添加修图软件", Multiselect = false, CheckFileExists = true,
+            Filter = "可执行程序 (*.exe)|*.exe"
+        };
+        return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+    }
+
     string? PickFolder(string title, string? initial = null)
     {
         var dialog = new OpenFolderDialog { Title = title, Multiselect = false };
@@ -173,7 +185,7 @@ internal sealed class DeskWindow : Window
         core.DownloadStarting += (_, e) => e.Cancel = true;
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += (_, e) => assets.Handle(env, e, lifetime.Token);
-        session = new Session(catalog, Dispatcher, picker, core.PostWebMessageAsJson, lifetime.Token, assets, framePickers, updates);
+        session = new Session(catalog, Dispatcher, picker, core.PostWebMessageAsJson, lifetime.Token, assets, framePickers, updates, editorHooks);
         core.WebMessageReceived += async (_, e) =>
         {
             if (e.Source == Assets.Origin) await session.Receive(e.WebMessageAsJson);
