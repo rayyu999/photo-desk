@@ -1,6 +1,6 @@
 # Photo Desk Android 试用版
 
-**[下载 v0.13.0 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.13.0/PhotoDesk-Android.apk)**　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/v0.13.0)
+**[下载 v0.13.1 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.13.1/PhotoDesk-Android.apk)**　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/v0.13.1)
 
 支持 Android 8.0（API 26）及以上，需启用较新的 Android System WebView（建议 83 或更新）。APK 使用系统组件和 Java 字节码，不区分 ARM 与 x86。图库、星级和回收记录只保存在当前设备，和 Windows 版各自独立。
 

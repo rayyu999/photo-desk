@@ -44,7 +44,8 @@ internal record GeoPoint(double Lat, double Lon)
     }
 }
 internal record Details(int Width, int Height, int Orientation, string Date, string? Camera, string? Lens, bool FromExif,
-                        PreviewRegion? Preview = null, GeoPoint? Location = null, bool LocationChecked = false);
+                        PreviewRegion? Preview = null, GeoPoint? Location = null, bool LocationChecked = false,
+                        int MetaVersion = 0);
 internal record Photo(string Id, string Path, Stamp Stamp, Details Info, string Version,
                       int Stars = 0, bool Offline = false,
                       bool Trashed = false, string? TrashRoot = null, string? TrashPath = null,
@@ -58,6 +59,10 @@ internal record Issue(string Path, string Reason);
 
 internal static class Imaging
 {
+    // ReadInfo now normalizes EXIF text values that WIC returns as string arrays.
+    // Older catalog records lack this version and are re-read once on scan.
+    internal const int MetaVersion = 2;
+
     public static Details ReadInfo(Stream input, Stamp stamp, string? rawExtension = null)
     {
         var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.DelayCreation |
@@ -90,22 +95,37 @@ internal static class Imaging
                 try
                 {
                     object? Gps(int tag) => metadata.GetQuery(ifd + "/gps/{ushort=" + tag + "}");
-                    location = GeoPoint.FromExif(CleanMeta(Gps(1) as string), Gps(2) as ulong[],
-                                                 CleanMeta(Gps(3) as string), Gps(4) as ulong[]);
+                    location = GeoPoint.FromExif(MetaText(Gps(1)), Gps(2) as ulong[],
+                                                 MetaText(Gps(3)), Gps(4) as ulong[]);
                 }
                 catch (Exception ex) when (ex is NotSupportedException or COMException or ArgumentException or FormatException or InvalidOperationException) { }
                 if (metadata.GetQuery(ifd + "/{ushort=274}") is ushort o && o is >= 1 and <= 8) orientation = o;
                 if (DateTime.TryParse(metadata.DateTaken, CultureInfo.CurrentCulture, DateTimeStyles.None, out var taken))
                 { date = taken; fromExif = true; }
                 camera = CleanMeta(metadata.CameraModel);
-                lens = CombineLens(CleanMeta(metadata.GetQuery(ifd + "/exif/{ushort=42035}") as string),
-                                   CleanMeta(metadata.GetQuery(ifd + "/exif/{ushort=42036}") as string));
+                lens = CombineLens(MetaText(metadata.GetQuery(ifd + "/exif/{ushort=42035}")),
+                                   MetaText(metadata.GetQuery(ifd + "/exif/{ushort=42036}")));
             }
         }
         catch (Exception ex) when (ex is NotSupportedException or COMException or ArgumentException or FormatException) { }
         if (orientation >= 5) (width, height) = (height, width);
         return new Details(width, height, orientation, date.ToString("yyyy.MM.dd HH:mm:ss", CultureInfo.InvariantCulture),
-                           camera, lens, fromExif, Location: location, LocationChecked: true);
+                           camera, lens, fromExif, Location: location, LocationChecked: true, MetaVersion: MetaVersion);
+    }
+
+    // WIC returns EXIF ASCII tags as string or, when a value is NUL padded, as a
+    // string array with empty trailing entries. Take the first meaningful value.
+    static string? MetaText(object? value)
+    {
+        if (value == null) return null;
+        if (value is string text) return CleanMeta(text);
+        if (value is System.Collections.IEnumerable parts and not string)
+        {
+            foreach (var part in parts)
+                if (part is string entry && CleanMeta(entry) is { } clean) return clean;
+            return null;
+        }
+        return CleanMeta(value.ToString());
     }
 
     static string? CleanMeta(string? raw)
@@ -271,7 +291,8 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
     internal static Found Read(string path, Photo? old)
     {
         using var file = LocalFile.OpenScanned(path, out var stamp, out var legacy);
-        var info = old?.Info.LocationChecked == true && stamp.Matches(old.Stamp, legacy) ? old.Info :
+        var info = old?.Info.LocationChecked == true && old.Info.MetaVersion == Imaging.MetaVersion &&
+                   stamp.Matches(old.Stamp, legacy) ? old.Info :
             LocalFile.IsRaw(path) ? RawImage.ReadInfo(file, stamp, path) : Imaging.ReadInfo(file, stamp);
         return new(path, stamp, info, legacy);
     }

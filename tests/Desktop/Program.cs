@@ -40,6 +40,7 @@ RafPreviewTests.Run(fixture);
 TiffPreviewTests.Run(fixture);
 await RawPhotoTests.Run(home, fixture);
 await LocationTests.Run(home, fixture);
+await LensTests.Run(home, fixture);
 NetworkTests.Isolation(home, fixture);
 NetworkTests.RootAliases();
 await NetworkTests.Identities(home, fixture);
