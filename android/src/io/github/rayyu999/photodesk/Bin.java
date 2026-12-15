@@ -52,6 +52,7 @@ final class Bin {
         library.save(p);
     }
     private void reconcile(JSONObject p) throws Exception {
+        if (Library.isRemote(p)) { reconcileRemote(p); return; }
         // Do not repeat a move after process death, even on an ambiguous response.
         boolean into = "in".equals(p.getString("pending"));
         String name = p.getString("file");
@@ -75,6 +76,7 @@ final class Bin {
         }
     }
     private void move(JSONObject p, boolean into, String batch) throws Exception {
+        if (Library.isRemote(p)) { moveRemote(p, into, batch); return; }
         FileInfo f = into ? library.live(p) : checked(p);
         if ((f.flags & Document.FLAG_SUPPORTS_MOVE) == 0) throw new IOException("此存储位置不支持安全移动，原文件已保留");
         Uri parent = Uri.parse(p.getString("parent"));
@@ -101,9 +103,98 @@ final class Bin {
             reconcile(pending);
         }
     }
+    private boolean remoteMatches(RemoteEntry e, JSONObject p) {
+        return e != null && !e.folder && e.size == p.optLong("bytes") && e.modifiedMs == p.optLong("modified")
+            && (p.optString("etag").isEmpty() || p.optString("etag").equals(e.etag));
+    }
+    private RemoteEntry checkedRemote(JSONObject p) throws Exception {
+        RemoteEntry e = library.remoteStat(p, true);
+        if (!remoteMatches(e, p) || !library.remoteHash(p, true).equals(p.getString("checksum")))
+            throw new IOException("回收文件缺失或内容已变化");
+        return e;
+    }
+    private RemoteEntry tryRemoteStat(JSONObject p, boolean trashed) throws IOException {
+        try { return library.remoteStat(p, trashed); }
+        catch (IOException e) {
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            if (m.contains("不存在")) return null;
+            throw e;
+        }
+    }
+    private void movedRemote(JSONObject pending, RemoteEntry target, boolean trash) throws Exception {
+        JSONObject p = copy(pending);
+        p.remove("pending");
+        p.put("trashed", trash).put("offline", false).put("modified", target.modifiedMs)
+            .put("etag", target.etag).put("binStatus", "ok");
+        if (!trash) {
+            for (String field : new String[]{"trashRemotePath","trashPath","trashBatch","trashAt","checksum","binStatus"})
+                p.remove(field);
+        }
+        library.save(p);
+    }
+    private void reconcileRemote(JSONObject p) throws Exception {
+        boolean into = "in".equals(p.getString("pending"));
+        RemoteEntry oldEntry = tryRemoteStat(p, false);
+        RemoteEntry binEntry = tryRemoteStat(p, true);
+        if ((oldEntry == null) == (binEntry == null)) throw new IOException("移动结果不确定，请核对两个目录");
+        boolean inBin = binEntry != null;
+        RemoteEntry found = inBin ? binEntry : oldEntry;
+        if (found.folder || !found.name.equals(p.getString("file"))
+                || !library.remoteHash(p, inBin).equals(p.getString("checksum"))) {
+            throw new IOException("移动后的文件无法核实");
+        }
+        movedRemote(p, found, inBin);
+        if (into != inBin) throw new IOException("存储服务未移动文件");
+    }
+    private void moveRemote(JSONObject p, boolean into, String batch) throws Exception {
+        String kind = p.getString("kind");
+        CredentialStore.Server s = library.requireServer(p.getString("serverId"));
+        String share = p.optString("share");
+        String origRel = p.getString("remotePath");
+        JSONObject pending = copy(p);
+        String trashRel;
+        if (into) {
+            library.remoteLive(p);
+            String hash = library.remoteHash(p, false);
+            library.remoteLive(p);
+            String trashRoot = RemoteEntry.join(p.optString("rootSubpath"), NAME);
+            String sub = batch.substring(0, 8) + "-" + p.getString("id").substring(0, 12);
+            String trashDir = RemoteEntry.join(trashRoot, sub);
+            trashRel = RemoteEntry.join(trashDir, p.getString("file"));
+            if ("smb".equals(kind)) {
+                library.smb.mkdir(s, share, trashRoot, true);
+                library.smb.mkdir(s, share, trashDir, false);
+            } else {
+                library.webdav.mkdir(s, trashRoot, true);
+                library.webdav.mkdir(s, trashDir, false);
+            }
+            pending.put("trashRemotePath", trashRel).put("checksum", hash).put("trashBatch", batch)
+                .put("trashAt", Instant.now().toString()).put("trashPath", NAME + "\\" + sub + "\\" + p.getString("file"));
+        } else {
+            checkedRemote(p);
+            trashRel = p.getString("trashRemotePath");
+            boolean conflict = "smb".equals(kind) ? library.smb.exists(s, share, origRel) : library.webdav.exists(s, origRel);
+            if (conflict) throw new IOException("原位置已有同名文件，未覆盖");
+        }
+        pending.put("pending", into ? "in" : "out");
+        library.save(pending);
+        try {
+            if ("smb".equals(kind)) {
+                library.smb.move(s, share, into ? origRel : trashRel, into ? trashRel : origRel);
+            } else {
+                library.webdav.move(s, into ? origRel : trashRel, into ? trashRel : origRel);
+            }
+        } finally {
+            reconcileRemote(pending);
+        }
+    }
     private String state(JSONObject p) {
         try {
             if (p.has("pending")) return "unverified";
+            if (Library.isRemote(p)) {
+                RemoteEntry e = tryRemoteStat(p, true);
+                return e == null ? "missing" : remoteMatches(e, p) ? "ok" : "changed";
+            }
             FileInfo f = find(Uri.parse(p.getString("trashDir")),p.getString("file"));
             return f == null ? "missing" : f.uri.toString().equals(p.getString("trashUri")) && f.matches(p) ? "ok" : "changed";
         } catch (Exception e) { return "offline"; }
@@ -144,9 +235,18 @@ final class Bin {
                         if (!"missing".equals(state(p))) throw new IOException("请重新核对记录");
                         library.remove(p); break;
                     case "purge": case "emptyBin":
-                        FileInfo f = checked(p);
-                        if (!DocumentsContract.deleteDocument(docs.resolver,f.uri)) throw new IOException("存储服务未删除文件");
-                        library.remove(p); break;
+                        if (Library.isRemote(p)) {
+                            checkedRemote(p);
+                            CredentialStore.Server s = library.requireServer(p.getString("serverId"));
+                            if ("smb".equals(p.getString("kind"))) library.smb.delete(s, p.getString("share"), p.getString("trashRemotePath"));
+                            else library.webdav.delete(s, p.getString("trashRemotePath"));
+                            library.remove(p);
+                        } else {
+                            FileInfo f = checked(p);
+                            if (!DocumentsContract.deleteDocument(docs.resolver,f.uri)) throw new IOException("存储服务未删除文件");
+                            library.remove(p);
+                        }
+                        break;
                     default: throw new IOException("操作无效");
                 }
                 count++;

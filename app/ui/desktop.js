@@ -97,15 +97,19 @@ function navigation() {
   const active=galleryPhotos();
   const counts={all:active.length,none:0,good:0,bin:photos.size-active.length};
   for(const p of active) { if(!p.stars)counts.none++; if(p.stars>=4)counts.good++ }
-  const nav=(a,label,count,lead,idx)=>'<button data-view="'+(idx==null?a:'d'+idx)+'" title="'+esc(a===label?label:albums[a]||a)+'" '+
-    (a===album?'aria-current="page" ':'')+'class="'+(idx!=null?'dir ':'')+(a===album?'active':'')+'">'+
-    icon(lead)+'<b>'+esc(label)+'</b>'+(idx!=null&&isUnc(a)?'<span class="nas">NAS</span>':'')+'<span class="qty">'+count+'</span>'+
-    (idx!=null?'<span title="目录选项" class="manage">···</span>':'')+'</button>';
+  const nav=(a,label,count,lead,idx)=>{
+    const tag=idx!=null?(folders[idx].kind==='smb'?'SMB':folders[idx].kind==='webdav'?'DAV':isUnc(a)?'NAS':''):'';
+    return '<button data-view="'+(idx==null?a:'d'+idx)+'" title="'+esc(a===label?label:albums[a]||a)+'" '+
+      (a===album?'aria-current="page" ':'')+'class="'+(idx!=null?'dir ':'')+(a===album?'active':'')+'">'+
+      icon(lead)+'<b>'+esc(label)+'</b>'+(tag?'<span class="nas">'+tag+'</span>':'')+'<span class="qty">'+count+'</span>'+
+      (idx!=null?'<span title="目录选项" class="manage">···</span>':'')+'</button>';
+  };
   $('collection').innerHTML=Object.keys(albums).map(a=>nav(a,albums[a],counts[a],icons[a])).join('');
   $('folderList').innerHTML=folders.map((f,i)=>nav(f.path,folderName(f.path),active.reduce((n,p)=>n+Number(belongs(p,f)),0),'folder',i)).join('');
   $('folders').hidden=!touch&&!folders.length;
   if(touch)touchControls.albumNavigation({
-    access:albumAccess,active:systemAlbum(),photos:active,counts,folders:folders.length,scanning
+    access:albumAccess,active:systemAlbum(),photos:active,counts,folders:folders.length,
+    nasFolders:folders.filter(f=>f.kind==='smb'||f.kind==='webdav').length,scanning
   });
   else homeControls?.sync({counts,folders:folders.length,photos:active,scanning});
   document.querySelector('.libraryStatus small').textContent=counts.all+' 张';
@@ -309,7 +313,7 @@ function info(p){
   const meta=p.info;
   const group=(name,pairs)=>'<h4>'+name+'</h4><dl>'+pairs.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v||'—')+'</dd></div>').join('')+'</dl>';
   const state=statusText(p);
-  const badge=p.trashed?(state||'回收站'):(p.offline?'离线':p.mediaOnly?'系统相册':touch?'授权目录':isUnc(p.directory)?'NAS':'本机');
+  const badge=p.trashed?(state||'回收站'):(p.offline?'离线':p.kind==='smb'?'SMB':p.kind==='webdav'?'WebDAV':p.mediaOnly?'系统相册':touch?'授权目录':isUnc(p.directory)?'NAS':'本机');
   const bin=p.trashed?group('回收站',[['回收时间',fmtTime(p.trashAt)],['回收位置',p.trashPath],['状态',state||'正常']]):'';
   return '<h3>照片信息<button id="closeInfo" class="iconbtn" aria-label="关闭信息">'+icon('close')+'</button></h3>'+image(p,'class="preview"')+
     '<div class="infoFile"><b>'+esc(p.file)+'</b><span>'+esc(badge)+'</span></div><p class="path">'+esc(p.path)+'</p>'+bin+

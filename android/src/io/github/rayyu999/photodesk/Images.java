@@ -39,6 +39,21 @@ import java.util.Locale;
 final class Images {
     private Images() {}
 
+    interface ImageSource {
+        InputStream open() throws IOException;
+        /** Optional random-access read for fast RAF/metadata reads on SMB/WebDAV. Return null to fall back to open(). */
+        default byte[] readRange(long offset, int length) throws IOException { return null; }
+
+        static ImageSource fromUri(ContentResolver resolver, Uri uri) {
+            return () -> {
+                if (resolver == null || uri == null) throw new IOException("缺少图片位置");
+                InputStream in = resolver.openInputStream(uri);
+                if (in == null) throw new IOException("无法打开图片");
+                return in;
+            };
+        }
+    }
+
     // Matches app/RafPreview.cs. Only these offsets are read from the RAW.
     private static final int RAF_HEADER = 108;
     private static final int RAF_CAMERA_OFFSET = 28;
@@ -87,21 +102,26 @@ final class Images {
 
     static JSONObject info(ContentResolver resolver, Uri uri, String name, long modifiedMs)
             throws Exception {
+        return info(ImageSource.fromUri(resolver, uri), name, modifiedMs);
+    }
+
+    static JSONObject info(ImageSource src, String name, long modifiedMs)
+            throws Exception {
         Exif exif;
         int rawWidth;
         int rawHeight;
         String headerCamera = null;
 
         if ("raf".equals(extension(name))) {
-            RawEmbedded embedded = findRafEmbedded(resolver, uri);
+            RawEmbedded embedded = findRafEmbedded(src);
             if (embedded == null) throw new IOException("无法读取 RAF 内嵌预览");
             headerCamera = embedded.camera;
-            byte[] head = readAt(resolver, uri, embedded.offset, embedded.length,
+            byte[] head = readAt(src, embedded.offset, embedded.length,
                     INFO_PREFIX_BYTES);
             BitmapFactory.Options bounds = boundsOfBytes(head);
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
                 if (head.length < embedded.length) {
-                    head = readAt(resolver, uri, embedded.offset, embedded.length,
+                    head = readAt(src, embedded.offset, embedded.length,
                             MAX_EMBEDDED_BYTES);
                     bounds = boundsOfBytes(head);
                 }
@@ -112,8 +132,15 @@ final class Images {
             rawWidth = bounds.outWidth;
             rawHeight = bounds.outHeight;
         } else {
-            BitmapFactory.Options bounds = boundsOfStream(resolver, uri);
-            exif = exifOfStream(resolver, uri);
+            byte[] prefix = null;
+            try { prefix = src.readRange(0, 262144); } catch (IOException ignored) { }
+            BitmapFactory.Options bounds = prefix != null && prefix.length > 0 ? boundsOfBytes(prefix) : null;
+            if (bounds != null && bounds.outWidth > 0 && bounds.outHeight > 0) {
+                exif = exifOfBytes(prefix);
+            } else {
+                bounds = boundsOfStream(src);
+                exif = exifOfStream(src);
+            }
             rawWidth = bounds.outWidth;
             rawHeight = bounds.outHeight;
             // HEIF/RAW codecs unavailable on older releases may still expose
@@ -147,8 +174,13 @@ final class Images {
 
     static byte[] preview(ContentResolver resolver, Uri uri, String name, int edge)
             throws Exception {
+        return preview(ImageSource.fromUri(resolver, uri), name, edge);
+    }
+
+    static byte[] preview(ImageSource src, String name, int edge)
+            throws Exception {
         if (edge <= 0) throw new IllegalArgumentException("无效的预览尺寸");
-        Bitmap bitmap = decode(resolver, uri, name, edge, false);
+        Bitmap bitmap = decode(src, name, edge, false);
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             int quality = edge > 512 ? 94 : 86;
@@ -161,6 +193,11 @@ final class Images {
     }
 
     static void export(ContentResolver resolver, Uri uri, String name, JSONObject options,
+                       OutputStream out) throws Exception {
+        export(ImageSource.fromUri(resolver, uri), name, options, out);
+    }
+
+    static void export(ImageSource src, String name, JSONObject options,
                        OutputStream out) throws Exception {
         if (out == null) throw new IllegalArgumentException("缺少导出位置");
         if (options == null) options = new JSONObject();
@@ -190,16 +227,16 @@ final class Images {
         if (original) {
             // MediaStore may omit orientation or report the sensor dimensions
             // instead of the RAF preview. Use the selected file itself.
-            byte[] jpeg = "raf".equals(extension(name)) ? rafJpeg(resolver, uri) : null;
-            BitmapFactory.Options bounds = jpeg == null ? boundsOfStream(resolver, uri) : boundsOfBytes(jpeg);
+            byte[] jpeg = "raf".equals(extension(name)) ? rafJpeg(src) : null;
+            BitmapFactory.Options bounds = jpeg == null ? boundsOfStream(src) : boundsOfBytes(jpeg);
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
                 throw new IOException("无法读取原图尺寸，请选择固定尺寸");
             size = originalSize(Math.max(bounds.outWidth, bounds.outHeight), margin, border);
-            orientation = (jpeg == null ? exifOfStream(resolver, uri) : exifOfBytes(jpeg)).orientation;
-            photo = originalBitmap(resolver, uri, jpeg, bounds);
+            orientation = (jpeg == null ? exifOfStream(src) : exifOfBytes(jpeg)).orientation;
+            photo = originalBitmap(src, jpeg, bounds);
         } else {
             int gap = (size * margin + 50) / 100;
-            photo = decode(resolver, uri, name, size - 2 * (gap + border), true);
+            photo = decode(src, name, size - 2 * (gap + border), true);
         }
         Bitmap frame = null;
         try {
@@ -259,10 +296,10 @@ final class Images {
         return (int) size;
     }
 
-    private static byte[] rafJpeg(ContentResolver resolver, Uri uri) throws IOException {
-        RawEmbedded embedded = findRafEmbedded(resolver, uri);
+    private static byte[] rafJpeg(ImageSource src) throws IOException {
+        RawEmbedded embedded = findRafEmbedded(src);
         if (embedded == null) throw new IOException("无法读取 RAF 内嵌预览");
-        byte[] jpeg = readAt(resolver, uri, embedded.offset, embedded.length, MAX_EMBEDDED_BYTES);
+        byte[] jpeg = readAt(src, embedded.offset, embedded.length, MAX_EMBEDDED_BYTES);
         if (jpeg.length != embedded.length) throw new IOException("RAF 内嵌预览不完整");
         if ((jpeg[0] & 0xFF) != 0xFF || (jpeg[1] & 0xFF) != 0xD8)
             throw new IOException("RAF 内嵌预览不是 JPEG");
@@ -270,13 +307,13 @@ final class Images {
     }
 
     // No preview cache, thumbnail fallback or reduced-resolution OOM retry.
-    private static Bitmap originalBitmap(ContentResolver resolver, Uri uri, byte[] jpeg,
+    private static Bitmap originalBitmap(ImageSource src, byte[] jpeg,
                                          BitmapFactory.Options bounds) throws IOException {
         Bitmap image;
         if (jpeg != null) {
             image = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, pixelOptions(1));
         } else {
-            try (InputStream in = open(resolver, uri)) {
+            try (InputStream in = src.open()) {
                 image = BitmapFactory.decodeStream(in, null, pixelOptions(1));
             }
         }
@@ -287,10 +324,10 @@ final class Images {
         return image;
     }
 
-    private static Bitmap decode(ContentResolver resolver, Uri uri, String name, int edge,
+    private static Bitmap decode(ImageSource src, String name, int edge,
                                  boolean exact) throws Exception {
         if ("raf".equals(extension(name))) {
-            byte[] jpeg = rafJpeg(resolver, uri);
+            byte[] jpeg = rafJpeg(src);
             BitmapFactory.Options bounds = boundsOfBytes(jpeg);
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
                 throw new IOException("无法读取 RAW 预览尺寸");
@@ -302,17 +339,17 @@ final class Images {
             return finish(source, exif.orientation, edge, exact);
         }
 
-        BitmapFactory.Options bounds = boundsOfStream(resolver, uri);
-        Exif exif = exifOfStream(resolver, uri);
+        BitmapFactory.Options bounds = boundsOfStream(src);
+        Exif exif = exifOfStream(src);
         if (bounds.outWidth > 0 && bounds.outHeight > 0) {
             int sample = sampleSize(bounds.outWidth, bounds.outHeight, edge,
                     exact ? MAX_EXPORT_DECODE_PIXELS : MAX_PREVIEW_DECODE_PIXELS);
-            Bitmap source = decodeStream(resolver, uri, sample);
+            Bitmap source = decodeStream(src, sample);
             if (source != null) return finish(source, exif.orientation, edge, exact);
         }
         // DNG and some system RAW decoders expose only a thumbnail, or the
         // full image is damaged but the EXIF preview survived.
-        Bitmap thumbnail = thumbnailOf(resolver, uri);
+        Bitmap thumbnail = thumbnailOf(src);
         if (thumbnail != null) return finish(thumbnail, exif.orientation, edge, exact);
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
             throw new IOException("无法读取图片尺寸");
@@ -381,13 +418,13 @@ final class Images {
         return matrix;
     }
 
-    private static Bitmap decodeStream(ContentResolver resolver, Uri uri, int sample)
+    private static Bitmap decodeStream(ImageSource src, int sample)
             throws IOException {
         int attempt = 0;
         while (true) {
             InputStream in = null;
             try {
-                in = open(resolver, uri);
+                in = src.open();
                 return BitmapFactory.decodeStream(in, null, pixelOptions(sample));
             } catch (OutOfMemoryError e) {
                 // BitmapFactory only samples in powers of two. Step down once
@@ -438,10 +475,10 @@ final class Images {
         return w * h;
     }
 
-    private static Bitmap thumbnailOf(ContentResolver resolver, Uri uri) {
+    private static Bitmap thumbnailOf(ImageSource src) {
         InputStream in = null;
         try {
-            in = open(resolver, uri);
+            in = src.open();
             ExifInterface exif = new ExifInterface(in);
             byte[] bytes = exif.getThumbnail();
             if (bytes == null || bytes.length < 4) return null;
@@ -494,10 +531,10 @@ final class Images {
         return result;
     }
 
-    private static Exif exifOfStream(ContentResolver resolver, Uri uri) {
+    private static Exif exifOfStream(ImageSource src) {
         InputStream in = null;
         try {
-            in = open(resolver, uri);
+            in = src.open();
             return readExif(in);
         } catch (Exception ignored) {
             return new Exif();
@@ -571,12 +608,17 @@ final class Images {
     // Only the 108-byte directory is read here. The offset/length pair is
     // checked for sanity and the JPEG payload for the SOI marker; the RAW
     // sensor data is never read.
-    private static RawEmbedded findRafEmbedded(ContentResolver resolver, Uri uri) {
+    private static RawEmbedded findRafEmbedded(ImageSource src) {
         InputStream in = null;
         try {
-            in = open(resolver, uri);
-            byte[] header = new byte[RAF_HEADER];
-            if (!readFully(in, header, 0, header.length)) return null;
+            byte[] header = src.readRange(0, RAF_HEADER);
+            if (header == null) {
+                in = src.open();
+                header = new byte[RAF_HEADER];
+                if (!readFully(in, header, 0, header.length)) return null;
+            } else if (header.length < RAF_HEADER) {
+                return null;
+            }
             for (int i = 0; i < RAF_MAGIC.length; i++)
                 if (header[i] != RAF_MAGIC[i]) return null;
             long offset = uint32(header, RAF_JPEG_OFFSET);
@@ -613,13 +655,13 @@ final class Images {
 
     // ---- streams ----------------------------------------------------------
 
-    private static BitmapFactory.Options boundsOfStream(ContentResolver resolver, Uri uri)
+    private static BitmapFactory.Options boundsOfStream(ImageSource src)
             throws IOException {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         InputStream in = null;
         try {
-            in = open(resolver, uri);
+            in = src.open();
             BitmapFactory.decodeStream(in, null, options);
         } finally {
             closeQuietly(in);
@@ -636,12 +678,14 @@ final class Images {
     }
 
     // Reads [offset, offset+min(length, limit)) without seeking past the end.
-    private static byte[] readAt(ContentResolver resolver, Uri uri, long offset, int length,
+    private static byte[] readAt(ImageSource src, long offset, int length,
                                  int limit) throws IOException {
         int want = Math.min(length, limit);
+        byte[] ranged = src.readRange(offset, want);
+        if (ranged != null) return ranged;
         InputStream in = null;
         try {
-            in = open(resolver, uri);
+            in = src.open();
             skipFully(in, offset);
             byte[] data = new byte[want];
             int read = 0;
@@ -654,13 +698,6 @@ final class Images {
         } finally {
             closeQuietly(in);
         }
-    }
-
-    private static InputStream open(ContentResolver resolver, Uri uri) throws IOException {
-        if (resolver == null || uri == null) throw new IOException("缺少图片位置");
-        InputStream in = resolver.openInputStream(uri);
-        if (in == null) throw new IOException("无法打开图片");
-        return in;
     }
 
     private static boolean readFully(InputStream in, byte[] buffer, int offset, int length)

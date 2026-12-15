@@ -21,10 +21,12 @@ public final class MainActivity extends Activity {
     private static final int FOLDER = 1, FILES = 2, OUTPUT = 3, ALBUM = 4;
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private final ExecutorService network = Executors.newSingleThreadExecutor();
+    private final ExecutorService nasNet = Executors.newSingleThreadExecutor();
     private final Semaphore decoders = new Semaphore(2);
     private WebView web;
     private WebMessagePort port;
     private Library library;
+    private LanDiscovery discovery;
     private JSONObject exporting;
     private Uri chosen;
     private int grants;
@@ -52,6 +54,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         library = new Library(getApplicationContext(), this::post);
+        discovery = new LanDiscovery(getApplicationContext());
         web = new WebView(this);
         web.setBackgroundColor(Color.rgb(250,250,250));
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
@@ -173,6 +176,23 @@ public final class MainActivity extends Activity {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(updates.link))); }
                     catch (ActivityNotFoundException e) { post("releaseError","请先安装浏览器。"); }
                     break;
+                case "nasOpen":
+                    nasNet.execute(() -> library.receive("nasList", msg));
+                    discovery.start((devices, scanning) -> post("nasDiscovered", Library.json("devices", devices, "scanning", scanning)));
+                    break;
+                case "nasDiscover":
+                    discovery.start((devices, scanning) -> post("nasDiscovered", Library.json("devices", devices, "scanning", scanning)));
+                    break;
+                case "nasStopDiscover":
+                    discovery.stop();
+                    break;
+                case "nasSaveAndBrowse": case "nasBrowse": case "nasDeleteServer":
+                    nasNet.execute(() -> library.receive(action, msg));
+                    break;
+                case "nasImport":
+                    discovery.stop();
+                    work.execute(() -> library.receive(action, msg));
+                    break;
                 default: work.execute(() -> library.receive(action, msg));
             }
         } catch (Exception e) { post("error","请在系统文件管理器中重新授权文件夹。"); }
@@ -192,6 +212,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        if (discovery != null) discovery.stop();
         super.onPause();
     }
 
@@ -261,12 +282,14 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         closed = true;
+        if (discovery != null) discovery.stop();
         library.stopScan = library.stopFrames = true;
         if (port != null) port.close();
         web.destroy();
         work.execute(library::close);
         work.shutdown();
         network.shutdownNow();
+        nasNet.shutdownNow();
         super.onDestroy();
     }
 }

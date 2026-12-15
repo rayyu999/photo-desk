@@ -60,7 +60,7 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
   new ResizeObserver(updateArt).observe(reel);
   function refreshHome(){
     if(!summary||home.hidden)return;
-    const {access,counts,folders,scanning,photos,albumLabel}=summary;
+    const {access,counts,folders,nasFolders,scanning,photos,albumLabel}=summary;
     const welcome=!counts.all&&!folders&&!scanning&&!['full','partial'].includes(access);
     home.classList.toggle('welcome',welcome);
     $('homeIntro').hidden=!welcome;
@@ -77,6 +77,8 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
     album.querySelector('small').textContent=albumLabel;
     $('homeImport').disabled=scanning;
     $('homeImport').querySelector('small').textContent=folders?'已导入 '+folders+' 个':'';
+    $('homeNas').disabled=scanning;
+    $('homeNasCount').textContent=nasFolders?'已连 '+nasFolders+' 个':'局域网';
     $('homeBin').hidden=welcome&&!counts.bin;
     $('homeBin').querySelector('small').textContent=counts.bin?counts.bin+' 张':'空';
 
@@ -153,12 +155,14 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
   },true);
 
   // Keep this separate from removable SAF directories, even with zero grants.
+  $('import').insertAdjacentHTML('afterend',
+    '<button id="sidebarNas" aria-haspopup="dialog" aria-controls="nasDialog">'+icon('server')+'连接 NAS<span id="nasCount"></span></button>');
   $('folderList').insertAdjacentHTML('beforebegin',
     '<button id="systemAlbum" data-view="system">'+icon('photo')+'<b>系统相册</b><span></span></button>');
   $('notice').insertAdjacentHTML('beforebegin',
     '<div id="albumScope" hidden><span>仅显示已授权的照片</span><button id="morePhotos">选择更多照片</button></div>');
   $('morePhotos').onclick=()=>send('albumAccess');
-  function albumNavigation({access,active,photos,counts,folders,scanning}){
+  function albumNavigation({access,active,photos,counts,folders,nasFolders=0,scanning}){
     let total=0;
     for(const photo of photos)if(photo.system)total++;
     const entry=$('systemAlbum');
@@ -167,7 +171,9 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
     const albumLabel=({none:'授权',denied:'未授权',settings:'未授权',error:'重试',
       partial:'已选 '+total+' 张'})[access]||total+' 张';
     entry.querySelector('span').textContent=albumLabel;
-    summary={access,counts,folders,scanning,photos,albumLabel,emptyAlbum:active&&!total&&counts.all>0};
+    $('sidebarNas').disabled=scanning;
+    $('nasCount').textContent=nasFolders?nasFolders+' 个':'';
+    summary={access,counts,folders,nasFolders,scanning,photos,albumLabel,emptyAlbum:active&&!total&&counts.all>0};
     refreshHome();
   }
   function albumPage(access,active,empty,total){
@@ -279,11 +285,311 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
     else if(dy < -55){e.preventDefault();view(false)}
   },{passive:false});
   canvas.addEventListener('touchcancel',()=>{origin=null});
+  // ---- 局域网 NAS（SMB / WebDAV）发现、连接与目录浏览 ----
+  const nasDialog=$('nasDialog');
+  const nasEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  let nasStep=1, nasStep3Origin=1, nasConnecting=false, nasBrowsing=false, nasScanning=false;
+  let nasServers=[], nasDevices=[], nasEditing=null, nasPendingDelete=null;
+  let nasCurrent={server:null,share:'',path:'',canImport:false};
+
+  function setNasStep(step){
+    nasStep=step;
+    if(step!==1&&nasScanning)send('nasStopDiscover');
+    for(const n of [1,2,3]){
+      $('nasView'+n).hidden=n!==step;
+      $('nasFoot'+n).hidden=n!==step;
+      const item=$('nasStep'+n);
+      if(n===step)item.setAttribute('aria-current','step');else item.removeAttribute('aria-current');
+    }
+    $('nasView'+step).scrollTop=0;
+  }
+  function setNasProtocol(proto){
+    const smb=proto!=='webdav';
+    for(const b of $('nasProtocol').children)b.setAttribute('aria-pressed',String(b.dataset.protocol===(smb?'smb':'webdav')));
+    $('nasSmbFields').hidden=!smb;
+    $('nasDavFields').hidden=smb;
+    clearNasError();
+  }
+  function currentNasProtocol(){
+    return $('nasProtocol').querySelector('[aria-pressed=true]')?.dataset.protocol||'smb';
+  }
+  function clearNasError(){
+    $('nasError').hidden=true;$('nasErrorText').textContent='';
+    nasDialog.querySelectorAll('[aria-invalid]').forEach(el=>el.removeAttribute('aria-invalid'));
+  }
+  function showNasError(msg,fieldId){
+    $('nasErrorText').textContent=msg;
+    $('nasError').hidden=false;
+    if(fieldId){
+      const f=$(fieldId);
+      if(f){f.setAttribute('aria-invalid','true');f.focus({preventScroll:true})}
+    }
+  }
+  function setNasBusy(busy){
+    nasConnecting=busy;
+    const btn=$('nasConnect');
+    btn.disabled=busy;
+    btn.textContent=busy?'正在连接…':'连接';
+    btn.setAttribute('aria-busy',String(busy));
+    nasDialog.querySelectorAll('#nasView2 input, #nasProtocol button').forEach(el=>{
+      if(busy)el.disabled=true;
+      else el.disabled=(el.id==='nasUser'||el.id==='nasPass')&&$('nasGuest').checked;
+    });
+  }
+  function syncGuestFields(){
+    const g=$('nasGuest').checked;
+    $('nasUser').disabled=g;$('nasPass').disabled=g;
+  }
+  function syncHttpHint(){
+    $('nasHttpHint').hidden=!/^http:\/\//i.test($('nasUrl').value.trim());
+  }
+  function renderNasSaved(){
+    const list=$('nasSaved');
+    $('nasSavedSection').hidden=!nasServers.length;
+    list.innerHTML=nasServers.map(s=>{
+      const tag=s.protocol==='webdav'?'DAV':'SMB';
+      const del=nasPendingDelete===s.id
+        ?'<button class="nasConfirmDel" data-nas-confirm="'+nasEsc(s.id)+'">确认删除</button>'
+        :'<button class="nasIcon" data-nas-remove="'+nasEsc(s.id)+'" aria-label="删除 '+nasEsc(s.label)+'">'+icon('trash')+'</button>';
+      return '<div class="nasItem">'+
+        '<button data-nas-open="'+nasEsc(s.id)+'">'+icon('server')+'<b>'+nasEsc(s.label)+'<span class="nasTag">'+tag+'</span></b><small>'+nasEsc(s.address)+'</small></button>'+
+        '<button class="nasIcon" data-nas-edit="'+nasEsc(s.id)+'" aria-label="编辑 '+nasEsc(s.label)+'">'+icon('edit')+'</button>'+del+'</div>';
+    }).join('');
+  }
+  function renderNasFound(){
+    $('nasSpin').hidden=!nasScanning;
+    $('nasRescan').disabled=nasScanning;
+    $('nasScanText').textContent=nasScanning?'正在扫描局域网…':
+      nasDevices.length?'找到 '+nasDevices.length+' 台设备':'未发现设备，可手动添加';
+    $('nasFound').innerHTML=nasDevices.map((d,i)=>{
+      const tag=d.protocol==='webdav'?'DAV':'SMB';
+      const sub=d.protocol==='webdav'?d.baseUrl:(d.host+' · '+d.port);
+      return '<div class="nasItem"><button data-nas-pick="'+i+'">'+icon('server')+
+        '<b>'+nasEsc(d.name)+'<span class="nasTag">'+tag+'</span></b><small>'+nasEsc(sub)+'</small></button></div>';
+    }).join('');
+  }
+  function openNasForm(preset={}){
+    nasEditing=preset.id?preset:null;
+    setNasProtocol(preset.protocol||'smb');
+    $('nasHost').value=preset.host||'';
+    $('nasPort').value=preset.port||445;
+    $('nasGuest').checked=!!preset.guest;
+    $('nasUser').value=preset.username||'';
+    $('nasPass').value='';
+    $('nasPass').placeholder=preset.hasPassword?'已保存密码，留空保持不变':'';
+    $('nasUrl').value=preset.baseUrl||'';
+    $('nasDavUser').value=preset.username||'';
+    $('nasDavPass').value='';
+    $('nasDavPass').placeholder=preset.hasPassword?'已保存密码，留空保持不变':'';
+    $('nasLabel').value=preset.label||'';
+    syncGuestFields();syncHttpHint();clearNasError();setNasBusy(false);
+    setNasStep(2);
+  }
+  function requestNasBrowse(server,share,path){
+    nasBrowsing=true;
+    nasCurrent={server,share:share||'',path:path||'',canImport:false};
+    $('nasServerName').textContent=server.label||server.host;
+    $('nasCurrentPath').textContent=server.protocol==='smb'
+      ?(share?('\\\\'+server.host+'\\'+share+(path?'\\'+path.replace(/\//g,'\\'):'')):'正在读取共享列表…')
+      :(server.baseUrl+(path?'/'+path:''));
+    $('nasDirs').innerHTML='';
+    $('nasDirEmpty').hidden=false;$('nasDirEmpty').textContent='正在读取目录…';
+    $('nasManual').hidden=true;
+    $('nasImport').disabled=true;
+    send('nasBrowse',{serverId:server.id,share:share||'',path:path||''});
+  }
+  function renderNasDirs(data){
+    nasBrowsing=false;
+    const server=data.server||nasCurrent.server;
+    const share=data.share||'', path=data.path||'', dirs=data.dirs||[];
+    nasCurrent={server,share,path,canImport:!!data.canImport};
+    $('nasServerName').textContent=server.label||server.host;
+    $('nasCurrentPath').textContent=server.protocol==='smb'
+      ?(share?('\\\\'+server.host+'\\'+share+(path?'\\'+path.replace(/\//g,'\\'):'')):'请选择共享文件夹')
+      :(server.baseUrl+(path?'/'+path:''));
+    const topSmb=server.protocol==='smb'&&!share;
+    $('nasDirs').innerHTML=dirs.map((d,i)=>
+      '<button class="nasDir" data-nas-dir="'+i+'">'+icon('folder')+'<b>'+nasEsc(d.name)+'</b>'+icon('next')+'</button>'
+    ).join('');
+    $('nasDirs')._items=dirs;
+    $('nasManual').hidden=!topSmb;
+    $('nasShare').value='';
+    if(!dirs.length){
+      $('nasDirEmpty').hidden=false;
+      $('nasDirEmpty').textContent=data.shareEnumFailed?'无法自动列出共享，请在下方手动输入共享名。':
+        topSmb?'未找到可见的共享文件夹，可手动输入共享名。':'此目录没有子目录，可直接导入。';
+    }else $('nasDirEmpty').hidden=true;
+    $('nasImport').disabled=!nasCurrent.canImport;
+  }
+  function openNasDialog(){
+    if(locked()||summary?.scanning)return;
+    layout.classList.remove('open');
+    nasPendingDelete=null;nasDevices=[];nasScanning=true;
+    renderNasSaved();renderNasFound();setNasStep(1);
+    nasDialog.showModal();
+    send('nasOpen');
+  }
+  function closeNasDialog(){
+    send('nasStopDiscover');
+    nasConnecting=false;nasBrowsing=false;nasPendingDelete=null;
+    if(nasDialog.open)nasDialog.close();
+  }
+  function nasBack(){
+    if(nasConnecting)return;
+    if(nasStep===3){
+      if(nasCurrent.path){
+        const i=nasCurrent.path.lastIndexOf('/');
+        requestNasBrowse(nasCurrent.server,nasCurrent.share,i<0?'':nasCurrent.path.slice(0,i));
+      }else if(nasCurrent.server?.protocol==='smb'&&nasCurrent.share){
+        requestNasBrowse(nasCurrent.server,'','');
+      }else{
+        setNasStep(nasStep3Origin);
+        if(nasStep3Origin===1){nasScanning=true;renderNasFound();send('nasDiscover')}
+      }
+      return;
+    }
+    if(nasStep===2){
+      setNasStep(1);
+      nasScanning=true;renderNasFound();send('nasDiscover');
+      return;
+    }
+    closeNasDialog();
+  }
+  $('homeNas').onclick=openNasDialog;
+  $('sidebarNas').onclick=openNasDialog;
+  $('nasClose').onclick=closeNasDialog;
+  nasDialog.addEventListener('cancel',e=>{e.preventDefault();nasBack()});
+  $('nasRescan').onclick=()=>{nasDevices=[];nasScanning=true;renderNasFound();send('nasDiscover')};
+  $('nasAddSmb').onclick=()=>openNasForm({protocol:'smb'});
+  $('nasAddDav').onclick=()=>openNasForm({protocol:'webdav'});
+  $('nasBack2').onclick=nasBack;
+  $('nasUp').onclick=nasBack;
+  $('nasProtocol').onclick=e=>{
+    const b=e.target.closest('[data-protocol]');
+    if(b&&!nasConnecting)setNasProtocol(b.dataset.protocol);
+  };
+  $('nasGuest').onchange=syncGuestFields;
+  $('nasUrl').oninput=syncHttpHint;
+  $('nasSaved').onclick=e=>{
+    const openBtn=e.target.closest('[data-nas-open]');
+    const editBtn=e.target.closest('[data-nas-edit]');
+    const remBtn=e.target.closest('[data-nas-remove]');
+    const confBtn=e.target.closest('[data-nas-confirm]');
+    if(confBtn){
+      nasPendingDelete=null;
+      send('nasDeleteServer',{id:confBtn.dataset.nasConfirm});
+      return;
+    }
+    if(remBtn){
+      nasPendingDelete=remBtn.dataset.nasRemove;
+      renderNasSaved();return;
+    }
+    nasPendingDelete=null;
+    if(editBtn){
+      const s=nasServers.find(x=>x.id===editBtn.dataset.nasEdit);
+      if(s)openNasForm(s);return;
+    }
+    if(openBtn){
+      const s=nasServers.find(x=>x.id===openBtn.dataset.nasOpen);
+      if(s){nasStep3Origin=1;setNasStep(3);requestNasBrowse(s,'','')}
+    }
+  };
+  $('nasFound').onclick=e=>{
+    const b=e.target.closest('[data-nas-pick]');
+    if(!b)return;
+    const d=nasDevices[+b.dataset.nasPick];
+    if(!d)return;
+    openNasForm({protocol:d.protocol,host:d.host,port:d.port,baseUrl:d.baseUrl,label:d.name});
+  };
+  $('nasConnect').onclick=()=>{
+    if(nasConnecting)return;
+    clearNasError();
+    const protocol=currentNasProtocol();
+    const label=$('nasLabel').value.trim();
+    let payload={protocol,label};
+    if(nasEditing)payload.id=nasEditing.id;
+    if(protocol==='smb'){
+      const host=$('nasHost').value.trim();
+      const port=Number($('nasPort').value.trim()||'445');
+      if(!host)return showNasError('请填写 NAS 主机名或 IP','nasHost');
+      if(!Number.isInteger(port)||port<1||port>65535)return showNasError('端口号须在 1–65535 之间','nasPort');
+      const guest=$('nasGuest').checked;
+      const pass=$('nasPass').value;
+      payload={...payload,host,port,guest,username:guest?'':$('nasUser').value.trim(),password:guest?'':pass,
+        keepPassword:!guest&&!!nasEditing?.hasPassword&&!pass};
+    }else{
+      const baseUrl=$('nasUrl').value.trim();
+      if(!baseUrl)return showNasError('请填写 WebDAV 服务器地址','nasUrl');
+      const pass=$('nasDavPass').value;
+      payload={...payload,baseUrl,username:$('nasDavUser').value.trim(),password:pass,
+        keepPassword:!!nasEditing?.hasPassword&&!pass};
+    }
+    setNasBusy(true);
+    nasStep3Origin=2;
+    send('nasSaveAndBrowse',payload);
+  };
+  $('nasDirs').onclick=e=>{
+    const b=e.target.closest('[data-nas-dir]');
+    if(!b||nasBrowsing)return;
+    const item=($('nasDirs')._items||[])[+b.dataset.nasDir];
+    if(item)requestNasBrowse(nasCurrent.server,item.share,item.path);
+  };
+  $('nasShareGo').onclick=()=>{
+    const share=$('nasShare').value.trim().replace(/^[/\\]+|[/\\]+$/g,'');
+    if(!share||nasBrowsing)return;
+    requestNasBrowse(nasCurrent.server,share,'');
+  };
+  $('nasImport').onclick=()=>{
+    if(!nasCurrent.server||!nasCurrent.canImport||nasBrowsing)return;
+    const {server,share,path}=nasCurrent;
+    const recursive=$('nasRecursive').checked;
+    closeNasDialog();
+    send('nasImport',{serverId:server.id,share,path,recursive});
+  };
+  nasDialog.addEventListener('focusin',e=>{
+    if(e.target.matches('input'))e.target.scrollIntoView({block:'nearest'});
+  });
+  window.visualViewport?.addEventListener('resize',()=>{
+    const active=document.activeElement;
+    if(nasDialog.open&&active&&nasDialog.contains(active)&&active.matches('input'))
+      active.scrollIntoView({block:'nearest'});
+  });
+  chrome.webview.addEventListener('message',({data:{type,data}})=>{
+    if(type==='nasServers'){
+      nasServers=Array.isArray(data)?data:[];
+      if(nasDialog.open&&nasStep===1)renderNasSaved();
+    }else if(type==='nasDiscovered'){
+      nasDevices=data.devices||[];
+      nasScanning=!!data.scanning;
+      if(nasDialog.open&&nasStep===1)renderNasFound();
+    }else if(type==='nasBrowseResult'){
+      if(!nasDialog.open)return;
+      if(data.error){
+        if(nasConnecting){
+          setNasBusy(false);
+          showNasError(data.error,currentNasProtocol()==='smb'?'nasHost':'nasUrl');
+        }else{
+          nasBrowsing=false;
+          $('nasDirs').innerHTML='';
+          $('nasDirEmpty').hidden=false;
+          $('nasDirEmpty').textContent=data.error;
+          $('nasManual').hidden=!(nasCurrent.server?.protocol==='smb'&&!nasCurrent.share);
+          $('nasImport').disabled=true;
+        }
+        return;
+      }
+      if(nasConnecting){setNasBusy(false);setNasStep(3)}
+      renderNasDirs(data);
+    }
+  });
+
   window.photoDeskBack=()=>{
     if(locked())return true;
     const open=document.querySelector('dialog[open]');
     if(open){
-      if(open.id==='frameStatus')$('frameFinish').click();else open.close();
+      if(open.id==='nasDialog')nasBack();
+      else if(open.id==='frameStatus')$('frameFinish').click();
+      else open.close();
     }else if(!home.hidden)return false;
     else if(layout.classList.contains('open'))$('veil').click();
     else if(!$('framePage').hidden)$('frameBack').click();

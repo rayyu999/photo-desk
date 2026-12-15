@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+  <!-- Allow LAN HTTP WebDAV servers configured explicitly by the user, while keeping GitHub update checks HTTPS-only. -->
+  <base-config cleartextTrafficPermitted="true" />
+  <domain-config cleartextTrafficPermitted="false">
+    <domain includeSubdomains="true">github.com</domain>
+    <domain includeSubdomains="true">githubusercontent.com</domain>
+  </domain-config>
+</network-security-config>

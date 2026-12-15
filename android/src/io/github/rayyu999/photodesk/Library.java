@@ -22,6 +22,9 @@ final class Library {
     private final Map<String, JSONObject> folders = Collections.synchronizedMap(new LinkedHashMap<>());
     private final SystemAlbum album;
     final FrameFolders outputs;
+    final CredentialStore servers;
+    final SmbStore smb;
+    final WebDavStore webdav;
     private final Context context;
     private final Bin bin;
     private final File cache;
@@ -50,6 +53,9 @@ final class Library {
         outputs = new FrameFolders(c,docs,tree->folders.containsKey(tree) ||
             photos.values().stream().anyMatch(p->tree.equals(p.optString("root"))));
         cache = new File(c.getCacheDir(),"previews");
+        servers = new CredentialStore(c);
+        smb = new SmbStore();
+        webdav = new WebDavStore();
         bin = new Bin(this);
         album = new SystemAlbum(c);
     }
@@ -71,7 +77,10 @@ final class Library {
         prune();
         bin.recover();
     }
-    void close() { if (db != null) db.close(); }
+    void close() {
+        smb.closeAll();
+        if (db != null) db.close();
+    }
     private void write(String key, JSONObject p) {
         db.execSQL("INSERT OR REPLACE INTO records(id,data) VALUES(?,?)",new Object[]{key,p.toString()});
     }
@@ -98,18 +107,67 @@ final class Library {
             album.sync(p);
         }
     }
+    static boolean isRemote(JSONObject p) {
+        String kind = p == null ? "" : p.optString("kind");
+        return "smb".equals(kind) || "webdav".equals(kind);
+    }
+    CredentialStore.Server requireServer(String serverId) throws IOException {
+        CredentialStore.Server s = servers.get(serverId);
+        if (s == null) throw new IOException("NAS 连接已移除，请重新连接后再操作");
+        return s;
+    }
+    Images.ImageSource imageSource(JSONObject p, boolean trashed) throws IOException {
+        String kind = p.optString("kind");
+        if ("smb".equals(kind)) {
+            CredentialStore.Server s = requireServer(p.optString("serverId"));
+            String rel = trashed ? p.optString("trashRemotePath") : p.optString("remotePath");
+            return smb.source(s, p.optString("share"), rel);
+        }
+        if ("webdav".equals(kind)) {
+            CredentialStore.Server s = requireServer(p.optString("serverId"));
+            String rel = trashed ? p.optString("trashRemotePath") : p.optString("remotePath");
+            return webdav.source(s, rel);
+        }
+        return Images.ImageSource.fromUri(docs.resolver, Uri.parse(p.optString(trashed ? "trashUri" : "uri")));
+    }
+    RemoteEntry remoteStat(JSONObject p, boolean trashed) throws IOException {
+        String kind = p.optString("kind");
+        CredentialStore.Server s = requireServer(p.optString("serverId"));
+        String rel = trashed ? p.optString("trashRemotePath") : p.optString("remotePath");
+        return "smb".equals(kind) ? smb.stat(s, p.optString("share"), rel) : webdav.stat(s, rel);
+    }
+    RemoteEntry remoteLive(JSONObject p) throws IOException {
+        if (p.has("pending")) throw new IOException("上次移动尚未核实，请先刷新回收站");
+        RemoteEntry e = remoteStat(p, false);
+        if (e.folder || e.size != p.optLong("bytes") || e.modifiedMs != p.optLong("modified")
+                || (!p.optString("etag").isEmpty() && !p.optString("etag").equals(e.etag))) {
+            throw new IOException("原文件已变化，请刷新图库");
+        }
+        return e;
+    }
+    String remoteHash(JSONObject p, boolean trashed) throws IOException {
+        String kind = p.optString("kind");
+        CredentialStore.Server s = requireServer(p.optString("serverId"));
+        String rel = trashed ? p.optString("trashRemotePath") : p.optString("remotePath");
+        return "smb".equals(kind) ? smb.hash(s, p.optString("share"), rel) : webdav.hash(s, rel);
+    }
+
     static JSONObject show(JSONObject p) throws Exception {
         JSONObject row = new JSONObject();
         for (String key : new String[]{"id","version","file","path","directory","bytes","info","stars","offline",
-                "trashed","trashAt","trashBatch","trashPath","binStatus","root"}) row.put(key,p.opt(key));
+                "trashed","trashAt","trashBatch","trashPath","binStatus","root","kind"}) row.put(key,p.opt(key));
         if (p.optBoolean("mediaOnly")) row.put("mediaOnly",true);
         row.put("offline",p.optBoolean("offline") || p.has("pending")).put("trashed",p.optBoolean("trashed"));
         return row;
     }
     private JSONArray roots() {
         JSONArray result = new JSONArray();
-        for (JSONObject f : folders.values())
-            result.put(json("path",f.optString("path"),"recursive",f.optBoolean("recursive"),"root",f.optString("root")));
+        for (JSONObject f : folders.values()) {
+            String kind = f.optString("kind");
+            result.put(kind.isEmpty()
+                ? json("path",f.optString("path"),"recursive",f.optBoolean("recursive"),"root",f.optString("root"))
+                : json("path",f.optString("path"),"recursive",f.optBoolean("recursive"),"root",f.optString("root"),"kind",kind));
+        }
         return result;
     }
     private boolean manual(JSONObject p) {
@@ -143,9 +201,29 @@ final class Library {
                 case "ready":
                     open();
                     host.post("frameFolders",outputs.status());
+                    host.post("nasServers",servers.publicList());
                     host.post("appVersion",context.getPackageManager().getPackageInfo(context.getPackageName(),0).versionName);
                     refreshAlbum();
                     if (!folders.isEmpty()) scan(null,false);
+                    break;
+                case "nasList":
+                    host.post("nasServers",servers.publicList());
+                    break;
+                case "nasSaveAndBrowse":
+                    nasSaveAndBrowse(m);
+                    break;
+                case "nasBrowse":
+                    nasBrowse(m);
+                    break;
+                case "nasDeleteServer": {
+                    String id = m.optString("id");
+                    smb.evict(id);
+                    servers.delete(id);
+                    host.post("nasServers",servers.publicList());
+                    break;
+                }
+                case "nasImport":
+                    nasImport(m);
                     break;
                 case "refresh":
                     album.reload(photos);
@@ -198,7 +276,9 @@ final class Library {
         return f;
     }
     private void verifySource(JSONObject p) throws Exception {
-        if (p.optBoolean("mediaOnly")) album.check(p); else live(p);
+        if (p.optBoolean("mediaOnly")) album.check(p);
+        else if (isRemote(p)) remoteLive(p);
+        else live(p);
     }
     private void edit(JSONObject m) throws Exception {
         JSONArray items = m.has("items") ? m.getJSONArray("items") : new JSONArray().put(m);
@@ -251,27 +331,141 @@ final class Library {
             if (issues.length()<100) issues.put(json("path",label,"reason",reason(e)));
         }
     }
-    void scan(Uri tree, boolean recursive) {
-        stopScan = false;
-        Scan s = new Scan();
+    private void nasSaveAndBrowse(JSONObject m) {
         try {
-            Collection<JSONObject> targets = folders.values();
-            if (tree != null) {
+            CredentialStore.Server existing = servers.get(m.optString("id"));
+            CredentialStore.Server parsed = CredentialStore.parseInput(m, existing);
+            String share = m.optString("share").trim();
+            String path = RemoteEntry.normalizeRel(m.optString("path"));
+            JSONObject result = browseServer(parsed, share, path);
+            smb.evict(parsed.id);
+            servers.save(parsed);
+            host.post("nasServers", servers.publicList());
+            host.post("nasBrowseResult", result.put("server", parsed.publicJson()));
+        } catch (Exception e) {
+            host.post("nasBrowseResult", json("error", reason(e)));
+        }
+    }
+
+    private void nasBrowse(JSONObject m) {
+        try {
+            CredentialStore.Server s = requireServer(m.getString("serverId"));
+            String share = m.optString("share").trim();
+            String path = RemoteEntry.normalizeRel(m.optString("path"));
+            JSONObject result = browseServer(s, share, path);
+            host.post("nasBrowseResult", result.put("server", s.publicJson()));
+        } catch (Exception e) {
+            host.post("nasBrowseResult", json("error", reason(e)));
+        }
+    }
+
+    private JSONObject browseServer(CredentialStore.Server s, String share, String path) throws IOException {
+        JSONArray dirs = new JSONArray();
+        if ("smb".equals(s.protocol)) {
+            if (share.isEmpty()) {
+                boolean enumFailed = false;
+                try {
+                    for (String sh : smb.listShares(s)) {
+                        dirs.put(json("name", sh, "share", sh, "path", ""));
+                    }
+                } catch (IOException e) {
+                    // Distinguish auth/network failure from IPC$ share-enum restriction.
+                    String msg = e.getMessage() == null ? "" : e.getMessage();
+                    if (msg.contains("账号") || msg.contains("超时") || msg.contains("无法连接")) throw e;
+                    enumFailed = true;
+                }
+                return json("share", "", "path", "", "dirs", dirs, "canImport", false, "shareEnumFailed", enumFailed);
+            }
+            List<RemoteEntry> entries = smb.listDir(s, share, path);
+            Collections.sort(entries, (a, b) -> a.name.compareToIgnoreCase(b.name));
+            for (RemoteEntry e : entries) {
+                if (e.folder && !RemoteEntry.skipDirectory(e.name)) {
+                    dirs.put(json("name", e.name, "share", share, "path", e.relPath));
+                }
+            }
+            return json("share", share, "path", path, "dirs", dirs, "canImport", true, "shareEnumFailed", false);
+        } else {
+            List<RemoteEntry> entries = webdav.listDir(s, path);
+            Collections.sort(entries, (a, b) -> a.name.compareToIgnoreCase(b.name));
+            for (RemoteEntry e : entries) {
+                if (e.folder && !RemoteEntry.skipDirectory(e.name)) {
+                    dirs.put(json("name", e.name, "share", "", "path", e.relPath));
+                }
+            }
+            return json("share", "", "path", path, "dirs", dirs, "canImport", true, "shareEnumFailed", false);
+        }
+    }
+
+    private void nasImport(JSONObject m) {
+        try {
+            CredentialStore.Server s = requireServer(m.getString("serverId"));
+            String share = "smb".equals(s.protocol) ? m.optString("share").trim() : "";
+            if ("smb".equals(s.protocol) && share.isEmpty()) throw new IOException("请先选择一个共享文件夹");
+            String subpath = RemoteEntry.normalizeRel(m.optString("path"));
+            for (String seg : subpath.split("/")) {
+                if (!seg.isEmpty() && RemoteEntry.skipDirectory(seg)) throw new IOException("不能导入系统或回收目录");
+            }
+            boolean recursive = m.optBoolean("recursive", true);
+            String rootKey = "smb".equals(s.protocol)
+                ? "smb://" + s.id + "/" + share + (subpath.isEmpty() ? "" : "/" + subpath)
+                : "webdav://" + s.id + (subpath.isEmpty() ? "" : "/" + subpath);
+            String displayPath = "smb".equals(s.protocol)
+                ? "\\\\" + s.label + "\\" + share + (subpath.isEmpty() ? "" : "\\" + subpath.replace('/', '\\'))
+                : s.label + (subpath.isEmpty() ? "" : "\\" + subpath.replace('/', '\\'));
+            for (JSONObject other : folders.values()) {
+                if (rootKey.equals(other.optString("root"))) { displayPath = other.getString("path"); break; }
+                if (displayPath.equalsIgnoreCase(other.optString("path"))) {
+                    displayPath += " · " + digest(rootKey.getBytes("UTF-8")).substring(0, 6);
+                }
+            }
+            JSONObject f = json("path", displayPath, "root", rootKey, "recursive", recursive,
+                "kind", s.protocol, "serverId", s.id, "share", share, "subpath", subpath);
+            write("root:" + rootKey, f);
+            folders.put(rootKey, f);
+            scanRoots(Collections.singletonList(f), true);
+        } catch (Exception e) {
+            host.post("error", reason(e));
+        }
+    }
+
+    void scan(Uri tree, boolean recursive) {
+        Collection<JSONObject> targets = folders.values();
+        boolean imported = false;
+        if (tree != null) {
+            try {
                 String path = label(tree);
                 JSONObject f = json("path",path,"root",tree.toString(),"recursive",recursive);
                 write("root:"+tree,f);
                 folders.put(tree.toString(),f);
                 targets = Collections.singletonList(f);
+                imported = true;
+            } catch (Exception e) {
+                host.post("done",json("cancelled",false,"issues",new JSONArray().put(json("path","图库","reason",reason(e))),"skipped",1,"unsupported",0));
+                return;
             }
+        }
+        scanRoots(new ArrayList<>(targets), imported);
+    }
+
+    private void scanRoots(Collection<JSONObject> targets, boolean imported) {
+        stopScan = false;
+        Scan s = new Scan();
+        try {
             for (JSONObject f : targets) {
                 if (stopScan) break;
                 String path = f.getString("path");
-                host.post("scanning",json("folders",roots(),"path",path,"imported",tree!=null));
+                host.post("scanning",json("folders",roots(),"path",path,"imported",imported));
                 String key = f.getString("root");
+                String kind = f.optString("kind");
                 Set<String> seen = new HashSet<>();
                 boolean reachable = true;
                 try {
-                    walk(f,root(Uri.parse(key)),path,s,seen,new HashSet<>(),0);
+                    if ("smb".equals(kind) || "webdav".equals(kind)) {
+                        CredentialStore.Server srv = requireServer(f.getString("serverId"));
+                        walkRemote(f, srv, f.optString("share"), f.optString("subpath"), path, s, seen, 0);
+                    } else {
+                        walk(f,root(Uri.parse(key)),path,s,seen,new HashSet<>(),0);
+                    }
                 } catch (Exception e) { s.skip(path,e); reachable = false; }
                 flush(s);
                 if (stopScan) break;
@@ -287,6 +481,65 @@ final class Library {
         } catch (Exception e) { s.skip("图库",e); }
         finally {
             host.post("done",json("cancelled",stopScan,"issues",s.issues,"skipped",s.skipped,"unsupported",s.unsupported));
+        }
+    }
+
+    private void walkRemote(JSONObject folder, CredentialStore.Server server, String share, String relDir,
+                            String displayDir, Scan s, Set<String> seen, int depth) throws Exception {
+        if (depth > 64) return;
+        String kind = server.protocol;
+        List<RemoteEntry> children = "smb".equals(kind)
+            ? smb.listDir(server, share, relDir)
+            : webdav.listDir(server, relDir);
+        for (RemoteEntry e : children) {
+            if (stopScan) return;
+            String fullDisplay = displayDir + "\\" + e.name;
+            if (e.folder) {
+                if (folder.getBoolean("recursive") && !RemoteEntry.skipDirectory(e.name)) {
+                    walkRemote(folder, server, share, e.relPath, fullDisplay, s, seen, depth + 1);
+                }
+                continue;
+            }
+            if (!Images.supported(e.name)) { s.unsupported++; continue; }
+            String id = digest((kind + "\n" + server.id + "\n" + share + "\n" + e.relPath).getBytes("UTF-8"));
+            JSONObject before = photos.get(id);
+            if (before != null && before.has("pending")) {
+                s.skip(fullDisplay, new IOException("上次移动尚未核实，请先刷新回收站")); continue;
+            }
+            if (before != null && before.optBoolean("trashed")) {
+                s.skip(fullDisplay, new IOException("原路径有未恢复的同名回收记录")); continue;
+            }
+            try {
+                boolean same = before != null && !before.optBoolean("mediaOnly")
+                    && e.size == before.optLong("bytes")
+                    && e.modifiedMs == before.optLong("modified")
+                    && e.etag.equals(before.optString("etag"));
+                Images.ImageSource src = "smb".equals(kind)
+                    ? smb.source(server, share, e.relPath)
+                    : webdav.source(server, e.relPath);
+                JSONObject info = same ? before.getJSONObject("info") : Images.info(src, e.name, e.modifiedMs);
+                JSONObject p = json(
+                    "id", id,
+                    "kind", kind,
+                    "serverId", server.id,
+                    "share", share,
+                    "remotePath", e.relPath,
+                    "root", folder.getString("root"),
+                    "rootSubpath", folder.optString("subpath"),
+                    "path", fullDisplay,
+                    "directory", displayDir,
+                    "file", e.name,
+                    "bytes", e.size,
+                    "modified", e.modifiedMs,
+                    "etag", e.etag,
+                    "info", info,
+                    "version", same ? before.getString("version") : token(),
+                    "stars", same ? before.optInt("stars") : 0
+                );
+                seen.add(id);
+                s.batch.add(p);
+                if (s.batch.size() >= 24 || (s.count == 0 && s.batch.size() >= 8)) flush(s);
+            } catch (Exception ex) { s.skip(fullDisplay, ex); }
         }
     }
     private void walk(JSONObject folder, Uri parent, String path, Scan s, Set<String> seen, Set<Uri> visited, int depth) throws Exception {
@@ -349,8 +602,8 @@ final class Library {
             file.setLastModified(System.currentTimeMillis());
             return new FileInputStream(file);
         }
-        Uri uri = Uri.parse(p.getString(p.optBoolean("trashed") ? "trashUri" : "uri"));
-        byte[] bytes = Images.preview(docs.resolver,uri,p.getString("file"),large ? 2560 : 512);
+        Images.ImageSource src = imageSource(p, p.optBoolean("trashed"));
+        byte[] bytes = Images.preview(src,p.getString("file"),large ? 2560 : 512);
         if (!large && !temp) {
             try {
                 File tmp = File.createTempFile("thumb",null,cache);
@@ -444,7 +697,7 @@ final class Library {
                     try (OutputStream out = docs.resolver.openOutputStream(result,"w")) {
                         if (out == null) throw new IOException("无法写入文件");
                         folderError=false;
-                        Images.export(docs.resolver,Uri.parse(p.getString("uri")),name,options,out);
+                        Images.export(imageSource(p, false),name,options,out);
                     }
                     saved.put(path+"\\"+file);
                 } catch (Exception | OutOfMemoryError e) {

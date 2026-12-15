@@ -476,6 +476,103 @@ const assert=require('node:assert/strict');
     await tap('#frameReset');
     assert.equal(await p.locator('#frameDimensions').textContent(),'2048 × 2048 px');
     console.log('PASS frame settings after reload, private queue, export options, reset and storage fallback');
+
+    // Verify LAN NAS (SMB + WebDAV) discovery, login form, directory browse, hierarchical Back and badges.
+    await tap('#frameMenu');
+    await tap('#homeEntry');
+    assert.ok(await visible('#homePage'));
+    await tap('#homeNas');
+    assert.ok(await visible('#nasDialog'));
+    await p.waitForFunction(()=>sent.some(m=>m.action==='nasOpen'));
+    await p.evaluate(()=>{
+      frameReply('nasServers',[
+        {id:'s1',protocol:'smb',label:'书房群晖',host:'192.168.1.10',port:445,address:'192.168.1.10',username:'ray',guest:false,hasPassword:true}
+      ]);
+      frameReply('nasDiscovered',{scanning:false,devices:[
+        {key:'smb:192.168.1.10:445',protocol:'smb',name:'DS920+',host:'192.168.1.10',port:445,baseUrl:''},
+        {key:'webdav:192.168.1.10:5005',protocol:'webdav',name:'DS920+',host:'192.168.1.10',port:5005,baseUrl:'http://192.168.1.10:5005'}
+      ]});
+    });
+    await p.waitForFunction(()=>document.querySelectorAll('#nasSaved .nasItem').length===1&&document.querySelectorAll('#nasFound .nasItem').length===2);
+    await image('nas-step1');
+    // Verify monochrome on NAS dialog step 1
+    assert.equal(await p.locator('#nasDialog').evaluate(d=>d.scrollWidth<=d.clientWidth),true);
+    // Pick discovered WebDAV device -> Step 2 with http:// hint
+    await p.locator('#nasFound [data-nas-pick="1"]').tap();
+    assert.ok(await visible('#nasView2'));
+    assert.ok(await visible('#nasHttpHint'));
+    assert.equal(await p.locator('#nasUrl').inputValue(),'http://192.168.1.10:5005');
+    await image('nas-step2');
+    // Switch to SMB, test guest toggle disables username & password
+    await tap('#nasProtocol [data-protocol="smb"]');
+    await tap('#nasGuest');
+    assert.equal(await p.locator('#nasUser').isDisabled(),true);
+    assert.equal(await p.locator('#nasPass').isDisabled(),true);
+    await tap('#nasGuest');
+    assert.equal(await p.locator('#nasUser').isDisabled(),false);
+    // Test connect error keeps input and shows alert
+    await p.locator('#nasHost').fill('192.168.1.10');
+    await tap('#nasConnect');
+    await p.waitForFunction(()=>sent.some(m=>m.action==='nasSaveAndBrowse'&&m.host==='192.168.1.10'));
+    await p.evaluate(()=>frameReply('nasBrowseResult',{error:'NAS 账号或密码错误，请检查凭据'}));
+    await p.locator('#nasError').waitFor();
+    assert.equal(await p.locator('#nasErrorText').innerText(),'NAS 账号或密码错误，请检查凭据');
+    // Connect succeeds -> Step 3 share list -> drill into share -> Back goes up cleanly
+    await tap('#nasConnect');
+    await p.evaluate(()=>frameReply('nasBrowseResult',{
+      server:{id:'s1',protocol:'smb',label:'书房群晖',host:'192.168.1.10',port:445,address:'192.168.1.10'},
+      share:'',path:'',canImport:false,shareEnumFailed:false,
+      dirs:[{name:'photo',share:'photo',path:''}]
+    }));
+    await p.locator('#nasView3').waitFor();
+    assert.ok(await visible('#nasManual'));
+    assert.equal(await p.locator('#nasImport').isDisabled(),true);
+    await p.locator('#nasDirs [data-nas-dir="0"]').tap();
+    await p.waitForFunction(()=>sent.some(m=>m.action==='nasBrowse'&&m.share==='photo'));
+    await p.evaluate(()=>frameReply('nasBrowseResult',{
+      server:{id:'s1',protocol:'smb',label:'书房群晖',host:'192.168.1.10',port:445,address:'192.168.1.10'},
+      share:'photo',path:'',canImport:true,
+      dirs:[{name:'2026 旅行',share:'photo',path:'2026 旅行'}]
+    }));
+    await p.waitForFunction(()=>!document.getElementById('nasImport').disabled);
+    assert.ok(!await visible('#nasManual'));
+    await image('nas-step3');
+    // Drill into subdir, then Back steps up to share root, then import
+    await p.locator('#nasDirs [data-nas-dir="0"]').tap();
+    await p.evaluate(()=>frameReply('nasBrowseResult',{
+      server:{id:'s1',protocol:'smb',label:'书房群晖',host:'192.168.1.10',port:445,address:'192.168.1.10'},
+      share:'photo',path:'2026 旅行',canImport:true,dirs:[]
+    }));
+    await p.locator('#nasDirEmpty').waitFor();
+    assert.ok(await back());
+    await p.waitForFunction(()=>sent.filter(m=>m.action==='nasBrowse'&&m.share==='photo'&&m.path==='').length>=2);
+    await p.evaluate(()=>frameReply('nasBrowseResult',{
+      server:{id:'s1',protocol:'smb',label:'书房群晖',host:'192.168.1.10',port:445,address:'192.168.1.10'},
+      share:'photo',path:'',canImport:true,dirs:[{name:'2026 旅行',share:'photo',path:'2026 旅行'}]
+    }));
+    await p.waitForFunction(()=>!document.getElementById('nasImport').disabled);
+    await tap('#nasImport');
+    await p.waitForFunction(()=>sent.some(m=>m.action==='nasImport'&&m.serverId==='s1'&&m.share==='photo'&&m.recursive===true));
+    assert.ok(!await visible('#nasDialog'));
+    // Verify SMB & DAV badges in sidebar and infoPanel + homeNasCount
+    await p.evaluate(()=>publish('none',[
+      {...samples[0],kind:'smb',root:'smb://s1/photo',path:'\\\\书房群晖\\photo\\0.jpg',directory:'\\\\书房群晖\\photo'},
+      {...samples[1],kind:'webdav',root:'webdav://s2/',path:'远程相册\\1.jpg',directory:'远程相册'}
+    ],[
+      {root:'smb://s1/photo',path:'\\\\书房群晖\\photo',recursive:true,kind:'smb'},
+      {root:'webdav://s2/',path:'远程相册',recursive:true,kind:'webdav'}
+    ]));
+    await p.waitForFunction(()=>document.getElementById('homeNasCount').textContent==='已连 2 个');
+    await tap('#homeGallery');
+    await tap('#menu');
+    assert.equal(await p.locator('#nasCount').innerText(),'2 个');
+    assert.deepEqual(await p.locator('#folderList .dir .nas').allInnerTexts(),['SMB','DAV']);
+    await tap('#fold');
+    await tap('#infoButton');
+    assert.equal(await p.locator('#infoPanel .infoFile span').innerText(),'SMB');
+    await tap('#infoButton');
+    console.log('PASS LAN NAS (SMB + WebDAV) discovery, login, browse, Back navigation and badges');
+
     assert.deepEqual(errors,[]);
     console.log('PASS Android touch, bridge, swipe, selection, filters, recycle cancellation, settings and frame queue');
   }finally{await browser.close()}

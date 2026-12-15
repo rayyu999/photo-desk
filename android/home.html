@@ -51,6 +51,10 @@
         <svg class="ico"><use href="#addAlbum"/></svg>
         <span>导入目录</span><small></small><svg class="ico"><use href="#next"/></svg>
       </button>
+      <button id="homeNas" class="homeRow" aria-haspopup="dialog" aria-controls="nasDialog">
+        <svg class="ico"><use href="#server"/></svg>
+        <span>连接 NAS</span><small id="homeNasCount"></small><svg class="ico"><use href="#next"/></svg>
+      </button>
       <button id="homeBin" class="homeRow" hidden>
         <svg class="ico"><use href="#bin"/></svg>
         <span>回收站</span><small></small><svg class="ico"><use href="#next"/></svg>
@@ -58,3 +62,72 @@
     </div>
   </div>
 </section>
+<dialog id="nasDialog" aria-labelledby="nasTitle">
+  <div class="nasHead">
+    <h3 id="nasTitle">连接 NAS</h3>
+    <button class="iconbtn" id="nasClose" aria-label="关闭"><svg class="ico"><use href="#close"/></svg></button>
+  </div>
+  <ol class="nasSteps" aria-label="连接步骤">
+    <li id="nasStep1" aria-current="step"><i>1</i>选择设备</li>
+    <li id="nasStep2"><i>2</i>填写连接</li>
+    <li id="nasStep3"><i>3</i>选择目录</li>
+  </ol>
+  <div class="nasView" id="nasView1">
+    <section class="nasSection" id="nasSavedSection" aria-labelledby="nasSavedTitle" hidden>
+      <h4 id="nasSavedTitle">已保存的 NAS</h4>
+      <div class="nasList" id="nasSaved"></div>
+    </section>
+    <section class="nasSection" aria-labelledby="nasScanTitle">
+      <h4 id="nasScanTitle">局域网发现<button id="nasRescan"><svg class="ico"><use href="#reset"/></svg>重新扫描</button></h4>
+      <p class="nasStatus" id="nasScanStatus" role="status" aria-live="polite"><span class="nasSpin" id="nasSpin" aria-hidden="true" hidden></span><span id="nasScanText">正在扫描局域网…</span></p>
+      <div class="nasList" id="nasFound"></div>
+    </section>
+  </div>
+  <div class="nasView" id="nasView2" hidden>
+    <div class="nasSegments" role="group" aria-label="协议" id="nasProtocol">
+      <button type="button" data-protocol="smb" aria-pressed="true">SMB</button>
+      <button type="button" data-protocol="webdav" aria-pressed="false">WebDAV</button>
+    </div>
+    <div class="nasFields" id="nasSmbFields">
+      <div class="nasRow">
+        <label class="nasField"><span>主机 / IP</span><input id="nasHost" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="192.168.1.10 或 nas.local"></label>
+        <label class="nasField"><span>端口</span><input id="nasPort" type="text" inputmode="numeric" value="445" autocomplete="off"></label>
+      </div>
+      <label class="nasSwitch"><input id="nasGuest" type="checkbox"><span>访客连接</span><small>无需账号密码</small></label>
+      <label class="nasField"><span>用户名</span><input id="nasUser" type="text" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
+      <label class="nasField"><span>密码</span><input id="nasPass" type="password" autocomplete="current-password"></label>
+    </div>
+    <div class="nasFields" id="nasDavFields" hidden>
+      <label class="nasField nasWide"><span>服务器地址</span><input id="nasUrl" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://nas.local:5006/photos"><small id="nasHttpHint" hidden>未加密连接，建议仅在可信局域网使用。</small></label>
+      <label class="nasField"><span>用户名（可留空）</span><input id="nasDavUser" type="text" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
+      <label class="nasField"><span>密码（可留空）</span><input id="nasDavPass" type="password" autocomplete="current-password"></label>
+    </div>
+    <label class="nasField"><span>名称备注（可选）</span><input id="nasLabel" type="text" maxlength="40" placeholder="例如：书房群晖"></label>
+    <p class="nasError" id="nasError" role="alert" hidden><svg class="ico"><use href="#info"/></svg><span id="nasErrorText"></span></p>
+    <p class="nasNote"><svg class="ico"><use href="#info"/></svg><span>凭据加密保存在本机，不会上传。照片始终留在 NAS 原处。</span></p>
+  </div>
+  <div class="nasView" id="nasView3" hidden>
+    <div class="nasPath">
+      <button class="nasUp" id="nasUp" aria-label="返回上一级"><svg class="ico reverse"><use href="#next"/></svg></button>
+      <div><b id="nasServerName"></b><small id="nasCurrentPath"></small></div>
+    </div>
+    <div class="nasList" id="nasDirs"></div>
+    <p class="nasEmpty" id="nasDirEmpty" hidden></p>
+    <div class="nasManual" id="nasManual" hidden>
+      <input id="nasShare" type="text" autocapitalize="off" spellcheck="false" placeholder="手动输入共享名，例如 photo" aria-label="共享名">
+      <button id="nasShareGo" class="secondary">打开</button>
+    </div>
+  </div>
+  <div class="nasFoot" id="nasFoot1">
+    <button id="nasAddSmb" class="secondary"><svg class="ico"><use href="#server"/></svg>手动添加 SMB</button>
+    <button id="nasAddDav" class="secondary"><svg class="ico"><use href="#server"/></svg>手动添加 WebDAV</button>
+  </div>
+  <div class="nasFoot" id="nasFoot2" hidden>
+    <button id="nasBack2" class="secondary">返回</button>
+    <button id="nasConnect" class="primary">连接</button>
+  </div>
+  <div class="nasFoot" id="nasFoot3" hidden>
+    <label class="nasCheck"><input id="nasRecursive" type="checkbox" checked><span>包含子目录</span></label>
+    <button id="nasImport" class="primary" disabled>导入当前目录</button>
+  </div>
+</dialog>
