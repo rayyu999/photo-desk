@@ -167,10 +167,20 @@ internal sealed class DeskWindow : Window
         var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(home, "WebView"));
         await web.EnsureCoreWebView2Async(env);
         var core = Browser;
-        // v0.1 allowed week-long thumbnail caching in this app's dedicated profile.
-        try { await core.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache); }
-        catch (Exception ex) when (ex is NotImplementedException or System.Runtime.InteropServices.COMException)
-        { /* Older runtimes may lack this API. All responses still specify no-store. */ }
+        // Evict v0.1's cached thumbnails once. Local responses use no-store,
+        // while optional map tiles must retain their normal HTTP cache lifetime.
+        string migrated = Path.Combine(home, "WebView", "local-cache-migrated");
+        if (!File.Exists(migrated))
+        {
+            try
+            {
+                await core.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache);
+                File.WriteAllText(migrated, "");
+            }
+            catch (Exception ex) when (ex is NotImplementedException or System.Runtime.InteropServices.COMException
+                or IOException or UnauthorizedAccessException) { }
+        }
+        core.Settings.UserAgent += " PhotoDesk/" + Updates.Current + " (+https://github.com/rayyu999/photo-desk)";
         core.Settings.AreDefaultContextMenusEnabled = false;
         core.Settings.AreDevToolsEnabled = false;
         core.Settings.AreBrowserAcceleratorKeysEnabled = false;
@@ -184,7 +194,13 @@ internal sealed class DeskWindow : Window
         core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
         core.DownloadStarting += (_, e) => e.Cancel = true;
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
-        core.WebResourceRequested += (_, e) => assets.Handle(env, e, lifetime.Token);
+        core.WebResourceRequested += (_, e) =>
+        {
+            if (e.ResourceContext == CoreWebView2WebResourceContext.Image && e.Request.Method == "GET" &&
+                System.Text.RegularExpressions.Regex.IsMatch(e.Request.Uri,
+                    @"^https://tile\.openstreetmap\.org/[0-9]{1,2}/[0-9]{1,6}/[0-9]{1,6}\.png$")) return;
+            assets.Handle(env, e, lifetime.Token);
+        };
         session = new Session(catalog, Dispatcher, picker, core.PostWebMessageAsJson, lifetime.Token, assets, framePickers, updates, editorHooks);
         core.WebMessageReceived += async (_, e) =>
         {

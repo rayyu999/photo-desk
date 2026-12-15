@@ -87,6 +87,13 @@ final class Library {
         if (db != null) db.close();
     }
     private void write(String key, JSONObject p) {
+        // A MediaStore rating must not persist permission-dependent coordinates.
+        if (p.optBoolean("mediaOnly") && !p.optJSONObject("info").isNull("location")) {
+            try {
+                p = copy(p);
+                p.getJSONObject("info").remove("location");
+            } catch (Exception e) { throw new IllegalStateException(e); }
+        }
         db.execSQL("INSERT OR REPLACE INTO records(id,data) VALUES(?,?)",new Object[]{key,p.toString()});
     }
     void save(JSONObject p) {
@@ -184,17 +191,26 @@ final class Library {
         return manual(p) ? p : album.get(id);
     }
     private JSONObject present(JSONObject p) throws Exception {
-        return show(p).put("system",!p.optBoolean("trashed") && album.get(p.getString("id"))!=null);
+        JSONObject media = p.optBoolean("trashed") ? null : album.get(p.getString("id"));
+        JSONObject row = show(p).put("system",media!=null);
+        // A SAF directory and the system album can own the same image. Keep the
+        // directory ticket and permissions, overlay MediaStore GPS only for display.
+        if (media!=null && !p.optBoolean("mediaOnly") && SystemAlbum.sameFile(media,p) &&
+                p.getJSONObject("info").isNull("location") && !media.getJSONObject("info").isNull("location"))
+            row.put("info",copy(p.getJSONObject("info")).put("location",media.getJSONObject("info").get("location")));
+        return row;
     }
     void publish() throws Exception {
         JSONArray results = new JSONArray();
         for (JSONObject p : photos.values()) if (manual(p)) results.put(present(p));
         for (JSONObject p : album.items())
             if (!manual(photos.get(p.getString("id")))) results.put(present(p));
-        host.post("library",json("folders",roots(),"photos",results,"albumAccess",album.access()));
+        host.post("library",json("folders",roots(),"photos",results,"albumAccess",album.access(),
+            "locationAccess",album.locationAccess()));
     }
     void refreshAlbum() {
         try {
+            exifGen.incrementAndGet();
             album.reload(photos);
             publish();
             enrichAlbumGear();
@@ -212,12 +228,17 @@ final class Library {
                 if (exifGen.get() != gen) break;
                 try {
                     String id = row.getString("id");
-                    if (manual(photos.get(id))) continue;
-                    JSONObject gear = Images.readGear(docs.resolver, Uri.parse(row.getString("uri")), row.getString("file"));
+                    JSONObject saved = photos.get(id);
+                    if (manual(saved) && (!SystemAlbum.sameFile(row,saved) || !saved.getJSONObject("info").isNull("location")
+                            || !"granted".equals(album.locationAccess()))) continue;
+                    JSONObject gear = album.readGear(row);
+                    if (exifGen.get() != gen) break;
                     JSONObject updated = album.applyGear(id, row.optLong("bytes"), row.optLong("modified"), gear);
                     dirty = true;
-                    if (updated != null && (!gear.isNull("camera") || !gear.isNull("lens"))) {
-                        batch.put(present(updated));
+                    if (updated != null && (!gear.isNull("camera") || !gear.isNull("lens") || !gear.isNull("location"))) {
+                        JSONObject live = lookup(id);
+                        if (live == null || live.optBoolean("trashed")) continue;
+                        batch.put(present(live));
                         if (batch.length() >= 24) {
                             host.post("batch", json("photos", batch));
                             batch = new JSONArray();
@@ -263,6 +284,7 @@ final class Library {
                     nasImport(m);
                     break;
                 case "refresh":
+                    exifGen.incrementAndGet();
                     album.reload(photos);
                     if (folders.isEmpty()) publish(); else scan(null,false);
                     enrichAlbumGear();
@@ -555,7 +577,8 @@ final class Library {
                 Images.ImageSource src = "smb".equals(kind)
                     ? smb.source(server, share, e.relPath)
                     : webdav.source(server, e.relPath);
-                JSONObject info = same ? before.getJSONObject("info") : Images.info(src, e.name, e.modifiedMs);
+                JSONObject info = same && before.getJSONObject("info").has("location")
+                    ? before.getJSONObject("info") : Images.info(src, e.name, e.modifiedMs);
                 JSONObject p = json(
                     "id", id,
                     "kind", kind,
@@ -606,7 +629,8 @@ final class Library {
                 // silently dropping ratings or reusing a stale thumbnail on each scan.
                 String hash = f.date > 0 && f.size > 0 ? null : docs.hash(f.uri);
                 boolean same = before != null && !before.optBoolean("mediaOnly") && f.matches(before) && (hash == null || hash.equals(before.optString("identity")));
-                JSONObject info = same ? before.getJSONObject("info") : Images.info(docs.resolver,f.uri,f.name,f.date);
+                JSONObject info = same && before.getJSONObject("info").has("location")
+                    ? before.getJSONObject("info") : Images.info(docs.resolver,f.uri,f.name,f.date);
                 JSONObject p = json("id",id,"uri",f.uri.toString(),"parent",parent.toString(),"root",folder.getString("root"),
                     "path",full,"directory",path,"file",f.name,"bytes",f.size,"modified",f.date,"identity",hash,"info",info,
                     "version",same ? before.getString("version") : token(),"stars",same ? before.optInt("stars") : 0);

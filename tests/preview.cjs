@@ -455,6 +455,52 @@ try{
   assert.equal(await p.locator('#gearBar').isVisible(),true);
   assert.ok(await count('.tile')<24);
   await click('#infoButton');
+  await click('[data-view=all]');
+  await click('#infoButton');
+  await p.waitForFunction(()=>document.querySelector('#showLocation')?.innerText.includes('上海附近'));
+  assert.match(await txt('#showLocation'),/31.23000° N/);
+  await click('#showLocation');
+  await p.locator('.mapPin[aria-pressed=true]').waitFor();
+  assert.ok(await p.locator('#mapStrip img').first().evaluate(i=>i.naturalWidth>0));
+  await key('Delete');await key('5');
+  assert.equal(await count('#modal[open]'),0);
+  await key('Escape');
+  assert.equal(await p.locator('#mapSelection').isVisible(),false);
+  await key('Escape');
+  assert.equal(await p.locator('#infoPanel').isVisible(),true);
+  await click('#infoButton');
+  await click('[data-view=map]');
+  await p.locator('.mapPin').first().waitFor();
+  const mapCount=()=>p.locator('.mapPin span').evaluateAll(nodes=>nodes.reduce((sum,n)=>sum+Number(n.textContent),0));
+  assert.equal(await mapCount(),20,'all tagged photos, no bin or missing locations');
+  assert.equal(await p.locator('#mapOnline').isVisible(),false);
+  await checkMono();
+  await snap('photo-map');
+  const groups=await count('.mapPin');
+  await click('#mapMinus');
+  await p.waitForFunction(n=>document.querySelectorAll('.mapPin').length<n,groups);
+  assert.equal(await mapCount(),20);
+  await click('#mapFit');
+  await p.locator('.mapPin').first().click();
+  const size=await count('#mapStrip button');
+  assert.ok(size>1);
+  await click('#mapBrowse');
+  assert.equal(await count('.tile'),size);
+  await click('#returnMap');
+  await p.locator('.mapPin').first().click();
+  await p.locator('#mapStrip button').first().click();
+  assert.ok(await p.locator('#bigView').isVisible());
+  await key('Escape');
+  assert.equal(await count('.tile'),size);
+  assert.deepEqual(await p.evaluate(()=>{
+    const {project,extent,valid,clusters}=PhotoMap;
+    const trip=extent([179,-179].map(lon=>project({lat:0,lon})));
+    const points=Array.from({length:10000},(_,i)=>({x:i%2?79:81,y:100}));
+    return [trip.dx<.006,valid({info:{location:{lat:0,lon:1}}}),valid({info:{location:{lat:0,lon:0}}}),
+      valid({info:{location:{lat:null,lon:2}}}),valid({info:{location:{lat:91,lon:2}}}),
+      clusters(points,p=>p,500,300)[0].items.length];
+  }),[true,true,false,false,false,10000]);
+  console.log('PASS GPS details, map zoom, grouped photos, keyboard isolation and date line');
   assert.deepEqual(err,[]);console.log('PASS settings, monochrome controls, offline, filter, advance, undo, scoring, import, recycle bin, square frame, gear icons, responsive');
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

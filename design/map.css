@@ -1,0 +1,84 @@
+/* Photo location card and map selection in the gallery */
+.locationCard,.noLocation{display:flex;align-items:center;gap:10px;width:100%;padding:12px;background:#f6f6f6;border-radius:12px;text-align:left;color:var(--faint);font-size:13px}
+.locationCard{justify-content:flex-start;color:var(--text)}
+.locationCard:hover{background:#ededed}
+.locationCard span{flex:1;min-width:0}
+.locationCard b,.locationCard small{display:block;overflow:hidden;text-overflow:ellipsis}
+.locationCard small{font-size:11px;margin-top:3px;color:var(--faint);white-space:normal;user-select:text}
+.locationCard .ico:last-child{width:15px;color:var(--faint)}
+#mapBar,#mapPermission{display:flex;align-items:center;gap:12px;padding:0 var(--pad);border-bottom:1px solid var(--hair);background:white;color:var(--faint);font-size:13px;flex:none}
+#mapBar button,#mapPermission button{min-height:44px;font-weight:600;color:var(--text);gap:4px}
+#mapBar button:hover,#mapPermission button:hover{background:none;text-decoration:underline}
+#mapBar .ico{width:15px}
+#mapBar span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#mapPermission{justify-content:center;background:#f7f7f7}
+#photoMap{padding:0;border:0;width:100%;height:100%;max-width:none;max-height:none;border-radius:0;overflow:hidden;overscroll-behavior:none}
+#photoMap[open]{display:flex;flex-direction:column}
+.mapHead,.mapSummary{background:white;display:flex;align-items:center;gap:14px;flex:none}
+.mapHead{padding:12px 22px;border-bottom:1px solid var(--hair)}
+.mapHead>div,.mapSummary>div{min-width:0;flex:1}
+.mapHead strong{font-size:18px;font-weight:650}
+.mapHead small{margin-left:14px;color:var(--faint);font-size:13px}
+#photoMap .iconbtn{width:44px;height:44px;flex-shrink:0}
+#photoMap .iconbtn .ico{width:21px;height:21px}
+#mapOnline{border:1px solid var(--line);padding:0 14px;height:38px;font-size:13px}
+#mapOnline[aria-pressed=true]{background:#1c1c1c;color:#fff;border-color:transparent}
+#mapArea{position:relative;isolation:isolate;flex:1;min-height:0;overflow:hidden;background:#dedede}
+#mapSurface,#mapSurface canvas,#mapTiles,#mapPins{position:absolute;inset:0;width:100%;height:100%}
+#mapSurface{cursor:grab;touch-action:none;outline:none}
+#mapSurface:active{cursor:grabbing}
+#mapTiles{filter:grayscale(1);pointer-events:none}
+#mapTiles img{position:absolute;max-width:none;border-radius:0}
+#mapPins{pointer-events:none}
+.mapPin{position:absolute;transform:translate(-50%,-50%);width:60px;height:60px;border-radius:14px;border:3px solid white;background:#aaa;box-shadow:0 3px 12px #0003,0 1px 3px #0002;pointer-events:auto;touch-action:none}
+.mapPin img{width:100%;height:100%;border-radius:11px;pointer-events:none}
+.mapPin span{position:absolute;top:-11px;right:-11px;padding:0 5px;min-width:23px;border:2px solid white;border-radius:20px;line-height:19px;background:#181818;color:white;font-size:11px;font-weight:650;pointer-events:none}
+.mapPin:hover,.mapPin[aria-pressed=true]{z-index:1;box-shadow:0 0 0 2px #151515,0 4px 18px #0004}
+.mapPin[aria-pressed=true]:after{content:"";position:absolute;top:calc(100% + 6px);border:6px solid transparent;border-top-color:#151515}
+#mapZoom{position:absolute;right:22px;bottom:42px;display:flex;flex-direction:column;border-radius:12px;background:white;box-shadow:0 1px 7px #0002}
+#mapZoom button{width:44px;height:44px;font:22px/1 sans-serif}
+#mapZoom button+button{border-top:1px solid var(--hair)}
+#mapCredit,#mapLicense,#mapScale{position:absolute;right:0;bottom:0;color:#484848;font-size:11px;background:#ffffffde;line-height:20px;padding:0 8px;border-radius:6px 0 0 0}
+#mapLicense{text-decoration:underline;line-height:24px}
+#mapScale{left:18px;right:auto;bottom:12px;padding:0;border:1px solid #626262;border-radius:0;border-top:0;background:none;white-space:nowrap;text-align:center;text-shadow:0 0 4px white,0 0 4px white}
+#mapConsent,#mapEmpty,#mapWarning{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(360px,calc(100% - 28px));max-height:95%;overflow:auto;padding:22px;border-radius:17px;box-shadow:0 6px 28px #0001;background:white;font-size:15px}
+#mapEmpty{text-align:center;pointer-events:none}
+#mapEmpty .ico{display:block;width:30px;height:30px;margin:0 auto 10px}
+#mapEmpty span{display:block;color:var(--faint);font-size:13px;margin:5px auto 0;max-width:240px}
+#mapWarning{top:12px;transform:translateX(-50%);text-align:center;font-size:13px;width:auto;max-width:95%;padding:10px 16px}
+#mapConsent>div{display:flex;justify-content:flex-end;gap:8px}
+#mapConsent p{line-height:1.7;margin:8px 0 18px}
+#mapSelection{background:white;padding:10px 28px 16px;flex:none;border-top:1px solid var(--hair)}
+.mapSummary{margin-bottom:10px}
+.mapSummary strong,.mapSummary small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.mapSummary small{font-size:12px;color:var(--faint)}
+#mapBrowse,#mapConsent button{font-size:13px;padding:0 16px;min-height:38px}
+#mapStrip{display:flex;gap:8px;overflow:auto;overscroll-behavior-x:contain}
+#mapStrip button{background:#eee;border-radius:8px;flex:none}
+#mapStrip img{border-radius:8px;width:104px;height:74px}
+#mapStrip button:hover{opacity:.85}
+@media(max-width:650px),(pointer:coarse){
+  .mapHead{padding:6px;gap:5px}
+  .mapHead strong{display:block;font-size:16px}
+  .mapHead small{display:block;margin:0;font-size:11px}
+  #mapOnline{height:44px;padding:0 10px}
+  #mapBrowse,#mapConsent button{min-height:44px;padding:0 12px}
+  #mapPermission,#mapBar{padding:0 12px;font-size:12px;gap:7px}
+  #mapZoom{right:12px;bottom:34px}
+  #mapSelection{padding:8px 12px 12px}
+  .mapSummary{gap:5px;margin-bottom:8px}
+  .mapSummary small{font-size:11px}
+  #mapStrip img{width:82px;height:60px}
+  .mapPin{width:52px;height:52px;border-radius:12px}
+  .mapPin img{border-radius:9px}
+}
+@media(max-height:440px) and (orientation:landscape){
+  #photoMap[open]{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto 1fr}
+  .mapHead,#mapPermission{grid-column:1/-1}
+  #mapArea{grid-column:1;grid-row:3}
+  #mapSelection{grid-column:2;grid-row:3;width:min(40vw,260px);min-height:0;overflow:auto}
+  .mapSummary{flex-wrap:wrap}
+  .mapSummary>div{flex-basis:100%}
+  #mapConsent{padding:12px}
+  #mapZoom{bottom:30px}
+}

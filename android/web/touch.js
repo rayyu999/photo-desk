@@ -587,7 +587,8 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
     if(locked())return true;
     const open=document.querySelector('dialog[open]');
     if(open){
-      if(open.id==='nasDialog')nasBack();
+      if(open.id==='photoMap')window.photoDeskMapBack();
+      else if(open.id==='nasDialog')nasBack();
       else if(open.id==='editorDialog')window.photoDeskEditorBack?.();
       else if(open.id==='frameStatus')$('frameFinish').click();
       else open.close();
@@ -598,6 +599,7 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
     else if(!$('infoPanel').hidden)$('infoButton').click();
     else if(picking||count>1)end();
     else if(big)view(false);
+    else if(!$('mapBar').hidden)$('returnMap').click();
     else showHome();
     return true;
   };

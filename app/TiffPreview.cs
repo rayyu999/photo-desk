@@ -39,6 +39,7 @@ internal static class TiffPreview
     const ushort TagJpegOffset = 0x0201;
     const ushort TagJpegLength = 0x0202;
     const ushort TagExifIfd = 0x8769;
+    const ushort TagGpsIfd = 0x8825;
     const ushort TagDateTimeOriginal = 0x9003;
     const ushort TagDateTimeDigitized = 0x9004;
     const ushort TagLensModel = 0xA434;
@@ -144,6 +145,7 @@ internal static class TiffPreview
         public string? Make;
         public string? Model;
         public string? Lens;
+        public GeoPoint? Location;
         public string? DateOriginal;
         public string? DateDigitized;
         public string? DateGeneric;
@@ -245,6 +247,9 @@ internal static class TiffPreview
             meta.DateOriginal ??= ReadText(map, TagDateTimeOriginal);
             meta.DateDigitized ??= ReadText(map, TagDateTimeDigitized);
             meta.DateGeneric ??= ReadText(map, TagDateTime);
+            if (item.Offset == ifd0 && map.TryGetValue(TagGpsIfd, out var gps) &&
+                TryScalar(gps, out long gpsOffset) && TryReadIfd(gpsOffset, out var gpsEntries, out _))
+                meta.Location = ReadGps(gpsEntries);
 
             if (!item.Exif)
             {
@@ -287,6 +292,23 @@ internal static class TiffPreview
             if (next > 0) pending.Enqueue(new(next, item.Depth, item.Exif));
         }
 
+        GeoPoint? ReadGps(List<Entry> entries)
+        {
+            var map = new Dictionary<ushort, Entry>();
+            foreach (var e in entries) map.TryAdd(e.Tag, e);
+            ulong[]? Dms(ushort tag)
+            {
+                Span<byte> bytes = stackalloc byte[24];
+                if (!map.TryGetValue(tag, out var e) || e.Type != 5 || e.Count != 3 ||
+                    !reader.Read(e.Value, bytes)) return null;
+                var result = new ulong[3];
+                for (int i = 0; i < 3; i++)
+                    result[i] = ReadU32(bytes, 8 * i, little) | ((ulong)ReadU32(bytes, 8 * i + 4, little) << 32);
+                return result;
+            }
+            return GeoPoint.FromExif(ReadText(map, 1), Dms(2), ReadText(map, 3), Dms(4));
+        }
+
         // Panasonic stores the JPEG byte length in Count and the file offset
         // in the four-byte value field. The placeholder strip tags in these
         // files are invalid, so this is their only standard location.
@@ -324,7 +346,7 @@ internal static class TiffPreview
                 .Select(x => new RawJpeg(x.Image.Offset, x.Image.Length,
                     meta.Ifd0Orientation != 0 ? meta.Ifd0Orientation :
                     x.Image.Orientation != 0 ? x.Image.Orientation : meta.FirstOrientation,
-                    meta.Model ?? meta.Make, meta.Lens, date))
+                    meta.Model ?? meta.Make, meta.Lens, date, meta.Location))
                 .ToArray();
         }
 

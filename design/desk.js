@@ -5,10 +5,10 @@ const $ = id => document.getElementById(id);
 const icon = (n, cls) => '<svg class="ico'+(cls?' '+cls:'')+'" aria-hidden="true"><use href="#'+n+'"/></svg>';
 const pad = n => String(n).padStart(2,'0');
 const folders = ['山野纪行','海岸线','公路旅行','春日漫游'];
-const names = {all:'全部照片',none:'未评分',good:'四星及以上',gear:'设备与镜头',bin:'回收站'};
-const icons = ['library','unrated','star','gearTab','bin'];
+const names = {all:'全部照片',none:'未评分',good:'四星及以上',gear:'设备与镜头',map:'照片地图',bin:'回收站'};
+const icons = ['library','unrated','star','gearTab','mapIcon','bin'];
 let list, current, mode, album, filter, sorted, auto, history, extra, rows, timer, hinted;
-let cameraFilter=null, lensFilter=null;
+let cameraFilter=null, lensFilter=null, mapGroup=null, locationAccess;
 let gearTotals={cameras:new Map(),lenses:new Map()};
 const demoGear=[
   ['FUJIFILM X100VI','Fujinon 23mm F2'],
@@ -41,12 +41,15 @@ function initial(){
   nodes.clear(); $('tiles').replaceChildren(); $('strip').replaceChildren();
   draw(true);
 }
+// Illustrative positions for the offline demo only. Never written to the JPEGs.
+const demoPlaces=[[31.23,121.47],[30.25,120.15],[25.04,121.56],[22.28,114.17],[23.13,113.26],[24.48,118.09],[26.07,119.3],[32.06,118.8],[28.68,115.86]];
 function sample(i,stars,trashed){
   const group=i>=26?3:i===24?0:i===25?1:i<16?0:i<20?1:2;
   const id=i>=26?i-30:i;
   const [camera,lens]=demoGear[i%demoGear.length];
+  const [lat,lon]=demoPlaces[i%demoPlaces.length];
   return {i,id,stars,trashed,group,src:'photos/p'+pad(i)+'.jpg',file:'DSC_'+(8426-id*3)+'.JPG',
-    info:{camera,lens},
+    info:{camera,lens,location:i%5===4?null:{lat:lat+i*.0004,lon:lon-i*.0007}},
     date:['2026.10.16','2026.09.21','2026.08.03','2026.11.08'][group]+'  '+pad(18-Math.floor(((i>=26?i-26:i)%16)/3))+':'+pad(54-(i>=26?i-26:i)%3*17),
     mb:6+((i*23+8)%60)/10};
 }
@@ -54,10 +57,11 @@ const directoryOf=p=>'D:/Photos/'+folders[p.group]+'/'+(p.i>=28?'沿途/':'');
 const pathOf=p=>directoryOf(p)+p.file;
 function match(p,a){
   if(a==='bin')return p.trashed;
+  if(a==='map')return PhotoMap.valid(p);
   return !p.trashed && (a==='all'||a==='gear'||a==='good'&&p.stars>=4||a==='none'&&!p.stars||a==='d'+p.group);
 }
 function results(){
-  return list.filter(p=> match(p,album) && (inBin()||(
+  return list.filter(p=> match(p,album) && (album!=='map'||mapGroup?.has(p.id)) && (inBin()||(
     (!inGear()||!cameraFilter||PhotoGear.cameraKey(p)===cameraFilter) &&
     (!inGear()||!lensFilter||PhotoGear.lensKey(p)===lensFilter) &&
     PhotoSelection.matches(p.stars,filter))))
@@ -88,7 +92,7 @@ function info(p){
     '<img class="preview" src="'+p.src+'" alt="">'+
     '<div class="infoFile"><b>'+p.file+'</b><span>样片</span></div><p class="path">'+pathOf(p)+'</p>'+
     fields('文件',[['拍摄时间',p.date],['分辨率',([5,15,17,20].includes(p.i)?'4000 × 6000':'6000 × 4000')],['文件大小',p.mb.toFixed(1)+' MB']])+
-    gearHtml+
+    photoMap.info(p)+gearHtml+
     fields('参数',[['焦距',[35,50,70,24][p.i%4]+' mm'],['光圈','ƒ/'+[8,5.6,4,2.8][p.i%4]],['快门','1/'+[320,500,250,125][p.i%4]+' s'],['感光度','ISO '+[100,200,400][p.i%3]]])+
     '<p class="note">样片演示 · 参数为模拟数据</p>';
 }
@@ -108,6 +112,9 @@ function outline(){
   $('collection').innerHTML=Object.keys(names).map((k,i)=>navItem(k,names[k],icon(icons[i]))).join('');
   $('folderList').innerHTML=folders.slice(0,extra?4:3).map((f,i)=>navItem('d'+i,f)).join('');
   const active=list.filter(p=>!p.trashed);
+  photoMap.sync(active,locationAccess);
+  $('mapBar').hidden=album!=='map';
+  if(album==='map')$('mapBar').querySelector('span').textContent='所选地点 · '+active.filter(p=>mapGroup?.has(p.id)&&PhotoMap.valid(p)).length+' 张';
   const allGear=PhotoGear.summarize(active,null,null);
   gearTotals={cameras:new Map(allGear.cameras.map(x=>[x.key,x])),lenses:new Map(allGear.lenses.map(x=>[x.key,x]))};
   const scoped=inGear()?PhotoGear.summarize(active,cameraFilter,lensFilter):allGear;
@@ -282,7 +289,7 @@ function change(kind,value){
   const old=rows.indexOf(current),before=current,next=rows[old+1];
   const items=selection.items(rows,current),many=selection.many;
   if(items.every(p=>p[kind]===value)){if(!many&&kind==='stars'&&auto&&next)step(1);return}
-  history.push({before,kind,saved:items.map(p=>({p,value:p[kind]})),album,filter,camera:cameraFilter,lens:lensFilter,mode});
+  history.push({before,kind,saved:items.map(p=>({p,value:p[kind]})),album,filter,mapGroup:album==='map'?mapGroup:null,camera:cameraFilter,lens:lensFilter,mode});
   for(const p of items)p[kind]=value;
   const fresh=results();
   if(!fresh.includes(before))current=fresh[Math.min(old,fresh.length-1)];
@@ -297,7 +304,7 @@ function undo(){
   const h=history.pop();
   if(!h){message('没有可撤销的操作');return}
   for(const {p,value} of h.saved)p[h.kind]=value;
-  current=h.before;album=h.album;filter=h.filter;cameraFilter=h.camera??null;lensFilter=h.lens??null;mode=h.mode;
+  current=h.before;album=h.album;filter=h.filter;mapGroup=h.mapGroup;cameraFilter=h.camera??null;lensFilter=h.lens??null;mode=h.mode;
   selection.clear();selection.replace(h.saved.map(s=>s.p));
   draw();message('已撤销 · '+(h.saved.length>1?h.saved.length+' 张照片':current.file));
 }
@@ -390,6 +397,19 @@ function emptyDialog(){
     '<div class="reviewList">'+target.map(p=>'<div class="reviewItem"><img src="'+p.src+'" alt=""><div><b>'+p.file+'</b><small>'+pathOf(p)+'</small></div><span class="size">'+p.mb.toFixed(1)+' MB</span></div>').join('')+'</div>',
     '清空回收站',()=>{const count=target.length;drop(target);message('已清空回收站 · '+count+' 张')},true);
 }
+const photoMap=PhotoMap.create({
+  source:p=>p.src,
+  browse(items,focus){
+    mapGroup=new Set(items.map(p=>p.id));
+    go('map');
+    if(focus){pick(focus.i);view('big')}
+  }
+});
+function openMap(focus,resume=false){
+  gearBar.close();
+  photoMap.show(list.filter(p=>!p.trashed),focus,resume);
+}
+$('returnMap').onclick=()=>openMap(null,true);
 const gearBar=PhotoGear.mountBar($('gearBar'),{
   onSelect(kind,key){
     selection.clear();
@@ -407,7 +427,7 @@ const gearBar=PhotoGear.mountBar($('gearBar'),{
 });
 $('nav').onclick=e=>{
   const b=e.target.closest('button');if(!b)return;
-  if(b.dataset.view)go(b.dataset.view);
+  if(b.dataset.view==='map')openMap();else if(b.dataset.view)go(b.dataset.view);
 };
 $('tiles').onclick=e=>{
   const b=e.target.closest('button');if(!b)return;
@@ -439,6 +459,7 @@ $('purge').onclick=purgeDialog;
 $('infoButton').onclick=()=>{$('infoPanel').hidden=!$('infoPanel').hidden;update()};
 $('infoPanel').onclick=e=>{
   if(e.target.closest('#closeInfo')){$('infoButton').click();return}
+  if(e.target.closest('#showLocation')){openMap(current);return}
   const card=e.target.closest('.gearCard[data-gear]');
   if(card&&!card.disabled)toggleGear(card.dataset.gear,card.dataset.key,true);
 };

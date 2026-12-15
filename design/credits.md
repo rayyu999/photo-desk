@@ -34,3 +34,9 @@
 | [p27.jpg](photos/p27.jpg) | [Unsplash · 1501854140801-50d01698950b](https://images.unsplash.com/photo-1501854140801-50d01698950b?w=1200&q=82&fit=crop) |
 | [p28.jpg](photos/p28.jpg) | [Unsplash · 1462275646964-a0e3386b89fa](https://images.unsplash.com/photo-1462275646964-a0e3386b89fa?w=1200&q=82&fit=crop) |
 | [p29.jpg](photos/p29.jpg) | [Unsplash · 1472214103451-9374bd1c798e](https://images.unsplash.com/photo-1472214103451-9374bd1c798e?w=1200&q=82&fit=crop) |
+
+## 地图数据
+
+离线地图与「附近城市」名称由 [Natural Earth](https://www.naturalearthdata.com/) v5.1.2 公有领域数据生成，构建脚本见 [tools/map-data.cjs](../tools/map-data.cjs)，运行时资源为 `design/map-data.js`。
+
+地图中的在线街道图瓦片来自 [OpenStreetMap](https://www.openstreetmap.org/copyright)（© OpenStreetMap contributors，ODbL），仅在用户点击「本次开启」后加载。

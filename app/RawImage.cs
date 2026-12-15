@@ -11,7 +11,7 @@ internal sealed record PreviewRegion(long Offset, int Length)
 }
 
 internal sealed record RawJpeg(long Offset, int Length, int Orientation = 0, string? Camera = null,
-                               string? Lens = null, string? DateTaken = null);
+                               string? Lens = null, string? DateTaken = null, GeoPoint? Location = null);
 
 internal static class RawImage
 {
@@ -34,6 +34,7 @@ internal static class RawImage
             Orientation = orientation,
             Camera = info.Camera ?? jpeg.Camera,
             Lens = info.Lens ?? jpeg.Lens,
+            Location = jpeg.Location ?? info.Location,
             Date = info.FromExif ? info.Date : jpeg.DateTaken ?? info.Date,
             FromExif = info.FromExif || jpeg.DateTaken != null
         };

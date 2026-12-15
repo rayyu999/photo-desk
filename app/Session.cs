@@ -153,6 +153,12 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
                 finally { checkingUpdate = false; }
                 return;
             }
+            if (action == "mapLicense")
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    "https://www.openstreetmap.org/copyright") { UseShellExecute = true });
+                return;
+            }
             if (action == "openRelease")
             {
                 if (!releases.OpenRelease()) Post("releaseError", "无法打开默认浏览器，请检查 Windows 的默认应用设置。");

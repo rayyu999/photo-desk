@@ -25,6 +25,7 @@ final class SystemAlbum {
     private final Map<String,JSONObject> gearCache = new ConcurrentHashMap<>();
     private final File gearCacheFile;
     private String access = "none";
+    private volatile boolean readLocation;
     private static final String[] BASIC = {Media._ID, Media.DISPLAY_NAME, Media.SIZE,
         Media.DATE_MODIFIED, Media.DATE_TAKEN, Media.WIDTH, Media.HEIGHT, Media.ORIENTATION};
     private static final String STORAGE = "com.android.externalstorage.documents";
@@ -70,8 +71,17 @@ final class SystemAlbum {
         } catch (Exception ignored) { }
     }
 
+    static boolean locationGranted(Context context) {
+        return Build.VERSION.SDK_INT < 29 || granted(context, Manifest.permission.ACCESS_MEDIA_LOCATION);
+    }
+    String locationAccess() {
+        if (!canRead(context)) return "album";
+        if (readLocation) return "granted";
+        return context.getSharedPreferences("album",0).getBoolean("locationBlocked",false) ? "settings" : "ask";
+    }
     private boolean gearValid(JSONObject cached, long bytes, long modified) {
-        return cached != null && cached.optLong("bytes") == bytes && cached.optLong("modified") == modified;
+        return cached != null && cached.optLong("bytes") == bytes && cached.optLong("modified") == modified
+            && cached.optBoolean("readLocation") == readLocation;
     }
 
     List<JSONObject> pendingGear() {
@@ -85,18 +95,38 @@ final class SystemAlbum {
         return out;
     }
 
-    JSONObject applyGear(String id, long bytes, long modified, JSONObject gear) {
+    JSONObject readGear(JSONObject row) throws Exception {
+        Uri uri = Uri.parse(row.getString("uri"));
+        String file = row.getString("file");
+        boolean original = readLocation;
+        JSONObject gear;
         try {
-            JSONObject entry = json("bytes", bytes, "modified", modified,
-                "camera", gear.isNull("camera") ? JSONObject.NULL : gear.opt("camera"),
-                "lens", gear.isNull("lens") ? JSONObject.NULL : gear.opt("lens"));
-            gearCache.put(id, entry);
+            Uri source = original && Build.VERSION.SDK_INT >= 29 ? MediaStore.setRequireOriginal(uri) : uri;
+            gear = Images.readGear(context.getContentResolver(), source, file);
+        } catch (IOException | SecurityException | UnsupportedOperationException e) {
+            if (!original || Build.VERSION.SDK_INT < 29) throw e;
+            gear = Images.readGear(context.getContentResolver(), uri, file);
+            original = false;
+        }
+        if (!original) gear.remove("location");
+        return gear.put("readLocation",original);
+    }
+
+    private static void mergeMetadata(JSONObject info, JSONObject entry) throws Exception {
+        info.put("camera", entry.opt("camera"));
+        info.put("lens", entry.opt("lens"));
+        info.put("location", entry.opt("location"));
+    }
+
+    synchronized JSONObject applyGear(String id, long bytes, long modified, JSONObject gear) {
+        try {
             JSONObject row = rows.get(id);
             if (row == null || row.optLong("bytes") != bytes || row.optLong("modified") != modified) return null;
+            if (gear.optBoolean("readLocation") && !readLocation) return null;
+            JSONObject entry = gear.put("bytes", bytes).put("modified", modified);
+            gearCache.put(id, entry);
             JSONObject updated = copy(row);
-            JSONObject info = updated.getJSONObject("info");
-            info.put("camera", entry.opt("camera"));
-            info.put("lens", entry.opt("lens"));
+            mergeMetadata(updated.getJSONObject("info"), entry);
             rows.put(id, updated);
             return updated;
         } catch (Exception ignored) { return null; }
@@ -128,7 +158,7 @@ final class SystemAlbum {
     JSONObject get(String id) { return rows.get(id); }
     Collection<JSONObject> items() { return rows.values(); }
     void remove(String id) { rows.remove(id); }
-    void sync(JSONObject changed) {
+    synchronized void sync(JSONObject changed) {
         String id = changed.optString("id");
         JSONObject row = rows.get(id);
         if (!sameFile(row,changed) || row.optInt("stars")==changed.optInt("stars")
@@ -158,8 +188,10 @@ final class SystemAlbum {
         return false;
     }
 
-    void reload(Map<String,JSONObject> saved) {
+    synchronized void reload(Map<String,JSONObject> saved) {
         String grant = permission();
+        readLocation = canRead(context) && locationGranted(context);
+        if (!readLocation) gearCache.values().removeIf(v -> v.optBoolean("readLocation"));
         Map<String,JSONObject> next = new ConcurrentHashMap<>();
         if ("full".equals(grant) || "partial".equals(grant)) {
             try {
@@ -213,10 +245,7 @@ final class SystemAlbum {
                 JSONObject info = json("width",c.getInt(swap?6:5),"height",c.getInt(swap?5:6),
                     "date",taken>0 || modified>0 ? date.format(new Date(taken>0?taken:modified)) : "—","fromExif",taken>0);
                 JSONObject cachedGear = gearCache.get(id);
-                if (gearValid(cachedGear, c.getLong(2), modified)) {
-                    info.put("camera", cachedGear.opt("camera"));
-                    info.put("lens", cachedGear.opt("lens"));
-                }
+                if (gearValid(cachedGear, c.getLong(2), modified)) mergeMetadata(info,cachedGear);
                 JSONObject row = json("id",id,"uri",uri.toString(),"file",name,"mediaOnly",true,
                     "path",dir+"\\"+name,"directory",dir,"bytes",c.getLong(2),"modified",modified,"info",info);
                 JSONObject prior = saved.get(id);

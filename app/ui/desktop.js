@@ -20,11 +20,11 @@ const photos = new Map(), preloaded = new Map();
 const pendingEdits = new Map();
 const selection = new PhotoSelection(p=>p.id);
 let history=[], editSequence=0;
-const albums = {all:'全部照片',none:'未评分',good:'四星及以上',gear:'设备与镜头',bin:'回收站'};
-const icons = {all:'library',none:'unrated',good:'star',gear:'gearTab',bin:'bin'};
+const albums = {all:'全部照片',none:'未评分',good:'四星及以上',gear:'设备与镜头',map:'照片地图',bin:'回收站'};
+const icons = {all:'library',none:'unrated',good:'star',gear:'gearTab',map:'mapIcon',bin:'bin'};
 const states = {ok:'回收站',missing:'文件缺失',offline:'离线',changed:'文件已变化',unverified:'无法核实'};
 let folders=[], rows=[], album='all', filter='-1', sort='new', selected, big=false, auto=false;
-let cameraFilter=null, lensFilter=null;
+let cameraFilter=null, lensFilter=null, mapGroup=null, locationAccess;
 let gearTotals={cameras:new Map(),lenses:new Map()};
 let scanning=false, recycling=false, refreshing=false, importing=false, pinned=false, pending=0, showHint=true, timer, issues=[];
 let sequence=0, detailsKey='', focusedKey='', infoVisible=false, binContext=null, restoreName='';
@@ -98,7 +98,7 @@ function setFolders(data) {
 }
 function navigation() {
   const active=galleryPhotos();
-  const counts={all:active.length,none:0,good:0,gear:active.length,bin:photos.size-active.length};
+  const counts={all:active.length,none:0,good:0,gear:active.length,map:active.filter(PhotoMap.valid).length,bin:photos.size-active.length};
   for(const p of active) { if(!p.stars)counts.none++; if(p.stars>=4)counts.good++ }
   const nav=(a,label,count,lead,idx)=>{
     const tag=idx!=null?(folders[idx].kind==='smb'?'SMB':folders[idx].kind==='webdav'?'DAV':isUnc(a)?'NAS':''):'';
@@ -110,6 +110,9 @@ function navigation() {
   $('collection').innerHTML=Object.keys(albums).map(a=>nav(a,albums[a],counts[a],icons[a])).join('');
   $('folderList').innerHTML=folders.map((f,i)=>nav(f.path,folderName(f.path),active.reduce((n,p)=>n+Number(belongs(p,f)),0),'folder',i)).join('');
   $('folders').hidden=!touch&&!folders.length;
+  photoMap.sync(active,locationAccess);
+  $('mapBar').hidden=album!=='map';
+  if(album==='map')$('mapBar').querySelector('span').textContent='所选地点 · '+active.filter(p=>mapGroup?.has(p.id)&&PhotoMap.valid(p)).length+' 张';
   const allGear=PhotoGear.summarize(active,null,null);
   gearTotals={
     cameras:new Map(allGear.cameras.map(x=>[x.key,x])),
@@ -169,6 +172,7 @@ function results() {
     if(inBin())return p.trashed;
     if(p.trashed||systemAlbum()&&!p.system)return false;
     if(album==='none'&&p.stars||album==='good'&&p.stars<4||dir&&!belongs(p,dir))return false;
+    if(album==='map'&&(!mapGroup?.has(p.id)||!PhotoMap.valid(p)))return false;
     if(inGear()&&cameraFilter&&PhotoGear.cameraKey(p)!==cameraFilter)return false;
     if(inGear()&&lensFilter&&PhotoGear.lensKey(p)!==lensFilter)return false;
     return PhotoSelection.matches(p.stars,filter);
@@ -367,7 +371,7 @@ function info(p){
   return '<h3>照片信息<button id="closeInfo" class="iconbtn" aria-label="关闭信息">'+icon('close')+'</button></h3>'+image(p,'class="preview"')+
     '<div class="infoFile"><b>'+esc(p.file)+'</b><span>'+esc(badge)+'</span></div><p class="path">'+esc(p.path)+'</p>'+bin+
     group('文件',[[meta.fromExif?'拍摄时间':'修改时间',meta.date],[meta.preview?'内嵌预览':'分辨率',meta.width+' × '+meta.height],['文件大小',mb(p.bytes)]])+
-    gearHtml;
+    photoMap.info(p)+gearHtml;
 }
 function lightbox(p) {
   const at=rows.findIndex(q=>q.id===p.id);
@@ -441,7 +445,7 @@ function update(follow=true) {
   else $('rating').removeAttribute('title');
   $('purge').hidden=!bin;$('purge').disabled=busy()||!usable(p);
   $('forget').hidden=!(bin&&p.binStatus==='missing');$('forget').disabled=busy();
-  const infoKey=stamp(p)+'|'+album+'|'+(cameraFilter||'')+'|'+(lensFilter||'')+'|'+(gearTotals.cameras.get(PhotoGear.cameraKey(p))?.count||0);
+  const infoKey=stamp(p)+'|'+locationAccess+'|'+JSON.stringify(p.info.location)+'|'+(p.info.camera||'')+'|'+(p.info.lens||'')+'|'+album+'|'+(cameraFilter||'')+'|'+(lensFilter||'')+'|'+(gearTotals.cameras.get(PhotoGear.cameraKey(p))?.count||0);
   if(infoVisible && detailsKey!==infoKey){
     $('infoPanel').innerHTML=info(p);detailsKey=infoKey;$('infoPanel').scrollTop=0;
     wireImages($('infoPanel'));
@@ -470,7 +474,7 @@ function step(n,modifiers) {
 }
 function submitRating(items,stars,undoEntry) {
   const editId=++editSequence;
-  const entry=undoEntry||{album,filter,camera:cameraFilter,lens:lensFilter,big,selected,editId,
+  const entry=undoEntry||{album,filter,mapGroup:album==='map'?mapGroup:null,camera:cameraFilter,lens:lensFilter,big,selected,editId,
     before:new Map(items.map(p=>[p.id,{...key(p),stars:p.stars}]))};
   if(!undoEntry)history.push(entry);
   const changes=items.map(p=>({...key(p),stars:undoEntry?entry.before.get(p.id).stars:stars}));
@@ -548,7 +552,7 @@ function rate(value) {
   else if(touch||auto||p.id!==selected)message(p.file+(value?' 已评 '+value+' 星':' 已清空评分'),true);
 }
 function restoreSelection(h,items) {
-  album=h.album;filter=h.filter;cameraFilter=h.camera??null;lensFilter=h.lens??null;big=h.big;
+  album=h.album;filter=h.filter;mapGroup=h.mapGroup;cameraFilter=h.camera??null;lensFilter=h.lens??null;big=h.big;
   selected=items.some(p=>p.id===h.selected)?h.selected:items[0].id;
   selection.clear();selection.replace(items);
   const root=folder();
@@ -610,7 +614,7 @@ function recycle(){
   if(target.every(p=>p.offline))return message('照片离线，请重新连接后刷新图库');
   const items=target.map(key);
   const move=()=>{
-    binContext={album,filter,camera:cameraFilter,lens:lensFilter,big,selected,items};
+    binContext={album,filter,mapGroup:album==='map'?mapGroup:null,camera:cameraFilter,lens:lensFilter,big,selected,items};
     lock('正在移入回收站…');
     send('recycle',{items});
   };
@@ -673,7 +677,7 @@ chrome.webview.addEventListener('message',({data:{type,data}})=>{
   switch(type) {
     case 'library':
       if(touch){
-        albumAccess=data.albumAccess;
+        albumAccess=data.albumAccess;locationAccess=data.locationAccess;
         if(initialLibrary&&albumAccess&&!data.folders.length)album='system';
         initialLibrary=false;
       }
@@ -750,6 +754,20 @@ chrome.webview.addEventListener('message',({data:{type,data}})=>{
     case 'message': message(data);break;
   }
 });
+const photoMap=PhotoMap.create({
+  source:src,send,
+  browse(items,focus){
+    mapGroup=new Set(items.map(p=>p.id));
+    go('map');
+    if(focus){choose(focus.id);view(true)}
+  }
+});
+window.photoDeskMapBack=()=>photoMap.back();
+function openMap(focus,resume=false){
+  gearBar.close();
+  photoMap.show(galleryPhotos().sort(byDate),focus,resume);
+}
+$('returnMap').onclick=()=>openMap(null,true);
 const gearBar=PhotoGear.mountBar($('gearBar'),{
   onSelect(kind,key){
     if($('modal').open||recycling)return;
@@ -775,6 +793,7 @@ $('nav').onclick=e=>{
   if(!b||$('modal').open||recycling)return;
   const dest=b.dataset.view;
   if(!dest)return;
+  if(dest==='map'){openMap();return}
   const root=dest.startsWith('d')?folders[Number(dest.slice(1))]:null;
   if(touch&&dest==='system'){go('system');return}
   if(root&&e.target.closest('.manage'))manage(root);else go(root?.path||dest);
@@ -792,6 +811,7 @@ $('nextBtn').onclick=()=>step(1);
 $('infoButton').onclick=()=>{infoVisible=!infoVisible;update()};
 $('infoPanel').onclick=e=>{
   if(e.target.closest('#closeInfo')){$('infoButton').click();return}
+  if(e.target.closest('#showLocation')){openMap(current());return}
   const card=e.target.closest('.gearCard[data-gear]');
   if(card&&!card.disabled)toggleGear(card.dataset.gear,card.dataset.key,true);
 };
@@ -859,6 +879,7 @@ window.addEventListener('keydown',e=>{
     if($('layout').classList.contains('open'))sidebar(false);
     else if(selection.many)cancelSelection();
     else if(infoVisible)$('infoButton').click();else if(big)view(false);
+    else if(album==='map')openMap(null,true);
     return;
   }
   if(e.ctrlKey&&e.key.toLowerCase()==='i'){e.preventDefault();if(!e.repeat)addFolder();return}

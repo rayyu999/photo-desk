@@ -2,9 +2,9 @@
 
 Photo Desk 是一款支持 Windows 和 Android 的本地选片工具。直接浏览照片，用数字键或触屏打星，再筛出值得精修的照片。也可以独立打开相框工具，把横竖照片统一导出为正方形。导入时只建立索引，评分保存在各自设备上，不改写原图或 EXIF。
 
-**[下载 Windows x64 版](https://github.com/rayyu999/photo-desk/releases/latest)**　·　[直接下载免安装版](https://github.com/rayyu999/photo-desk/releases/latest/download/PhotoDesk.exe)　·　[安装与更新](#安装与更新)　·　[相框导出](#相框导出)　·　[评分筛选与多选](#评分筛选与多选)　·　[RAW 选片](#raw-选片)　·　[构建与验证](#构建与验证)
+**[下载 Windows x64 版](https://github.com/rayyu999/photo-desk/releases/latest)**　·　[直接下载免安装版](https://github.com/rayyu999/photo-desk/releases/latest/download/PhotoDesk.exe)　·　[安装与更新](#安装与更新)　·　[相框导出](#相框导出)　·　[评分筛选与多选](#评分筛选与多选)　·　[RAW 选片](#raw-选片)　·　[照片定位与地图](#照片定位与地图)　·　[构建与验证](#构建与验证)
 
-**[下载 Android v0.12.0 安装包 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.12.0/PhotoDesk-Android.apk)**　·　[安卓安装与使用说明](android/README.md)　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/v0.12.0)
+**[下载 Android v0.13.0 安装包 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.13.0/PhotoDesk-Android.apk)**　·　[安卓安装与使用说明](android/README.md)　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/v0.13.0)
 
 ![Photo Desk 网格视图，左侧按文件夹和评分分类，右侧四列缩略图显示文件名和星级](docs/screenshots/grid.webp)
 
@@ -93,6 +93,14 @@ JPEG 质量可在 60–100 之间调节。原图档默认 100，固定档默认 
 - 选片优先读取相机内嵌 JPEG。按 **I** 查看「内嵌预览」尺寸，实际细节和颜色由相机生成的预览决定。大图最长边为 3,072 像素，不放大小图。程序不提供 RAW 显影。
 - CR3 依赖系统解码。其他格式在找不到可用内嵌图或内嵌图过小时也会尝试 Windows 解码。具体机型能否显示取决于文件和已安装的解码器。若缺少照片，扫描结束后点「查看跳过项」。可安装或更新 [Windows RAW 图像扩展](https://apps.microsoft.com/detail/9nctdw2w1bh8)，再按 **F5** 重试。
 - 同名 RAW 和 JPEG 各占一张，可分别评分。只回收 RAF 时，同名 JPEG 和 XMP 会留在原处。恢复、彻底删除也只处理选中的文件。XMP 不导入，评分不写入原片或旁车文件。
+
+## 照片定位与地图
+
+- **读取定位**　导入或刷新时读取 JPEG 的 EXIF GPS，以及富士 RAF 内嵌 JPEG 和 TIFF 类 RAW 的 GPS IFD。支持南纬、西经和度分秒；坐标为零、缺少方向参考或超出范围时忽略。旧图库中的照片会在下次启动或按 **F5** 扫描时自动补读定位，保留原评分、文件版本和原图不变。定位只写入本机图库，不改写原图或 EXIF。
+- **照片信息**　按 **I** 打开信息面板，「拍摄位置」显示经纬度和根据离线城市库推断的「附近城市」。城市名只是大致参考，不代表行政区划。点位置卡片会打开地图并聚焦该照片。
+- **照片地图**　侧栏 **照片地图** 显示所有带有效定位且不在回收站的照片。离线底图随程序内置（Natural Earth 海岸线、湖泊、河流、主要城市和建成区），无需联网，也不会上传照片或路径。同一区域的标记随缩放合并为带张数的缩略图；点标记展开这组照片，可看大图，也可「查看全部」带入选片网格。「返回地图」保留之前的视野和分组。支持拖动、滚轮或双指缩放、双击放大、方向键平移、`+` / `-` 缩放和「显示全部地点」。
+- **在线街道图（可选）**　点「街道图」会先显示说明，只有点击「本次开启」才向 OpenStreetMap 请求当前视野的瓦片；请求会包含 IP 地址和地图区域，照片和文件名不会发送。关闭地图或瓦片加载失败时自动回到离线底图。在线模式显示 © OpenStreetMap contributors 署名，点击可打开许可页面。
+- **Android 相册定位**　Android 10 及以上的系统相册可能隐藏照片的 GPS，应用会在地图页和照片信息中提供「允许读取拍摄位置」入口，只有点击后才申请 `ACCESS_MEDIA_LOCATION`，不请求设备实时定位。拒绝授权仍可浏览和评分；撤销授权后地图不再显示对应相册照片，评分保留。通过导入目录或 NAS 读取的照片直接读取 EXIF。
 
 ## 回收与恢复
 

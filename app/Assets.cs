@@ -32,14 +32,14 @@ internal sealed class Assets
     const int Budget = 48 * 1024 * 1024;
     int cached;
     readonly Dictionary<string, (string Type, byte[] Bytes)> embedded = new();
-    private const string Policy = "Content-Security-Policy: default-src 'none'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff";
+    private const string Policy = "Content-Security-Policy: default-src 'none'; img-src 'self' data: https://tile.openstreetmap.org; script-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff";
 
     (string, byte[]) Static(string name)
     {
         if (embedded.TryGetValue(name, out var saved)) return saved;
         string mime = name switch
         {
-            "index.html" => "text/html", "desktop.js" or "home.js" or "selection.js" or "gear-art.js" or "gear.js" or "thumbnail-size.js" or "frames.js" or "editors.js" or "settings.js" => "text/javascript", "desk.css" or "desktop.css" or "home.css" => "text/css",
+            "index.html" => "text/html", "desktop.js" or "home.js" or "selection.js" or "gear-art.js" or "gear.js" or "map.js" or "map-data.js" or "thumbnail-size.js" or "frames.js" or "editors.js" or "settings.js" => "text/javascript", "map.css" or "desk.css" or "desktop.css" or "home.css" => "text/css",
             _ => throw new FileNotFoundException()
         };
         using var stream = typeof(Assets).Assembly.GetManifestResourceStream(name)!;

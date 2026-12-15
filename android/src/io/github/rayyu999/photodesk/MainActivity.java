@@ -18,7 +18,7 @@ import org.json.*;
 
 public final class MainActivity extends Activity {
     private static final String ORIGIN = "https://photodesk.invalid";
-    private static final int FOLDER = 1, FILES = 2, OUTPUT = 3, ALBUM = 4;
+    private static final int FOLDER = 1, FILES = 2, OUTPUT = 3, ALBUM = 4, LOCATION = 5;
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private final ExecutorService nasNet = Executors.newSingleThreadExecutor();
@@ -69,12 +69,16 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setUserAgentString(settings.getUserAgentString()+" PhotoDesk/Android (+https://github.com/rayyu999/photo-desk)");
         settings.setGeolocationEnabled(false);
         settings.setSupportMultipleWindows(false);
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) { return true; }
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
+                if (!closed && !request.isForMainFrame() && "GET".equals(request.getMethod()) &&
+                    request.getUrl().toString().matches("https://tile\\.openstreetmap\\.org/[0-9]{1,2}/[0-9]{1,6}/[0-9]{1,6}\\.png"))
+                    return null;
                 return resource(request.getUrl());
             }
             @Override public void onPageFinished(WebView v, String url) {
@@ -101,7 +105,7 @@ public final class MainActivity extends Activity {
                     if (file.matches("[a-z-]+\\.(html|js|css)")) {
                         String type = file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html";
                         return new WebResourceResponse(type, "UTF-8", 200, "OK",
-                            Collections.singletonMap("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-src 'none'"),
+                            Collections.singletonMap("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; base-uri 'none'; frame-src 'none'"),
                             getAssets().open(file));
                     }
                 } else if (parts.size() == 3 && ("thumb".equals(parts.get(0)) || "large".equals(parts.get(0)))) {
@@ -134,6 +138,16 @@ public final class MainActivity extends Activity {
                     if (!ready) {
                         ready = true;
                         work.execute(() -> library.receive(action, msg));
+                    }
+                    break;
+                case "locationAccess":
+                    if (requesting || picking || Build.VERSION.SDK_INT < 29 || !SystemAlbum.canRead(this)) break;
+                    if (SystemAlbum.locationGranted(this)) work.execute(library::refreshAlbum);
+                    else if (getSharedPreferences("album",0).getBoolean("locationBlocked",false))
+                        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+                    else {
+                        requesting = true;
+                        requestPermissions(new String[]{android.Manifest.permission.ACCESS_MEDIA_LOCATION}, LOCATION);
                     }
                     break;
                 case "albumAccess":
@@ -175,6 +189,10 @@ public final class MainActivity extends Activity {
                         });
                     }
                     break;
+                case "mapLicense":
+                    try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.openstreetmap.org/copyright"))); }
+                    catch (ActivityNotFoundException e) { post("message","请先安装浏览器"); }
+                    break;
                 case "openRelease":
                     try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(updates.link))); }
                     catch (ActivityNotFoundException e) { post("releaseError","请先安装浏览器。"); }
@@ -212,6 +230,14 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
+        if (code == LOCATION) {
+            requesting = false;
+            boolean denied = !SystemAlbum.locationGranted(this);
+            getSharedPreferences("album",MODE_PRIVATE).edit().putBoolean("locationBlocked",denied &&
+                !shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_MEDIA_LOCATION)).apply();
+            if (!closed && resumed) work.execute(library::refreshAlbum);
+            return;
+        }
         if (code != ALBUM) return;
         requesting = false;
         if (closed) return;

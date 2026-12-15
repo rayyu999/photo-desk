@@ -39,6 +39,7 @@ if (args.Contains("--scale")) FrameTests.LargeOriginal(home);
 RafPreviewTests.Run(fixture);
 TiffPreviewTests.Run(fixture);
 await RawPhotoTests.Run(home, fixture);
+await LocationTests.Run(home, fixture);
 NetworkTests.Isolation(home, fixture);
 NetworkTests.RootAliases();
 await NetworkTests.Identities(home, fixture);

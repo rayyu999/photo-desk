@@ -6,11 +6,15 @@
 <meta name="color-scheme" content="light">
 <title>Photo Desk · 选片台设计稿</title>
 <link rel="stylesheet" href="desk.css">
+<link rel="stylesheet" href="map.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true"><defs>
 <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7.4" height="7.4" rx="1.4"/><rect x="13.6" y="3" width="7.4" height="7.4" rx="1.4"/><rect x="3" y="13.6" width="7.4" height="7.4" rx="1.4"/><rect x="13.6" y="13.6" width="7.4" height="7.4" rx="1.4"/></symbol>
 <symbol id="photo" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><circle cx="8" cy="9" r="1.6"/><path d="m4 19 6-6 3 3 4-5 4 4"/></symbol>
+<symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 5.4-8 12-8 12s-8-6.6-8-12a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/></symbol>
+<symbol id="mapIcon" viewBox="0 0 24 24"><path d="m2.5 6 6.3-3 6.4 3 6.3-3v15l-6.3 3-6.4-3-6.3 3ZM8.8 3v15m6.4-12v15"/></symbol>
+<symbol id="fitMap" viewBox="0 0 24 24"><path d="M3 9V4a1 1 0 0 1 1-1h5m6 0h5a1 1 0 0 1 1 1v5m0 6v5a1 1 0 0 1-1 1h-5m-6 0H4a1 1 0 0 1-1-1v-5"/><circle cx="12" cy="12" r="2.5"/></symbol>
 <symbol id="library" viewBox="0 0 24 24"><rect x="6" y="3" width="15.5" height="14" rx="2.4"/><path d="M2.5 7v11a3 3 0 0 0 3 3H17M7 16l5.5-5.5 3 3L18 11l3 3"/><circle cx="11" cy="7.5" r="1.1"/></symbol>
 <symbol id="addAlbum" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.25"/><path d="M12 8v8M8 12h8"/></symbol>
 <symbol id="folder" viewBox="0 0 24 24"><path d="M2 18V6q0-2 2-2h5l2.5 3H20q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z"/></symbol>
@@ -126,6 +130,7 @@
     <div id="spread" role="img" aria-label="评分分布"></div>
   </header>
   <div id="gearBar" hidden role="region" aria-label="按设备与镜头筛选"></div>
+  <div id="mapBar" hidden><button id="returnMap"><svg class="ico reverse"><use href="#next"/></svg>返回地图</button><span></span></div>
   <div id="notice" hidden><svg class="ico" aria-hidden="true"><use href="#info"/></svg><span id="noticeText"></span></div>
   <div id="work">
     <section id="gridView" tabindex="-1" aria-label="照片网格"><div id="tiles"></div></section>
@@ -327,12 +332,44 @@
     <button class="secondary" id="editorShare" data-droid><svg class="ico"><use href="#externalEdit"/></svg>系统分享 / 更多应用…</button>
   </div>
 </dialog>
+<dialog id="photoMap" aria-labelledby="mapTitle">
+  <div class="mapHead">
+    <button id="mapClose" class="iconbtn" aria-label="关闭地图" title="关闭地图 · Esc"><svg class="ico reverse"><use href="#next"/></svg></button>
+    <div><strong id="mapTitle">照片地图</strong><small id="mapCount"></small></div>
+    <button id="mapOnline" aria-pressed="false" hidden><svg class="ico"><use href="#mapIcon"/></svg>街道图</button>
+    <button id="mapFit" class="iconbtn" aria-label="显示全部地点" title="显示全部地点"><svg class="ico"><use href="#fitMap"/></svg></button>
+  </div>
+  <div id="mapPermission" hidden><span>系统相册可能隐藏了拍摄位置</span><button></button></div>
+  <div id="mapArea">
+    <div id="mapSurface" tabindex="0" aria-label="拖动或用方向键移动地图，滚轮或双指缩放">
+      <canvas aria-hidden="true"></canvas><div id="mapTiles"></div><div id="mapPins"></div>
+    </div>
+    <div id="mapZoom"><button id="mapPlus" aria-label="放大地图">+</button><button id="mapMinus" aria-label="缩小地图">−</button></div>
+    <div id="mapEmpty" hidden><svg class="ico"><use href="#pin"/></svg><strong>还没有带定位的照片</strong><span>导入含 GPS 信息的照片后，就能在这里按地点浏览。</span></div>
+    <span id="mapScale"></span><span id="mapCredit">Natural Earth</span>
+    <button id="mapLicense" hidden>© OpenStreetMap contributors</button>
+    <div id="mapWarning" hidden role="status">街道图加载失败，已切回离线地图</div>
+    <div id="mapConsent" hidden>
+      <strong>加载在线街道图？</strong>
+      <p>OpenStreetMap 会收到当前地图区域的请求和你的 IP 地址。照片和文件名留在本机。关闭地图后恢复离线模式。</p>
+      <div><button id="mapCancel" class="secondary">保持离线</button><button class="primary" id="mapAllow">本次开启</button></div>
+    </div>
+  </div>
+  <div id="mapSelection" hidden>
+    <div class="mapSummary"><div><strong></strong><small></small></div>
+      <button id="mapBrowse" class="primary"></button>
+      <button id="mapClear" class="iconbtn" aria-label="收起照片集合"><svg class="ico"><use href="#close"/></svg></button>
+    </div>
+    <div id="mapStrip"></div>
+  </div>
+</dialog>
 <dialog id="modal" aria-labelledby="dialogTitle"></dialog>
 <div id="toast" role="status" hidden></div>
 <script src="thumbnail-size.js"></script>
 <script src="selection.js"></script>
 <script src="gear-art.js"></script>
 <script src="gear.js"></script>
+<script src="map.js"></script>
 <script src="settings.js"></script>
 <script src="frames.js"></script>
 <script src="editors.js"></script>

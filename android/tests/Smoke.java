@@ -91,6 +91,13 @@ public final class Smoke extends Activity implements Library.Host {
         red.compress(Bitmap.CompressFormat.JPEG,95,bytes);red.recycle();
         byte[] jpeg=bytes.toByteArray();
         Files.write(jpg.toPath(),jpeg);
+        android.media.ExifInterface gps=new android.media.ExifInterface(jpg.getPath());
+        gps.setAttribute("GPSLatitudeRef","S");
+        gps.setAttribute("GPSLatitude","22/1,15/1,0/1");
+        gps.setAttribute("GPSLongitudeRef","W");
+        gps.setAttribute("GPSLongitude","114/1,6/1,15/2");
+        gps.saveAttributes();
+        jpeg=Files.readAllBytes(jpg.toPath());
         ByteBuffer raw=ByteBuffer.allocate(128+jpeg.length);
         raw.put("FUJIFILMCCD-RAW ".getBytes("US-ASCII"));
         raw.position(28);raw.put("X-SAMPLE".getBytes("US-ASCII"));
@@ -102,6 +109,9 @@ public final class Smoke extends Activity implements Library.Host {
         expect(lib.photos.size()==2&&result.getInt("skipped")==1,"JPEG and RAF imported, invalid RAF skipped");
         JSONObject a=null,b=null;
         for(JSONObject p:lib.photos.values()) {
+            JSONObject loc=p.getJSONObject("info").getJSONObject("location");
+            expect(Math.abs(loc.getDouble("lat")+22.25)<.00001 && Math.abs(loc.getDouble("lon")+114.102083)<.00001,
+                "GPS from "+p.getString("file"));
             if(p.getString("file").endsWith(".jpg"))a=p;else b=p;
             try(InputStream in=lib.preview(p.getString("id"),p.getString("version"),false)){
                 expect(BitmapFactory.decodeStream(in).getWidth()==180,"preview "+p.getString("file"));
@@ -260,6 +270,15 @@ public final class Smoke extends Activity implements Library.Host {
                 Thread.sleep(200);
             }
             expect(p!=null&&p.getBoolean("system")&&p.getBoolean("mediaOnly"),"visible through MediaStore");
+            if(SystemAlbum.locationGranted(this)){
+                for(int retry=0;retry<30 && p.getJSONObject("info").isNull("location");retry++){
+                    Thread.sleep(150);
+                    lib.publish();
+                    p=find(name);
+                }
+                expect(p.getJSONObject("info").getJSONObject("location").getDouble("lat")==-22.25,
+                    "MediaStore background GPS and permission");
+            }
             String id=p.getString("id"),version=p.getString("version");
             String expected=Documents.digest(("com.android.externalstorage.documents\nprimary:Pictures/PhotoDeskTests/"+name).getBytes("UTF-8"));
             expect(id.equals(expected),"system and document identities match");

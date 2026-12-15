@@ -664,6 +664,45 @@ const assert=require('node:assert/strict');
     await tap('#clearGearBar');
     console.log('PASS Android gear tab, top visual dropdowns, 44px touch targets and infoPanel gearCard jump');
 
+    await p.evaluate(()=>{
+      window.locations=locationAccess=>frameReply('library',{albumAccess:'full',locationAccess,folders:[],
+        photos:samples.slice(0,4).map((p,i)=>({...p,system:true,mediaOnly:true,info:{...p.info,
+          location:locationAccess==='granted'&&i<3?{lat:22.3+i*0.0001,lon:114.2}:null}}))});
+      locations('ask');
+    });
+    await tap('#menu');await tap('[data-view=map]');
+    assert.ok(await visible('#mapEmpty'));
+    await tap('#mapPermission button');
+    await p.waitForFunction(()=>sent.some(x=>x.action==='locationAccess'));
+    await p.evaluate(()=>locations('granted'));
+    await p.locator('.mapPin').waitFor();
+    assert.equal(await p.locator('.mapPin span').textContent(),'3');
+    assert.ok(!await visible('#mapPermission'));
+    assert.ok(await p.locator('#photoMap').evaluate(el=>el.scrollWidth===el.clientWidth));
+    await tap('#mapOnline');
+    assert.ok(await visible('#mapConsent'));
+    await back();
+    assert.equal(await p.locator('#mapTiles img').count(),0);
+    await tap('.mapPin');
+    assert.equal(await p.locator('#mapStrip button').count(),3);
+    await image('photo-map');
+    await p.setViewportSize({width:600,height:312});
+    assert.ok(await p.locator('#mapBrowse').evaluate(b=>b.getBoundingClientRect().bottom<=innerHeight));
+    await tap('#mapBrowse');
+    await p.waitForFunction(()=>document.querySelectorAll('#tiles .tile').length===3);
+    await p.setViewportSize({width:360,height:720});
+    await tap('#infoButton');await tap('#showLocation');
+    assert.ok(await visible('#mapSelection'));
+    await back();assert.ok(!await visible('#mapSelection'));
+    await back();assert.ok(await visible('#infoPanel'));
+    await back();await back();
+    assert.ok(await visible('#photoMap'));
+    await p.evaluate(()=>locations('settings'));
+    await p.locator('#mapEmpty').waitFor();
+    assert.equal(await p.locator('.mapPin').count(),0);
+    await back();
+    console.log('PASS Android GPS permission, revocation, cluster, orientation and back handling');
+
     assert.deepEqual(errors,[]);
     console.log('PASS Android touch, bridge, swipe, selection, filters, recycle cancellation, settings and frame queue');
   }finally{await browser.close()}

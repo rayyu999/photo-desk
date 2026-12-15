@@ -41,6 +41,7 @@ internal static class DesktopSmoke
                     dest = Path.ChangeExtension(dest, ".RAF");
                     File.WriteAllBytes(dest, RawPhotoTests.PortraitRaf(File.ReadAllBytes(files[0])));
                 }
+                else if (i < 2) File.WriteAllBytes(dest, LocationTests.Tagged(File.ReadAllBytes(files[i])));
                 else File.Copy(files[i%files.Length],dest);
                 File.SetLastWriteTime(dest, new DateTime(2026,10,16,18,54,0).AddMinutes(-i));
                 hashes[Path.GetFileName(dest)] = Hash(dest);
@@ -425,6 +426,17 @@ internal static class DesktopSmoke
         await Wait("q('#settingsDialog').open && document.activeElement.id==='shortcutsTitle'");
         await checkUpdates();
         await Wait("!q('#settingsDialog').open && q('#name').textContent==='DSC_8426.JPG' && !q('#rating .lit')");
+        await Eval("hit('#infoButton')");
+        await Wait("q('#showLocation')?.textContent.includes('22.25000° S') && q('#showLocation').textContent.includes('114.10208° W')");
+        await Eval("hit('#showLocation')");
+        await Wait("q('#photoMap').open && !!window.PhotoAtlas && q('.mapPin span')?.textContent==='2' && q('#mapStrip img')?.naturalWidth>0");
+        await Eval("hit('#mapBrowse')");
+        await Wait("!q('#mapBar').hidden && q('#amount').textContent==='2 张' && !q('#gridView').hidden");
+        await Eval("hit('#returnMap')");
+        await Wait("q('#photoMap').open && q('#mapTiles').childElementCount===0 && q('.mapPin img')?.naturalWidth>0");
+        await Eval("hit('#mapClose');hit('#folderList button')");
+        await Wait("q('#mapBar').hidden && q('#amount').textContent==='120 张' && q('#name').textContent==='DSC_8426.JPG'");
+        Console.WriteLine("PASS WebView2 GPS info, offline map cluster, drill-down and return");
         await Eval("key('ArrowRight');key('ArrowRight')");
         await Wait("q('#name').textContent==='DSC_8420.RAF' && q('.tile.selected img').naturalHeight===512");
         await Eval("""

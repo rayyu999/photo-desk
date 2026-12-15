@@ -25,8 +25,26 @@ internal record Stamp(string Identity, long Bytes, long Written)
     public bool Matches(Stamp? old, string? legacy) =>
         SameFile(old, legacy) && old!.Bytes == Bytes && old.Written == Written;
 }
+internal record GeoPoint(double Lat, double Lon)
+{
+    // WIC exposes an unsigned rational as numerator in the low DWORD.
+    internal static GeoPoint? FromExif(string? ns, ulong[]? latitude, string? ew, ulong[]? longitude)
+    {
+        static double Degrees(ulong[]? values)
+        {
+            if (values is not { Length: 3 }) return double.NaN;
+            static double Ratio(ulong r) => (uint)r / (double)(r >> 32);
+            double d = Ratio(values[0]), m = Ratio(values[1]), s = Ratio(values[2]);
+            return m < 60 && s < 60 ? d + m / 60 + s / 3600 : double.NaN;
+        }
+        if (ns is not ("N" or "S") || ew is not ("E" or "W")) return null;
+        double lat = Degrees(latitude), lon = Degrees(longitude);
+        if (!(lat <= 90 && lon <= 180) || lat == 0 && lon == 0) return null;
+        return new(ns == "S" ? -lat : lat, ew == "W" ? -lon : lon);
+    }
+}
 internal record Details(int Width, int Height, int Orientation, string Date, string? Camera, string? Lens, bool FromExif,
-                        PreviewRegion? Preview = null);
+                        PreviewRegion? Preview = null, GeoPoint? Location = null, bool LocationChecked = false);
 internal record Photo(string Id, string Path, Stamp Stamp, Details Info, string Version,
                       int Stars = 0, bool Offline = false,
                       bool Trashed = false, string? TrashRoot = null, string? TrashPath = null,
@@ -61,6 +79,7 @@ internal static class Imaging
             throw new InvalidDataException("无效尺寸或图片过大");
         int orientation = 1;
         string? camera = null, lens = null;
+        GeoPoint? location = null;
         DateTime date = DateTime.FromFileTime(stamp.Written);
         bool fromExif = false;
         try
@@ -68,6 +87,13 @@ internal static class Imaging
             if (frame.Metadata is BitmapMetadata metadata)
             {
                 var ifd = rawExtension == null ? "/app1/ifd" : "/ifd";
+                try
+                {
+                    object? Gps(int tag) => metadata.GetQuery(ifd + "/gps/{ushort=" + tag + "}");
+                    location = GeoPoint.FromExif(CleanMeta(Gps(1) as string), Gps(2) as ulong[],
+                                                 CleanMeta(Gps(3) as string), Gps(4) as ulong[]);
+                }
+                catch (Exception ex) when (ex is NotSupportedException or COMException or ArgumentException or FormatException or InvalidOperationException) { }
                 if (metadata.GetQuery(ifd + "/{ushort=274}") is ushort o && o is >= 1 and <= 8) orientation = o;
                 if (DateTime.TryParse(metadata.DateTaken, CultureInfo.CurrentCulture, DateTimeStyles.None, out var taken))
                 { date = taken; fromExif = true; }
@@ -79,7 +105,7 @@ internal static class Imaging
         catch (Exception ex) when (ex is NotSupportedException or COMException or ArgumentException or FormatException) { }
         if (orientation >= 5) (width, height) = (height, width);
         return new Details(width, height, orientation, date.ToString("yyyy.MM.dd HH:mm:ss", CultureInfo.InvariantCulture),
-                           camera, lens, fromExif);
+                           camera, lens, fromExif, Location: location, LocationChecked: true);
     }
 
     static string? CleanMeta(string? raw)
@@ -245,7 +271,7 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
     internal static Found Read(string path, Photo? old)
     {
         using var file = LocalFile.OpenScanned(path, out var stamp, out var legacy);
-        var info = stamp.Matches(old?.Stamp, legacy) ? old!.Info :
+        var info = old?.Info.LocationChecked == true && stamp.Matches(old.Stamp, legacy) ? old.Info :
             LocalFile.IsRaw(path) ? RawImage.ReadInfo(file, stamp, path) : Imaging.ReadInfo(file, stamp);
         return new(path, stamp, info, legacy);
     }
@@ -350,7 +376,7 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
                     Seen.Add(found.Path);
                     first = Seen.Count == 12;
                     if (!known.TryGetValue(found.Path, out var old) || old.Stamp != found.Stamp ||
-                        old.Offline || old.Path != found.Path) batch.Add(found);
+                        old.Offline || old.Path != found.Path || old.Info != found.Info) batch.Add(found);
                 }
                 else Unsupported++;
 

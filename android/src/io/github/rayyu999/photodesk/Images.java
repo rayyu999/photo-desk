@@ -169,6 +169,7 @@ final class Images {
         json.put("fromExif", fromExif);
         json.put("camera", camera == null ? JSONObject.NULL : camera);
         json.put("lens", lens == null ? JSONObject.NULL : lens);
+        json.put("location", exif.location == null ? JSONObject.NULL : exif.location);
         return json;
     }
 
@@ -497,6 +498,7 @@ final class Images {
         Date taken;
         String camera;
         String lens;
+        JSONObject location;
         int pixelWidth;
         int pixelHeight;
     }
@@ -525,37 +527,32 @@ final class Images {
             // The platform reader does not expose LensModel on every release;
             // unknown names simply return null.
             result.lens = combineLens(clean(exif.getAttribute("LensMake")), clean(exif.getAttribute("LensModel")));
+            float[] point = new float[2];
+            if (exif.getLatLong(point) && Math.abs(point[0]) <= 90 && Math.abs(point[1]) <= 180 &&
+                    (point[0] != 0 || point[1] != 0) &&
+                    ("N".equals(exif.getAttribute("GPSLatitudeRef")) || "S".equals(exif.getAttribute("GPSLatitudeRef"))) &&
+                    ("E".equals(exif.getAttribute("GPSLongitudeRef")) || "W".equals(exif.getAttribute("GPSLongitudeRef"))))
+                result.location = Library.json("lat",point[0],"lon",point[1]);
         } catch (Exception ignored) {
             // Metadata is optional; the file time still supplies a date.
         }
         return result;
     }
 
-    static JSONObject readGear(ContentResolver resolver, Uri uri, String name) {
-        String camera = null, lens = null;
+    static JSONObject readGear(ContentResolver resolver, Uri uri, String name) throws IOException {
         ImageSource src = ImageSource.fromUri(resolver, uri);
-        try {
-            if ("raf".equals(extension(name))) {
-                RawEmbedded embedded = findRafEmbedded(src);
-                if (embedded != null) {
-                    camera = clean(embedded.camera);
-                    byte[] head = readAt(src, embedded.offset, embedded.length, 262144);
-                    Exif exif = exifOfBytes(head);
-                    if (exif.camera != null) camera = exif.camera;
-                    lens = exif.lens;
-                }
-            } else {
-                Exif exif = exifOfStream(src);
-                camera = exif.camera;
-                lens = exif.lens;
-            }
-        } catch (Exception ignored) { }
-        JSONObject out = new JSONObject();
-        try {
-            out.put("camera", camera == null ? JSONObject.NULL : camera);
-            out.put("lens", lens == null ? JSONObject.NULL : lens);
-        } catch (Exception ignored) { }
-        return out;
+        Exif exif;
+        if ("raf".equals(extension(name))) {
+            RawEmbedded embedded = findRafEmbedded(src);
+            if (embedded == null) return new JSONObject();
+            exif = exifOfBytes(readAt(src, embedded.offset, embedded.length, 262144));
+            if (exif.camera == null) exif.camera = clean(embedded.camera);
+        } else {
+            // Propagate failures opening an unredacted URI so the caller can retry
+            // the normal URI for camera/lens metadata.
+            try (InputStream in = src.open()) { exif = readExif(in); }
+        }
+        return Library.json("camera",exif.camera,"lens",exif.lens,"location",exif.location);
     }
 
     private static String combineLens(String make, String model) {
