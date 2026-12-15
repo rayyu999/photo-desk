@@ -632,6 +632,36 @@ const assert=require('node:assert/strict');
     assert.ok((await p.locator('#toast').innerText()).includes('已在 Adobe Lightroom 中打开 2 张'));
     console.log('PASS Android external editor entry, single-only guard, NAS staging cancel, launch and compact landscape');
 
+    // Camera & lens classification + real-style icons on Android touch drawer & info panel
+    await p.setViewportSize({width:360,height:720});
+    await p.evaluate(()=>publish('none',[
+      {...samples[0],info:{...samples[0].info,camera:'FUJIFILM X100VI',lens:'Fujinon 23mm F2'}},
+      {...samples[1],info:{...samples[1].info,camera:'ILCE-7M4',lens:'FE 70-200mm F2.8 GM OSS II'}},
+      {...samples[2],info:{...samples[2].info,camera:'iPhone 16 Pro',lens:'iPhone 16 Pro back triple camera 6.765mm f/1.78'}}
+    ],[{root:'smb://s1/photo',path:'\\\\书房群晖\\photo',recursive:true,kind:'smb'}]));
+    await p.waitForFunction(()=>document.querySelectorAll('#tiles .tile').length===3);
+    assert.equal(await p.locator('#cameras').evaluate(el=>el.open),false);
+    await tap('#menu');
+    const sumBox=await p.locator('#cameras summary').boundingBox();
+    assert.ok(sumBox.height>=44,'Android gear summary >= 44px');
+    await tap('#cameras summary');
+    await tap('#lenses summary');
+    const rowBox=await p.locator('#cameraList .gear').first().boundingBox();
+    assert.ok(rowBox.height>=44,'Android gear row >= 44px');
+    await tap('#cameraList [data-key="FUJIFILM X100VI"]');
+    await p.waitForFunction(()=>document.querySelectorAll('#tiles .tile').length===1);
+    assert.equal(await p.locator('#title').innerText(),'X100VI');
+    assert.ok(await visible('#scope [data-clear-gear="camera"]'));
+    await tap('#scope [data-clear-gear="camera"]');
+    await p.waitForFunction(()=>document.querySelectorAll('#tiles .tile').length===3);
+    // Tap infoPanel gearCard -> closes overlay panel on touch and filters
+    await tap('#infoButton');
+    await p.locator('#infoPanel .gearCard[data-gear="lens"]').waitFor();
+    await tap('#infoPanel .gearCard[data-gear="lens"]');
+    await p.waitForFunction(()=>document.getElementById('infoPanel').hidden && document.querySelectorAll('#tiles .tile').length===1);
+    await tap('#scope [data-clear-gear="lens"]');
+    console.log('PASS Android camera & lens classification, real-style icons, 44px drawer targets and infoPanel gearCard filter');
+
     assert.deepEqual(errors,[]);
     console.log('PASS Android touch, bridge, swipe, selection, filters, recycle cancellation, settings and frame queue');
   }finally{await browser.close()}

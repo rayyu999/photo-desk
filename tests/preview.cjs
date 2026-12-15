@@ -415,10 +415,37 @@ try{
    assert.equal(await txt('#appVersion'),'离线设计稿');
    assert.equal(await p.locator('#checkUpdate').isVisible(),false);
    assert.ok(await p.locator('#settingsDialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
-   await key('Delete');await key('Escape');
-   assert.equal(await count('.tile'),24);
-   assert.equal(await p.locator('#settingsDialog').isVisible(),false);
- }
- assert.deepEqual(err,[]);console.log('PASS settings, monochrome controls, offline, filter, advance, undo, scoring, import, recycle bin, square frame, responsive');
+    await key('Delete');await key('Escape');
+    assert.equal(await count('.tile'),24);
+    assert.equal(await p.locator('#settingsDialog').isVisible(),false);
+  }
+  // Camera & lens classification + real-style SVG icons
+  await p.setViewportSize({width:1280,height:860});
+  assert.equal(await p.locator('#cameras').evaluate(el=>el.open),false,'设备分组默认折叠');
+  assert.equal(await p.locator('#lenses').evaluate(el=>el.open),false,'镜头分组默认折叠');
+  await click('#cameras summary');
+  await click('#lenses summary');
+  const camSymbols=await p.locator('#cameraList .gear use').evaluateAll(list=>list.map(u=>u.getAttribute('href')));
+  assert.ok(new Set(camSymbols).size>=5,'不同机型生成不同真实样式机身图标');
+  assert.ok(camSymbols.includes('#cam-rf-fixed')&&camSymbols.includes('#cam-mirrorless')&&camSymbols.includes('#phone-pro-triple'));
+  await click('#cameraList [data-key="SONY ILCE-7M4"]');
+  assert.equal(await txt('#title'),'α7 IV');
+  assert.equal(await count('#lensList .gear'),2,'选中相机后镜头列表交叉收窄');
+  assert.equal(await count('.tile'),6);
+  await click('#lensList .gear:first-child');
+  assert.equal(await count('.tile'),3);
+  await click('[data-view="d0"]');
+  assert.equal(await count('#scope .chip'),2,'切文件夹保留设备与镜头筛选');
+  await click('#scope [data-clear-gear="lens"]');
+  assert.equal(await count('#scope .chip'),1);
+  await click('#scope [data-clear-gear="camera"]');
+  assert.equal(await p.locator('#scope').isVisible(),false);
+  await click('[data-view="all"]');
+  await click('#infoButton');
+  assert.equal(await count('#infoPanel .gearCard'),2);
+  await click('#infoPanel .gearCard[data-gear="camera"]');
+  assert.ok(await count('.tile')<24);
+  await click('#infoButton');
+  assert.deepEqual(err,[]);console.log('PASS settings, monochrome controls, offline, filter, advance, undo, scoring, import, recycle bin, square frame, gear icons, responsive');
 }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -243,7 +243,7 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
   $('touchAll').onclick=selectAll;
   $('ratingFilter').addEventListener('change',()=>{picking=false},true);
   $('sidebarPanel').addEventListener('click',e=>{
-    if(e.target.closest('[data-view]'))picking=false;
+    if(e.target.closest('[data-view],[data-gear]'))picking=false;
   },true);
 
   const tiles=$('tiles');

@@ -9,7 +9,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.MediaStore.Images.Media;
-import java.io.IOException;
+import java.io.*;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -22,12 +22,85 @@ import static io.github.rayyu999.photodesk.Library.*;
 final class SystemAlbum {
     private final Context context;
     private volatile Map<String,JSONObject> rows = new ConcurrentHashMap<>();
+    private final Map<String,JSONObject> gearCache = new ConcurrentHashMap<>();
+    private final File gearCacheFile;
     private String access = "none";
     private static final String[] BASIC = {Media._ID, Media.DISPLAY_NAME, Media.SIZE,
         Media.DATE_MODIFIED, Media.DATE_TAKEN, Media.WIDTH, Media.HEIGHT, Media.ORIENTATION};
     private static final String STORAGE = "com.android.externalstorage.documents";
 
-    SystemAlbum(Context context) { this.context = context; }
+    SystemAlbum(Context context) {
+        this.context = context;
+        this.gearCacheFile = new File(context.getCacheDir(), "album-exif.json");
+        loadGearCache();
+    }
+
+    private void loadGearCache() {
+        if (!gearCacheFile.isFile() || gearCacheFile.length() > 8 * 1024 * 1024) return;
+        try (FileInputStream in = new FileInputStream(gearCacheFile)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+            JSONObject root = new JSONObject(out.toString("UTF-8"));
+            Iterator<String> keys = root.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                JSONObject v = root.optJSONObject(k);
+                if (v != null) gearCache.put(k, v);
+            }
+        } catch (Exception ignored) { }
+    }
+
+    void saveGearCache() {
+        try {
+            JSONObject root = new JSONObject();
+            for (String id : rows.keySet()) {
+                JSONObject v = gearCache.get(id);
+                if (v != null) root.put(id, v);
+            }
+            File tmp = new File(gearCacheFile.getParentFile(), "album-exif.json.tmp");
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(root.toString().getBytes("UTF-8"));
+            }
+            if (!tmp.renameTo(gearCacheFile)) {
+                gearCacheFile.delete();
+                if (!tmp.renameTo(gearCacheFile)) tmp.delete();
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private boolean gearValid(JSONObject cached, long bytes, long modified) {
+        return cached != null && cached.optLong("bytes") == bytes && cached.optLong("modified") == modified;
+    }
+
+    List<JSONObject> pendingGear() {
+        List<JSONObject> out = new ArrayList<>();
+        for (JSONObject row : rows.values()) {
+            String id = row.optString("id");
+            if (!gearValid(gearCache.get(id), row.optLong("bytes"), row.optLong("modified"))) {
+                out.add(row);
+            }
+        }
+        return out;
+    }
+
+    JSONObject applyGear(String id, long bytes, long modified, JSONObject gear) {
+        try {
+            JSONObject entry = json("bytes", bytes, "modified", modified,
+                "camera", gear.isNull("camera") ? JSONObject.NULL : gear.opt("camera"),
+                "lens", gear.isNull("lens") ? JSONObject.NULL : gear.opt("lens"));
+            gearCache.put(id, entry);
+            JSONObject row = rows.get(id);
+            if (row == null || row.optLong("bytes") != bytes || row.optLong("modified") != modified) return null;
+            JSONObject updated = copy(row);
+            JSONObject info = updated.getJSONObject("info");
+            info.put("camera", entry.opt("camera"));
+            info.put("lens", entry.opt("lens"));
+            rows.put(id, updated);
+            return updated;
+        } catch (Exception ignored) { return null; }
+    }
 
     static String[] permissions() {
         if (Build.VERSION.SDK_INT >= 34) return new String[]{Manifest.permission.READ_MEDIA_IMAGES,
@@ -139,6 +212,11 @@ final class SystemAlbum {
                 boolean swap = c.getInt(7)==90 || c.getInt(7)==270;
                 JSONObject info = json("width",c.getInt(swap?6:5),"height",c.getInt(swap?5:6),
                     "date",taken>0 || modified>0 ? date.format(new Date(taken>0?taken:modified)) : "—","fromExif",taken>0);
+                JSONObject cachedGear = gearCache.get(id);
+                if (gearValid(cachedGear, c.getLong(2), modified)) {
+                    info.put("camera", cachedGear.opt("camera"));
+                    info.put("lens", cachedGear.opt("lens"));
+                }
                 JSONObject row = json("id",id,"uri",uri.toString(),"file",name,"mediaOnly",true,
                     "path",dir+"\\"+name,"directory",dir,"bytes",c.getLong(2),"modified",modified,"info",info);
                 JSONObject prior = saved.get(id);

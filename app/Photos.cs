@@ -71,14 +71,35 @@ internal static class Imaging
                 if (metadata.GetQuery(ifd + "/{ushort=274}") is ushort o && o is >= 1 and <= 8) orientation = o;
                 if (DateTime.TryParse(metadata.DateTaken, CultureInfo.CurrentCulture, DateTimeStyles.None, out var taken))
                 { date = taken; fromExif = true; }
-                camera = metadata.CameraModel?.Trim();
-                lens = metadata.GetQuery(ifd + "/exif/{ushort=42036}") as string;
+                camera = CleanMeta(metadata.CameraModel);
+                lens = CombineLens(CleanMeta(metadata.GetQuery(ifd + "/exif/{ushort=42035}") as string),
+                                   CleanMeta(metadata.GetQuery(ifd + "/exif/{ushort=42036}") as string));
             }
         }
         catch (Exception ex) when (ex is NotSupportedException or COMException or ArgumentException or FormatException) { }
         if (orientation >= 5) (width, height) = (height, width);
         return new Details(width, height, orientation, date.ToString("yyyy.MM.dd HH:mm:ss", CultureInfo.InvariantCulture),
                            camera, lens, fromExif);
+    }
+
+    static string? CleanMeta(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var text = raw.Replace('\0', ' ').Trim();
+        while (text.Contains("  ", StringComparison.Ordinal)) text = text.Replace("  ", " ", StringComparison.Ordinal);
+        if (text.Length == 0 || text.Trim('-').Length == 0 ||
+            text.Equals("unknown", StringComparison.OrdinalIgnoreCase) ||
+            text.Equals("n/a", StringComparison.OrdinalIgnoreCase)) return null;
+        return text;
+    }
+
+    static string? CombineLens(string? make, string? model)
+    {
+        if (model == null) return null;
+        if (make == null || model.Contains(make, StringComparison.OrdinalIgnoreCase)) return model;
+        foreach (var prefix in new[] { "FE ", "E ", "XF", "XC", "GF", "RF", "EF", "NIKKOR", "LUMIX", "LEICA", "iPhone", "Pixel", "ZEISS", "SIGMA", "TAMRON", "VILTROX" })
+            if (model.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return model;
+        return make + " " + model;
     }
 
     internal static BitmapSource Load(Photo photo, int edge, bool fit = false)

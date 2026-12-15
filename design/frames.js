@@ -93,7 +93,7 @@ function setupFrames({library,source,send,getCurrent}) {
   $('nav').addEventListener('click',e=>{
     if(page.hidden)return;
     const button=e.target.closest('button');
-    if(!button)return;
+    if(!button||button.dataset.more)return;
     leave();
     if(button.classList.contains('active')&&!e.target.closest('.manage'))e.stopImmediatePropagation();
   },true);

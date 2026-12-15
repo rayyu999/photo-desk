@@ -8,7 +8,8 @@ import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import java.io.*;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.json.*;
 
 import static io.github.rayyu999.photodesk.Documents.*;
@@ -29,6 +30,8 @@ final class Library {
     private final Bin bin;
     private final File cache;
     private SQLiteDatabase db;
+    private final ExecutorService exifExec = Executors.newSingleThreadExecutor();
+    private final AtomicInteger exifGen = new AtomicInteger();
     volatile boolean stopScan, stopFrames, stopEditor;
 
     static JSONObject json(Object... fields) {
@@ -78,6 +81,8 @@ final class Library {
         bin.recover();
     }
     void close() {
+        exifGen.incrementAndGet();
+        exifExec.shutdownNow();
         smb.closeAll();
         if (db != null) db.close();
     }
@@ -192,7 +197,39 @@ final class Library {
         try {
             album.reload(photos);
             publish();
+            enrichAlbumGear();
         } catch (Exception e) { host.post("error",reason(e)); }
+    }
+
+    private void enrichAlbumGear() {
+        final int gen = exifGen.incrementAndGet();
+        final List<JSONObject> pending = album.pendingGear();
+        if (pending.isEmpty()) return;
+        exifExec.execute(() -> {
+            JSONArray batch = new JSONArray();
+            boolean dirty = false;
+            for (JSONObject row : pending) {
+                if (exifGen.get() != gen) break;
+                try {
+                    String id = row.getString("id");
+                    if (manual(photos.get(id))) continue;
+                    JSONObject gear = Images.readGear(docs.resolver, Uri.parse(row.getString("uri")), row.getString("file"));
+                    JSONObject updated = album.applyGear(id, row.optLong("bytes"), row.optLong("modified"), gear);
+                    dirty = true;
+                    if (updated != null && (!gear.isNull("camera") || !gear.isNull("lens"))) {
+                        batch.put(present(updated));
+                        if (batch.length() >= 24) {
+                            host.post("batch", json("photos", batch));
+                            batch = new JSONArray();
+                        }
+                    }
+                } catch (Exception ignored) { }
+            }
+            if (batch.length() > 0 && exifGen.get() == gen) {
+                host.post("batch", json("photos", batch));
+            }
+            if (dirty) album.saveGearCache();
+        });
     }
 
     void receive(String action, JSONObject m) {
@@ -228,6 +265,7 @@ final class Library {
                 case "refresh":
                     album.reload(photos);
                     if (folders.isEmpty()) publish(); else scan(null,false);
+                    enrichAlbumGear();
                     break;
                 case "refreshAlbum": refreshAlbum(); break;
                 case "frameInfo": {

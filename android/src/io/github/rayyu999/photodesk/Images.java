@@ -524,11 +524,48 @@ final class Images {
             result.taken = parseExifDate(text);
             // The platform reader does not expose LensModel on every release;
             // unknown names simply return null.
-            result.lens = clean(exif.getAttribute("LensModel"));
+            result.lens = combineLens(clean(exif.getAttribute("LensMake")), clean(exif.getAttribute("LensModel")));
         } catch (Exception ignored) {
             // Metadata is optional; the file time still supplies a date.
         }
         return result;
+    }
+
+    static JSONObject readGear(ContentResolver resolver, Uri uri, String name) {
+        String camera = null, lens = null;
+        ImageSource src = ImageSource.fromUri(resolver, uri);
+        try {
+            if ("raf".equals(extension(name))) {
+                RawEmbedded embedded = findRafEmbedded(src);
+                if (embedded != null) {
+                    camera = clean(embedded.camera);
+                    byte[] head = readAt(src, embedded.offset, embedded.length, 262144);
+                    Exif exif = exifOfBytes(head);
+                    if (exif.camera != null) camera = exif.camera;
+                    lens = exif.lens;
+                }
+            } else {
+                Exif exif = exifOfStream(src);
+                camera = exif.camera;
+                lens = exif.lens;
+            }
+        } catch (Exception ignored) { }
+        JSONObject out = new JSONObject();
+        try {
+            out.put("camera", camera == null ? JSONObject.NULL : camera);
+            out.put("lens", lens == null ? JSONObject.NULL : lens);
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    private static String combineLens(String make, String model) {
+        if (model == null) return null;
+        if (make == null || model.toLowerCase(Locale.US).contains(make.toLowerCase(Locale.US))) return model;
+        String upper = model.toUpperCase(Locale.US);
+        for (String prefix : new String[]{"FE ", "E ", "XF", "XC", "GF", "RF", "EF", "NIKKOR", "LUMIX", "LEICA", "IPHONE", "PIXEL", "ZEISS", "SIGMA", "TAMRON", "VILTROX"}) {
+            if (upper.startsWith(prefix)) return model;
+        }
+        return make + " " + model;
     }
 
     private static Exif exifOfStream(ImageSource src) {
@@ -587,8 +624,10 @@ final class Images {
 
     private static String clean(String value) {
         if (value == null) return null;
-        String text = value.trim();
-        return text.isEmpty() ? null : text;
+        String text = value.replace('\0', ' ').trim().replaceAll("\\s{2,}", " ");
+        if (text.isEmpty() || text.replace("-", "").isEmpty()
+                || "unknown".equalsIgnoreCase(text) || "n/a".equalsIgnoreCase(text)) return null;
+        return text;
     }
 
     // ---- Fujifilm RAF -----------------------------------------------------

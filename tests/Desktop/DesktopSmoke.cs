@@ -451,6 +451,12 @@ internal static class DesktopSmoke
                    "q('#infoPanel').textContent.includes('内嵌预览') && q('#infoPanel').textContent.includes('X-T5')");
         await Eval("hit('#infoButton');key('Escape');key('ArrowLeft');key('ArrowLeft')");
         await Wait("q('#name').textContent==='DSC_8426.JPG' && !q('#gridView').hidden");
+        // Camera & lens classification: synthetic RAF exposes X-T5 with retro SLR icon.
+        await Eval("hit('#cameras summary');hit('#cameraList [data-key=\"X-T5\"]')");
+        await Wait("q('#title').textContent==='山野 & 海岸线' && q('#amount').textContent==='1 张' && q('#name').textContent==='DSC_8420.RAF' && q('#scope [data-kind=camera] use')?.getAttribute('href')==='#cam-retro-slr'");
+        await Eval("hit('#scope [data-clear-gear=camera]');hit('#cameras summary')");
+        await Wait("q('#amount').textContent==='120 张' && q('#scope').hidden && q('#name').textContent==='DSC_8426.JPG'");
+        Console.WriteLine("PASS WebView2 camera classification and real-style gear icon filter");
         await Eval("""
             window.selectRating=value=>{
               const select=q('#ratingFilter');select.value=value;
