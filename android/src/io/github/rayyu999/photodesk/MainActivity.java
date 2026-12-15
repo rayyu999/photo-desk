@@ -101,7 +101,7 @@ public final class MainActivity extends Activity {
                     if (file.matches("[a-z-]+\\.(html|js|css)")) {
                         String type = file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html";
                         return new WebResourceResponse(type, "UTF-8", 200, "OK",
-                            Collections.singletonMap("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; frame-src 'none'"),
+                            Collections.singletonMap("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-src 'none'"),
                             getAssets().open(file));
                     }
                 } else if (parts.size() == 3 && ("thumb".equals(parts.get(0)) || "large".equals(parts.get(0)))) {

@@ -364,11 +364,13 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none}
 }
 /* 设备与镜头分类（触屏适配） */
 nav summary{min-height:44px}
-#cameraList button,#lensList button{min-height:44px}
-nav button.gear .ico{width:22px;height:22px;stroke-width:1.3}
-nav button.gear .ico.dense{stroke-width:1.2}
+#cameraList button,#lensList button{min-height:50px}
+nav button.gear .gearImg{width:38px;height:28px}
 nav button.gear:active{background:var(--nav-hover)}
-#scope .chip{height:34px;border-radius:17px}
-#scope .chip .clear{width:30px;height:30px;border-radius:15px}
+#scope{flex:none}
+#scope .chip{height:32px;border-radius:16px;padding:0 2px 0 6px}
+#scope .chip .gearImg{width:22px;height:17px}
+#scope .chip .clear{width:26px;height:26px;border-radius:13px}
 .gearList .more{min-height:44px}
-.gearCard{min-height:56px}
+.gearCard{min-height:64px}
+.gearCard .gearImg{width:58px;height:46px}

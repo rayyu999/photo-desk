@@ -419,15 +419,20 @@ try{
     assert.equal(await count('.tile'),24);
     assert.equal(await p.locator('#settingsDialog').isVisible(),false);
   }
-  // Camera & lens classification + real-style SVG icons
+  // Camera & lens classification + real-style studio hardware icons
   await p.setViewportSize({width:1280,height:860});
   assert.equal(await p.locator('#cameras').evaluate(el=>el.open),false,'设备分组默认折叠');
   assert.equal(await p.locator('#lenses').evaluate(el=>el.open),false,'镜头分组默认折叠');
   await click('#cameras summary');
   await click('#lenses summary');
-  const camSymbols=await p.locator('#cameraList .gear use').evaluateAll(list=>list.map(u=>u.getAttribute('href')));
+  const camIcons=await p.locator('#cameraList .gear .gearImg').evaluateAll(list=>list.map(el=>({
+    sym:el.dataset.symbol,
+    ok:el.tagName==='IMG'?el.complete&&el.naturalWidth>0:true
+  })));
+  assert.ok(camIcons.every(i=>i.ok),'机身微缩产品图全部加载成功');
+  const camSymbols=camIcons.map(i=>i.sym);
   assert.ok(new Set(camSymbols).size>=5,'不同机型生成不同真实样式机身图标');
-  assert.ok(camSymbols.includes('#cam-rf-fixed')&&camSymbols.includes('#cam-mirrorless')&&camSymbols.includes('#phone-pro-triple'));
+  assert.ok(camSymbols.includes('cam-rf-fixed')&&camSymbols.includes('cam-mirrorless')&&camSymbols.includes('phone-pro-triple'));
   await click('#cameraList [data-key="SONY ILCE-7M4"]');
   assert.equal(await txt('#title'),'α7 IV');
   assert.equal(await count('#lensList .gear'),2,'选中相机后镜头列表交叉收窄');

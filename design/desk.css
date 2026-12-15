@@ -618,27 +618,27 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
 .editorBody[inert]{opacity:.5}
 .editorFoot{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 22px 18px;border-top:1px solid var(--hair);background:var(--surface)}
 .editorFoot button{min-height:38px;padding:0 12px;font-size:13px}
-/* 设备与镜头分类 + 真实样式细线图标 */
+/* 设备与镜头分类 + 真实样式微缩产品图 */
 #cameras,#lenses{margin-top:4px}
-nav button.gear .ico{width:20px;height:20px;stroke-width:1.3}
-nav button.gear .ico.dense{stroke-width:1.2}
+nav button.gear{min-height:44px;padding-left:8px;gap:9px}
+.gearImg{display:block;flex:none;object-fit:contain;user-select:none;-webkit-user-drag:none}
+nav button.gear .gearImg{width:34px;height:26px}
 nav button.gear.unknown{color:var(--nav-dim)}
 nav button.gear span{font-variant-numeric:tabular-nums}
 .gearList .more{min-height:36px;font-size:13px;color:var(--nav-dim);justify-content:flex-start}
-#scope{display:inline-flex;align-items:center;gap:6px;flex:none}
+#scope{display:inline-flex;align-items:center;gap:5px;flex:0 1 auto;min-width:0}
 #scope[hidden]{display:none}
-#scope .chip{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 3px 0 9px;border-radius:14px;background:#ededed;font-size:13px;font-weight:500;color:var(--sub);max-width:190px}
-#scope .chip .ico{width:18px;height:18px;stroke-width:1.3;flex:none}
-#scope .chip .ico.dense{stroke-width:1.2}
+#scope .chip{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 3px 0 6px;border-radius:14px;background:#ededed;font-size:13px;font-weight:500;color:var(--sub);max-width:176px;min-width:0}
+#scope .chip .gearImg{width:22px;height:17px}
 #scope .chip b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #scope .chip .clear{width:22px;height:22px;border-radius:11px;flex:none;color:var(--faint)}
 #scope .chip .clear .ico{width:13px;height:13px;stroke-width:1.7}
-@media(max-width:440px){#scope .chip b{display:none}#scope .chip{padding:0 2px 0 7px}}
+@media(max-width:440px){#scope .chip b{display:none}#scope .chip{padding:0 2px 0 6px}}
 .gearCards{display:grid;gap:8px;margin:8px 0 12px}
-.gearCard{display:grid;grid-template-columns:36px minmax(0,1fr);column-gap:10px;align-items:center;width:100%;min-height:52px;padding:6px 8px;border:1px solid var(--line);border-radius:var(--r);text-align:left;white-space:normal;background:var(--surface)}
-.gearCard .ico{width:32px;height:32px;stroke-width:1.25;color:var(--sub);justify-self:center}
-.gearCard .ico.dense{stroke-width:1.2}
+.gearCard{display:grid;grid-template-columns:58px minmax(0,1fr);column-gap:10px;align-items:center;width:100%;min-height:60px;padding:6px 10px 6px 7px;border:1px solid var(--line);border-radius:var(--r);text-align:left;white-space:normal;background:var(--surface)}
+.gearCard .gearImg{width:56px;height:44px;padding:2px;border-radius:8px;background:#f4f4f4;justify-self:center}
 .gearCard b{display:block;font-size:14px;font-weight:600;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gearCard small{display:block;font-size:12px;line-height:1.4;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gearCard[aria-pressed=true]{background:var(--active-bg);border-color:var(--border)}
-.gearCard:disabled{opacity:.6;cursor:default}
+.gearCard[aria-pressed=true] .gearImg{background:#fff}
+.gearCard:disabled{opacity:.65;cursor:default}
