@@ -632,7 +632,7 @@ const assert=require('node:assert/strict');
     assert.ok((await p.locator('#toast').innerText()).includes('已在 Adobe Lightroom 中打开 2 张'));
     console.log('PASS Android external editor entry, single-only guard, NAS staging cancel, launch and compact landscape');
 
-    // Camera & lens classification + real-style icons on Android touch drawer & info panel
+    // Gear tab in sidebar + top visual dropdown filter bar on Android touch & info panel
     await p.setViewportSize({width:360,height:720});
     await p.evaluate(()=>publish('none',[
       {...samples[0],info:{...samples[0].info,camera:'FUJIFILM X100VI',lens:'Fujinon 23mm F2'}},
@@ -640,27 +640,29 @@ const assert=require('node:assert/strict');
       {...samples[2],info:{...samples[2].info,camera:'iPhone 16 Pro',lens:'iPhone 16 Pro back triple camera 6.765mm f/1.78'}}
     ],[{root:'smb://s1/photo',path:'\\\\书房群晖\\photo',recursive:true,kind:'smb'}]));
     await p.waitForFunction(()=>document.querySelectorAll('#tiles .tile').length===3);
-    assert.equal(await p.locator('#cameras').evaluate(el=>el.open),false);
+    assert.equal(await p.locator('#gearBar').isVisible(),false);
     await tap('#menu');
-    const sumBox=await p.locator('#cameras summary').boundingBox();
-    assert.ok(sumBox.height>=44,'Android gear summary >= 44px');
-    await tap('#cameras summary');
-    await tap('#lenses summary');
-    const rowBox=await p.locator('#cameraList .gear').first().boundingBox();
-    assert.ok(rowBox.height>=44,'Android gear row >= 44px');
-    await tap('#cameraList [data-key="FUJIFILM X100VI"]');
+    const gearTabBox=await p.locator('#collection [data-view="gear"]').boundingBox();
+    assert.ok(gearTabBox.height>=44,'Android gear tab >= 44px');
+    await tap('#collection [data-view="gear"]');
+    await p.waitForFunction(()=>!document.getElementById('gearBar').hidden);
+    const pickBox=await p.locator('#cameraPick').boundingBox();
+    assert.ok(pickBox.height>=44,'Android gear dropdown trigger >= 44px');
+    await tap('#cameraPick');
+    const optBox=await p.locator('#gearMenu [data-key="FUJIFILM X100VI"]').boundingBox();
+    assert.ok(optBox.height>=44,'Android gear dropdown option >= 44px');
+    await tap('#gearMenu [data-key="FUJIFILM X100VI"]');
     await p.waitForFunction(()=>document.querySelectorAll('#tiles .tile').length===1);
-    assert.equal(await p.locator('#title').innerText(),'X100VI');
-    assert.ok(await visible('#scope [data-clear-gear="camera"]'));
-    await tap('#scope [data-clear-gear="camera"]');
+    assert.ok((await p.locator('#cameraPick').innerText()).includes('X100VI'));
+    await tap('#clearGearBar');
     await p.waitForFunction(()=>document.querySelectorAll('#tiles .tile').length===3);
-    // Tap infoPanel gearCard -> closes overlay panel on touch and filters
+    // Tap infoPanel gearCard -> switches to gear tab, closes overlay panel on touch and filters
     await tap('#infoButton');
     await p.locator('#infoPanel .gearCard[data-gear="lens"]').waitFor();
     await tap('#infoPanel .gearCard[data-gear="lens"]');
-    await p.waitForFunction(()=>document.getElementById('infoPanel').hidden && document.querySelectorAll('#tiles .tile').length===1);
-    await tap('#scope [data-clear-gear="lens"]');
-    console.log('PASS Android camera & lens classification, real-style icons, 44px drawer targets and infoPanel gearCard filter');
+    await p.waitForFunction(()=>document.getElementById('infoPanel').hidden && !document.getElementById('gearBar').hidden && document.querySelectorAll('#tiles .tile').length===1);
+    await tap('#clearGearBar');
+    console.log('PASS Android gear tab, top visual dropdowns, 44px touch targets and infoPanel gearCard jump');
 
     assert.deepEqual(errors,[]);
     console.log('PASS Android touch, bridge, swipe, selection, filters, recycle cancellation, settings and frame queue');

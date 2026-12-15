@@ -34,6 +34,7 @@
 <symbol id="server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5v.2M7 16.5v.2M11 7.5h6M11 16.5h6"/></symbol>
 <symbol id="edit" viewBox="0 0 24 24"><path d="M4.5 19.5h4L19 9a2.12 2.12 0 0 0-3-3L5.5 16.5zM14.5 7.5l3 3"/></symbol>
 <symbol id="externalEdit" viewBox="0 0 24 24"><path d="M12.5 4.5H6.5A2.5 2.5 0 0 0 4 7v11a2.5 2.5 0 0 0 2.5 2.5h11A2.5 2.5 0 0 0 20 18v-6"/><path d="M13.5 10.5 20.5 3.5M15 3.5h5.5V9"/></symbol>
+<symbol id="gearTab" viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.6-2h3.8l1.6 2h2A2.5 2.5 0 0 1 20 8.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5Z"/><circle cx="12" cy="12.5" r="3.4"/></symbol>
 <!-- 未记录设备/镜头占位（Filmer 风格浅灰圆形镜头轮廓） -->
 <linearGradient id="g-unknown" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#e8e8e8"/><stop offset="100%" stop-color="#d4d4d4"/></linearGradient>
 <symbol id="cam-unknown" viewBox="0 0 64 48">
@@ -70,14 +71,6 @@
       <summary>文件夹<svg class="ico"><use href="#down"/></svg></summary>
       <div id="folderList"></div>
     </details>
-    <details id="cameras" hidden>
-      <summary>设备<svg class="ico"><use href="#down"/></svg></summary>
-      <div id="cameraList" class="gearList"></div>
-    </details>
-    <details id="lenses" hidden>
-      <summary>镜头<svg class="ico"><use href="#down"/></svg></summary>
-      <div id="lensList" class="gearList"></div>
-    </details>
   </nav>
   <div class="asidefoot">
     <button id="frameEntry" title="相框导出"><svg class="ico"><use href="#frameIcon"/></svg>相框导出<span id="frameCount"></span></button>
@@ -93,7 +86,7 @@
   <header>
     <div class="heading">
       <button id="menu" class="iconbtn" aria-controls="sidebarPanel" title="展开侧栏" aria-label="展开侧栏"><svg class="ico"><use href="#sidebar"/></svg></button>
-      <h1 id="title">全部照片</h1><span id="amount"></span><span id="left" hidden></span><span id="scope" hidden></span>
+      <h1 id="title">全部照片</h1><span id="amount"></span><span id="left" hidden></span>
     </div>
     <div class="viewTools">
       <div class="views" role="group" aria-label="浏览方式">
@@ -132,6 +125,7 @@
     </div>
     <div id="spread" role="img" aria-label="评分分布"></div>
   </header>
+  <div id="gearBar" hidden role="region" aria-label="按设备与镜头筛选"></div>
   <div id="notice" hidden><svg class="ico" aria-hidden="true"><use href="#info"/></svg><span id="noticeText"></span></div>
   <div id="work">
     <section id="gridView" tabindex="-1" aria-label="照片网格"><div id="tiles"></div></section>

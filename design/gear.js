@@ -259,8 +259,127 @@ window.PhotoGear=(()=>{
     return {cameras:sortList(camMap),lenses:sortList(lensMap)};
   }
 
+  // Visual dropdown filter bar rendered at the top of the "设备与镜头" view.
+  function mountBar(host,handlers){
+    if(!host)return {sync(){},close(){return false},isOpen(){return false}};
+    host.innerHTML=
+      '<div class="gearFilters">'+
+        '<button type="button" id="cameraPick" class="gearPick" data-pick="camera" aria-haspopup="listbox" aria-expanded="false"></button>'+
+        '<button type="button" id="lensPick" class="gearPick" data-pick="lens" aria-haspopup="listbox" aria-expanded="false"></button>'+
+        '<button type="button" id="clearGearBar" class="gearReset" hidden>重置筛选</button>'+
+      '</div>'+
+      '<div id="gearMenu" class="gearMenu" role="listbox" hidden></div>';
+    const camBtn=host.querySelector('#cameraPick');
+    const lensBtn=host.querySelector('#lensPick');
+    const clearBtn=host.querySelector('#clearGearBar');
+    const menu=host.querySelector('#gearMenu');
+    let openKind=null, state={visible:false,total:0,cameras:[],lenses:[],activeCamera:null,activeLens:null};
+    const dropIco='<svg class="ico drop" aria-hidden="true"><use href="#down"/></svg>';
+    const checkIco='<svg class="ico tick" aria-hidden="true"><use href="#check"/></svg>';
+
+    function triggerHtml(kind,items,activeKey){
+      const active=activeKey?items.find(x=>x.key===activeKey):null;
+      const spec=active||(kind==='camera'?cameraSpec(''):lensSpec(''));
+      const art=kind==='camera'?renderCameraSvg(spec):renderLensSvg(spec);
+      const label=active?active.shortName:(kind==='camera'?'全部设备':'全部镜头');
+      const scopeTotal=items.reduce((n,x)=>n+x.count,0);
+      const count=active?active.count:scopeTotal;
+      return art+'<span class="pickText"><b>'+esc(label)+'</b><small>'+formatQty(count)+'</small></span>'+dropIco;
+    }
+
+    function renderMenu(kind){
+      const isCam=kind==='camera';
+      const items=isCam?state.cameras:state.lenses;
+      const activeKey=isCam?state.activeCamera:state.activeLens;
+      const scopeTotal=items.reduce((n,x)=>n+x.count,0);
+      const allSpec=isCam?cameraSpec(''):lensSpec('');
+      const allArt=isCam?renderCameraSvg(allSpec):renderLensSvg(allSpec);
+      const allActive=!activeKey;
+      const head='<button type="button" class="gearOpt'+(allActive?' active':'')+'" role="option" data-key="" aria-selected="'+allActive+'">'+
+        '<span class="optArt">'+allArt+'</span>'+
+        '<span class="optMeta"><b>'+(isCam?'全部设备':'全部镜头')+'</b><small>共 '+items.length+' 项 · '+scopeTotal+' 张</small></span>'+
+        '<span class="optQty">'+formatQty(scopeTotal)+'</span>'+(allActive?checkIco:'')+'</button>';
+      const body=items.map(item=>{
+        const on=activeKey===item.key;
+        const art=isCam?renderCameraSvg(item):renderLensSvg(item);
+        return '<button type="button" class="gearOpt'+(on?' active':'')+(item.unknown?' unknown':'')+'" role="option" data-key="'+esc(item.key)+'" aria-selected="'+on+'" title="'+esc(item.fullName)+'">'+
+          '<span class="optArt">'+art+'</span>'+
+          '<span class="optMeta"><b>'+esc(item.shortName)+'</b><small>'+esc(item.category)+'</small></span>'+
+          '<span class="optQty">'+formatQty(item.count)+'</span>'+(on?checkIco:'')+'</button>';
+      }).join('');
+      menu.innerHTML=head+body;
+      menu.setAttribute('aria-label',isCam?'选择设备':'选择镜头');
+      menu.dataset.kind=kind;
+    }
+
+    function positionMenu(btn){
+      if(window.matchMedia('(max-width:560px)').matches){
+        menu.style.left='';
+        return;
+      }
+      const hostRect=host.getBoundingClientRect();
+      const btnRect=btn.getBoundingClientRect();
+      const menuW=Math.min(340,Math.max(260,hostRect.width-24));
+      const left=Math.max(12,Math.min(btnRect.left-hostRect.left,hostRect.width-menuW-12));
+      menu.style.left=Math.round(left)+'px';
+    }
+
+    function close(){
+      if(!openKind)return false;
+      openKind=null;
+      menu.hidden=true;
+      camBtn.setAttribute('aria-expanded','false');
+      lensBtn.setAttribute('aria-expanded','false');
+      return true;
+    }
+
+    function open(kind){
+      if(openKind===kind){close();return}
+      openKind=kind;
+      camBtn.setAttribute('aria-expanded',String(kind==='camera'));
+      lensBtn.setAttribute('aria-expanded',String(kind==='lens'));
+      renderMenu(kind);
+      menu.hidden=false;
+      positionMenu(kind==='camera'?camBtn:lensBtn);
+      menu.querySelector('.gearOpt.active')?.scrollIntoView({block:'nearest'});
+    }
+
+    function sync(next){
+      state={...state,...next};
+      host.hidden=!state.visible;
+      if(!state.visible){close();return}
+      camBtn.innerHTML=triggerHtml('camera',state.cameras,state.activeCamera);
+      camBtn.classList.toggle('active',!!state.activeCamera);
+      camBtn.title=state.activeCamera?(state.cameras.find(x=>x.key===state.activeCamera)?.fullName||state.activeCamera):'按拍摄设备筛选';
+      lensBtn.innerHTML=triggerHtml('lens',state.lenses,state.activeLens);
+      lensBtn.classList.toggle('active',!!state.activeLens);
+      lensBtn.title=state.activeLens?(state.lenses.find(x=>x.key===state.activeLens)?.fullName||state.activeLens):'按镜头型号筛选';
+      clearBtn.hidden=!state.activeCamera&&!state.activeLens;
+      if(openKind)renderMenu(openKind);
+    }
+
+    camBtn.addEventListener('click',()=>open('camera'));
+    lensBtn.addEventListener('click',()=>open('lens'));
+    clearBtn.addEventListener('click',()=>{close();handlers.onClear?.()});
+    menu.addEventListener('click',e=>{
+      const opt=e.target.closest('.gearOpt');
+      if(!opt)return;
+      const kind=openKind;
+      const key=opt.dataset.key||null;
+      close();
+      handlers.onSelect?.(kind,key);
+    });
+    document.addEventListener('pointerdown',e=>{
+      if(openKind&&!host.contains(e.target))close();
+    });
+    window.addEventListener('resize',()=>{
+      if(openKind)positionMenu(openKind==='camera'?camBtn:lensBtn);
+    });
+    return {sync,close,isOpen:()=>!!openKind};
+  }
+
   return {
     NONE,clean,cameraKey,lensKey,cameraSpec,lensSpec,
-    renderCameraSvg,renderLensSvg,formatQty,summarize,esc
+    renderCameraSvg,renderLensSvg,formatQty,summarize,mountBar,esc
   };
 })();

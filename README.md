@@ -4,7 +4,7 @@ Photo Desk 是一款支持 Windows 和 Android 的本地选片工具。直接浏
 
 **[下载 Windows x64 版](https://github.com/rayyu999/photo-desk/releases/latest)**　·　[直接下载免安装版](https://github.com/rayyu999/photo-desk/releases/latest/download/PhotoDesk.exe)　·　[安装与更新](#安装与更新)　·　[相框导出](#相框导出)　·　[评分筛选与多选](#评分筛选与多选)　·　[RAW 选片](#raw-选片)　·　[构建与验证](#构建与验证)
 
-**[下载 Android v0.11.0 试用版 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.11.0/PhotoDesk-Android.apk)**　·　[安卓安装与使用说明](android/README.md)　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/v0.11.0)
+**[下载 Android v0.12.0 安装包 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.12.0/PhotoDesk-Android.apk)**　·　[安卓安装与使用说明](android/README.md)　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/v0.12.0)
 
 ![Photo Desk 网格视图，左侧按文件夹和评分分类，右侧四列缩略图显示文件名和星级](docs/screenshots/grid.webp)
 
@@ -34,7 +34,7 @@ Photo Desk 是一款支持 Windows 和 Android 的本地选片工具。直接浏
 1. 按 **Ctrl + I**，在 Windows 文件夹对话框里选择本机固定盘、可移动盘或 SMB 共享目录。群晖可从「网络」进入，也可以输入 `\\NAS\photos` 形式的 UNC 路径或选择已映射的网络盘。程序把盘符换算成 UNC 路径去重。请先用资源管理器确认能打开共享，应用沿用 Windows 当前会话的凭据，不保存账号密码。
 2. 默认包含子目录，可取消勾选。支持静态 JPG、JPEG、PNG 和下列相机 RAW，建议每批 2,000 张以内。导入在原位置建立索引，扫描时可以选片、评分或停止扫描。按 **F5** 刷新。目录失联时保留记录和评分，已有预览仍可查看。恢复连接后按 F5 重新核对。
 3. 在网格顶部向右拖动缩略图大小滑杆，照片会逐档放大，最大档每行两张。悬停在滑杆上可查看每行张数。大档位会按需加载可见照片的高清预览，离线时可继续使用已缓存的小图。
-4. 双击或按 **空格** 看大图，用左右方向键换片，也可以点击底部胶片条跳到另一张。按 **1–5** 打星，**0** 清空。打开「评分后前进」，每次打星后就会自动切到下一张。按 **I** 看文件信息，侧栏「设备」与「镜头」分组会根据各机型与焦段/光圈真实样式生成黑白细线图标并支持交叉筛选，也可在照片信息面板点击设备或镜头卡片直接筛选。选好照片（单张或多选）后点顶栏 **去修图** 图标或按 **E**，可直接发送到 Lightroom Classic、Photoshop、醒图、Capture One、美图秀秀等已安装的修图软件，也支持手动添加 `.exe`、调用系统「打开方式」或在资源管理器中定位文件。侧栏的 **设置** 窗口下方会列出当前页面的快捷键。按 **?** 可直接跳到这份列表。
+4. 双击或按 **空格** 看大图，用左右方向键换片，也可以点击底部胶片条跳到另一张。按 **1–5** 打星，**0** 清空。打开「评分后前进」，每次打星后就会自动切到下一张。按 **I** 看文件信息；点击侧栏 **「设备与镜头」** 标签可在顶部通过带真实样式微缩产品图的「全部设备」「全部镜头」下拉框进行交叉筛选（覆盖 38 套相机、复古胶片机、手机与镜头微缩图），也可在照片信息面板点击设备或镜头卡片直接跳转筛选。选好照片（单张或多选）后点顶栏 **去修图** 图标或按 **E**，可直接发送到 Lightroom Classic、Photoshop、醒图、Capture One、美图秀秀等已安装的修图软件，也支持手动添加 `.exe`、调用系统「打开方式」或在资源管理器中定位文件。侧栏的 **设置** 窗口下方会列出当前页面的快捷键。按 **?** 可直接跳到这份列表。
 
 ![大图视图正在查看第 5 张照片，胶片条标出当前照片，底栏已开启评分后前进](docs/screenshots/lightbox.webp)
 

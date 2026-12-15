@@ -591,7 +591,8 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
       else if(open.id==='editorDialog')window.photoDeskEditorBack?.();
       else if(open.id==='frameStatus')$('frameFinish').click();
       else open.close();
-    }else if(!home.hidden)return false;
+    }else if(window.photoDeskGearBack?.())return true;
+    else if(!home.hidden)return false;
     else if(layout.classList.contains('open'))$('veil').click();
     else if(!$('framePage').hidden)$('frameBack').click();
     else if(!$('infoPanel').hidden)$('infoButton').click();

@@ -451,12 +451,16 @@ internal static class DesktopSmoke
                    "q('#infoPanel').textContent.includes('内嵌预览') && q('#infoPanel').textContent.includes('X-T5')");
         await Eval("hit('#infoButton');key('Escape');key('ArrowLeft');key('ArrowLeft')");
         await Wait("q('#name').textContent==='DSC_8426.JPG' && !q('#gridView').hidden");
-        // Camera & lens classification: synthetic RAF exposes X-T5 with retro SLR icon.
-        await Eval("hit('#cameras summary');hit('#cameraList [data-key=\"X-T5\"]')");
-        await Wait("q('#title').textContent==='山野 & 海岸线' && q('#amount').textContent==='1 张' && q('#name').textContent==='DSC_8420.RAF' && q('#scope [data-kind=camera] .gearImg')?.dataset.symbol==='cam-retro-slr' && q('#scope [data-kind=camera] img.gearImg')?.naturalWidth>0");
-        await Eval("hit('#scope [data-clear-gear=camera]');hit('#cameras summary')");
-        await Wait("q('#amount').textContent==='120 张' && q('#scope').hidden && q('#name').textContent==='DSC_8426.JPG'");
-        Console.WriteLine("PASS WebView2 camera classification and real-style gear icon filter");
+        // Gear tab in sidebar + top visual dropdown filter bar: synthetic RAF exposes X-T5 with retro SLR icon.
+        await Eval("hit('[data-view=gear]')");
+        await Wait("q('#title').textContent==='设备与镜头' && !q('#gearBar').hidden");
+        await Eval("hit('#cameraPick')");
+        await Wait("!q('#gearMenu').hidden && q('#gearMenu [data-key=\"X-T5\"] img.gearImg')?.naturalWidth>0");
+        await Eval("hit('#gearMenu [data-key=\"X-T5\"]')");
+        await Wait("q('#amount').textContent==='1 张' && q('#name').textContent==='DSC_8420.RAF' && q('#cameraPick .gearImg')?.dataset.symbol==='cam-retro-slr' && q('#cameraPick img.gearImg')?.naturalWidth>0");
+        await Eval("hit('#clearGearBar');hit('#folderList button')");
+        await Wait("q('#amount').textContent==='120 张' && q('#gearBar').hidden && q('#name').textContent==='DSC_8426.JPG'");
+        Console.WriteLine("PASS WebView2 gear tab and top visual dropdown filter");
         await Eval("""
             window.selectRating=value=>{
               const select=q('#ratingFilter');select.value=value;
