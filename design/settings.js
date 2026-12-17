@@ -2,9 +2,31 @@
 (()=>{
   const $=id=>document.getElementById(id);
   const dialog=$('settingsDialog'),check=$('checkUpdate'),status=$('updateStatus'),open=$('openRelease');
+  const dl=$('downloadUpdate'),cancelDl=$('cancelDownload'),install=$('installUpdate'),later=$('later');
+  const progressBox=$('updateProgressBox'),progressBar=$('updateProgress'),progressText=$('updateProgressText');
   const host=window.chrome?.webview;
   const mac=!!window.photoDeskMac;
   const mod=mac?'⌘':'Ctrl';
+  let latestVersion='',downloading=false;
+  const formatBytes=n=>{
+    if(!Number.isFinite(n)||n<0)return '';
+    if(n>=1048576)return (n/1048576).toFixed(1)+' MB';
+    if(n>=1024)return Math.round(n/1024)+' KB';
+    return n+' B';
+  };
+  const setActions=({showLater=false,showCancel=false,showOpen=false,openPrimary=false,openLabel='打开 GitHub 发布页',showDownload=false,downloadPrimary=true,downloadLabel='立即下载',showInstall=false,installLabel='立即安装'}={})=>{
+    later.hidden=!showLater;
+    cancelDl.hidden=!showCancel;
+    open.hidden=!showOpen;
+    open.className=openPrimary?'primary':'secondary';
+    open.textContent=openLabel;
+    dl.hidden=!showDownload;
+    dl.className=downloadPrimary?'primary':'secondary';
+    dl.textContent=downloadLabel;
+    install.hidden=!showInstall;
+    install.textContent=installLabel;
+    $('releaseActions').hidden=!(showLater||showCancel||showOpen||showDownload||showInstall);
+  };
   const galleryKeys=[
     ['导入目录',mod+' + I'],['网格 / 大图','空格'],
     ['增减选择',mod+' + 单击'],['评分 / 清空','1 – 5 / 0'],
@@ -58,18 +80,45 @@
 
   if(!host){
     $('appVersion').textContent='离线设计稿';
-    check.hidden=$('releaseActions').hidden=true;
-    status.textContent='请在桌面版中检查更新并前往 GitHub 下载。';
+    check.hidden=true;
+    setActions();
+    status.textContent='请在桌面版或 Android 版中检查并下载更新。';
     return;
   }
   check.onclick=()=>{
+    if(downloading)return;
     check.disabled=true;
     check.textContent='正在检查…';
-    status.textContent='正在连接 GitHub…';
+    status.textContent='正在检查更新…';
     status.classList.remove('available','note');
-    $('releaseActions').hidden=$('releaseError').hidden=true;
+    progressBox.hidden=true;
+    $('releaseError').hidden=true;
+    setActions();
     $('updateTime').textContent='';
     host.postMessage({action:'checkUpdate'});
+  };
+  dl.onclick=()=>{
+    if(downloading)return;
+    downloading=true;
+    check.disabled=true;
+    $('releaseError').hidden=true;
+    status.classList.add('available');
+    status.classList.remove('note');
+    status.textContent='正在下载新版本'+(latestVersion?' v'+latestVersion:'')+'…';
+    progressBox.hidden=false;
+    progressBar.removeAttribute('value');
+    progressText.textContent='正在连接下载服务器…';
+    setActions({showCancel:true});
+    host.postMessage({action:'downloadUpdate'});
+  };
+  cancelDl.onclick=()=>{
+    cancelDl.disabled=true;
+    progressText.textContent='正在取消下载…';
+    host.postMessage({action:'cancelDownload'});
+  };
+  install.onclick=()=>{
+    $('releaseError').hidden=true;
+    host.postMessage({action:'installUpdate'});
   };
   open.onclick=()=>{
     $('releaseError').hidden=true;
@@ -79,27 +128,98 @@
     if(type==='appVersion')$('appVersion').textContent='当前版本 v'+data;
     if(type==='releaseError'){
       $('releaseError').textContent=data;
-      $('releaseError').hidden=false;
+      $('releaseError').hidden=!data;
+    }
+    if(type==='updateDownload'){
+      const s=data?.state;
+      cancelDl.disabled=false;
+      if(s==='downloading'){
+        downloading=true;
+        check.disabled=true;
+        status.classList.add('available');
+        status.classList.remove('note');
+        status.textContent='正在下载新版本'+(latestVersion?' v'+latestVersion:'')+'…';
+        progressBox.hidden=false;
+        const rec=Number(data.received)||0,tot=Number(data.total)||0;
+        if(tot>0){
+          const pct=Math.min(100,Math.round(rec*100/tot));
+          progressBar.max=100;
+          progressBar.value=pct;
+          progressText.textContent=formatBytes(rec)+' / '+formatBytes(tot)+'（'+pct+'%）';
+        }else{
+          progressBar.removeAttribute('value');
+          progressText.textContent=rec>0?'已下载 '+formatBytes(rec)+'…':'正在连接下载服务器…';
+        }
+        setActions({showCancel:true});
+      }else if(s==='verifying'){
+        downloading=true;
+        check.disabled=true;
+        progressBox.hidden=false;
+        progressBar.removeAttribute('value');
+        progressText.textContent='正在校验安装包完整性…';
+        setActions({showCancel:true});
+      }else if(s==='ready'){
+        downloading=false;
+        check.disabled=false;
+        check.textContent='检查更新';
+        progressBox.hidden=true;
+        status.classList.add('available');
+        status.classList.remove('note');
+        status.textContent=data.message||('新版本'+(latestVersion?' v'+latestVersion:'')+' 已下载并校验完成。');
+        setActions({showLater:true,showInstall:true,installLabel:data.actionLabel||'立即安装'});
+      }else if(s==='cancelled'){
+        downloading=false;
+        check.disabled=false;
+        check.textContent='检查更新';
+        progressBox.hidden=true;
+        status.classList.add('available');
+        status.classList.remove('note');
+        status.textContent='已取消下载'+(latestVersion?'，可重新下载 v'+latestVersion:'')+'。';
+        setActions({showLater:true,showDownload:true,downloadPrimary:true,downloadLabel:'重新下载'});
+      }else if(s==='failed'){
+        downloading=false;
+        check.disabled=false;
+        check.textContent='检查更新';
+        progressBox.hidden=true;
+        status.classList.remove('available');
+        status.classList.add('note');
+        status.textContent=data.message||'直接下载失败，当前网络可能无法直连，可重试或前往 GitHub 手动下载。';
+        if(data.detail){
+          $('releaseError').textContent=data.detail;
+          $('releaseError').hidden=false;
+        }
+        setActions({showDownload:true,downloadPrimary:false,downloadLabel:'重试下载',showOpen:true,openPrimary:true,openLabel:'前往 GitHub 下载'});
+      }
+      return;
     }
     if(type!=='updateResult')return;
-    const {state,latest}=data;
+    const {state,latest,canDownload}=data;
     const newer=state==='available',ok=newer||state==='current'||state==='ahead';
+    latestVersion=latest||'';
+    downloading=false;
+    progressBox.hidden=true;
     check.disabled=false;
     check.textContent=ok?'检查更新':'重新检查';
     status.classList.toggle('available',newer);
     status.classList.toggle('note',!ok);
+    const direct=newer&&canDownload!==false;
     status.textContent={
-      available:'发现新版本 v'+latest+'，可前往 GitHub 查看更新说明并下载。',
+      available:direct?'发现新版本 v'+latest+'，可直接下载安装包。':'发现新版本 v'+latest+'，当前平台暂无直链安装包，可前往 GitHub 查看。',
       current:'当前已是最新版本。',
-      ahead:'当前版本高于 GitHub 发布的 v'+latest+'，无需更新。',
-      noAndroid:'GitHub 暂无可下载的 Android 版本。',
-      offline:'无法连接 GitHub，请检查网络后重试。',
-      invalid:'无法识别最新版本，请在 GitHub 发布页核对。'
-    }[state]||'暂时无法获取版本信息，请稍后重试。';
+      ahead:'当前版本高于已发布的 v'+latest+'，无需更新。',
+      noAndroid:'暂无可下载的 Android 正式版本，可前往 GitHub 查看。',
+      offline:'无法连接更新服务器，请检查网络后重试，或前往 GitHub 查看。',
+      invalid:'无法识别最新版本，请前往 GitHub 发布页核对。'
+    }[state]||'暂时无法获取版本信息，请稍后重试，或前往 GitHub 查看。';
     $('updateTime').textContent=ok?'上次检查 · '+new Date().toLocaleString('zh-CN',{hour12:false}):'';
-    $('releaseActions').hidden=false;
-    $('later').hidden=!newer;
-    open.className=newer?'primary':'secondary';
-    open.textContent=newer?'前往 GitHub 下载':'打开 GitHub 发布页';
+    if(direct){
+      setActions({showLater:true,showDownload:true,downloadPrimary:true,downloadLabel:'立即下载'});
+    }else if(newer){
+      setActions({showLater:true,showOpen:true,openPrimary:true,openLabel:'前往 GitHub 下载'});
+    }else if(!ok){
+      setActions({showOpen:true,openPrimary:false,openLabel:'打开 GitHub 发布页'});
+    }else{
+      setActions();
+    }
   });
 })();

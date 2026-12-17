@@ -52,6 +52,7 @@ public final class ShareProvider extends ContentProvider {
     static String mimeTypeFor(String name) {
         if (name == null) return "image/*";
         String lower = name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".apk")) return "application/vnd.android.package-archive";
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
         if (lower.endsWith(".png")) return "image/png";
         if (lower.endsWith(".webp")) return "image/webp";

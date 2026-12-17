@@ -1,20 +1,83 @@
 import Foundation
 import AppKit
+import CryptoKit
 
 struct UpdateResult {
     var state: String
     var latest: String?
+    var canDownload: Bool = false
 }
 
 final class Updates {
     static let releases = "https://github.com/rayyu999/photo-desk/releases/"
     static let latest = releases + "latest"
     static let tags = releases + "tag/"
+    static let downloads = releases + "download/"
+    static let assetName = "PhotoDesk-macOS-arm64.zip"
+    static let checksumAsset = "SHA256SUMS.txt"
+    static let maxDownloadBytes: Int64 = 256 * 1024 * 1024
+    static let maxChecksumBytes = 65536
+    static let maxRedirects = 5
+
     static var current: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.14.0"
     }
 
+    private let urlPolicy: (URL?) -> Bool
+    private let downloadDirProvider: () -> URL
+    private let revealHandler: ((URL) -> Bool)?
+
     private(set) var downloadPage = latest
+    private(set) var latestTag: String?
+    private(set) var latestVersion: String?
+    private(set) var downloadedFile: URL?
+
+    private let stateLock = NSLock()
+    private var activeSession: URLSession?
+    private var activeCancelled = false
+
+    init(
+        urlPolicy: @escaping (URL?) -> Bool = Updates.isAllowedDownloadURL,
+        downloadDirProvider: @escaping () -> URL = Updates.defaultDownloadDirectory,
+        revealHandler: ((URL) -> Bool)? = nil
+    ) {
+        self.urlPolicy = urlPolicy
+        self.downloadDirProvider = downloadDirProvider
+        self.revealHandler = revealHandler
+    }
+
+    static func defaultDownloadDirectory() -> URL {
+        if let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+            return downloads
+        }
+        return FileManager.default.temporaryDirectory
+    }
+
+    static func isAllowedDownloadURL(_ url: URL?) -> Bool {
+        guard let url, url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else {
+            return false
+        }
+        return host == "github.com"
+            || (host.hasSuffix(".githubusercontent.com") && host.count > ".githubusercontent.com".count)
+    }
+
+    static func parseSha256(_ text: String?, asset: String) -> String? {
+        guard let text, !asset.isEmpty else { return nil }
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.count >= 66 else { continue }
+            guard let spaceIdx = line.firstIndex(where: { $0 == " " || $0 == "\t" }) else { continue }
+            let hash = String(line[..<spaceIdx])
+            guard hash.count == 64, hash.allSatisfy({ $0.isHexDigit }) else { continue }
+            var name = String(line[spaceIdx...]).trimmingCharacters(in: .whitespaces)
+            if name.hasPrefix("*") { name.removeFirst() }
+            let base = (name.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent
+            if name == asset || base == asset {
+                return hash.lowercased()
+            }
+        }
+        return nil
+    }
 
     private final class RedirectStop: NSObject, URLSessionTaskDelegate, URLSessionDataDelegate {
         var status: Int?
@@ -52,6 +115,213 @@ final class Updates {
         }
     }
 
+    private final class FileDownloadDelegate: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate {
+        let partURL: URL
+        let maxBytes: Int64
+        let urlPolicy: (URL?) -> Bool
+        let onProgress: (Int64, Int64) -> Void
+        var onComplete: ((Int?, Int64, Int64, String?, String?) -> Void)?
+
+        private var redirectCount = 0
+        private var statusCode: Int?
+        private var totalBytes: Int64 = 0
+        private var receivedBytes: Int64 = 0
+        private var lastReport = Date.distantPast
+        private var handle: FileHandle?
+        private var hasher = SHA256()
+        private var customError: String?
+        private var finished = false
+
+        init(partURL: URL, maxBytes: Int64, urlPolicy: @escaping (URL?) -> Bool,
+             onProgress: @escaping (Int64, Int64) -> Void) {
+            self.partURL = partURL
+            self.maxBytes = maxBytes
+            self.urlPolicy = urlPolicy
+            self.onProgress = onProgress
+        }
+
+        private func finish(_ errorText: String?) {
+            if finished { return }
+            finished = true
+            try? handle?.close()
+            handle = nil
+            let digestHex: String?
+            if errorText == nil && customError == nil {
+                let digest = hasher.finalize()
+                digestHex = digest.map { String(format: "%02x", $0) }.joined()
+            } else {
+                digestHex = nil
+            }
+            let cb = onComplete
+            onComplete = nil
+            cb?(statusCode, receivedBytes, totalBytes, digestHex, customError ?? errorText)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            redirectCount += 1
+            if redirectCount > Updates.maxRedirects {
+                customError = "下载重定向次数过多。"
+                completionHandler(nil)
+                task.cancel()
+                return
+            }
+            guard urlPolicy(request.url) else {
+                customError = "下载地址不受信任。"
+                completionHandler(nil)
+                task.cancel()
+                return
+            }
+            var clean = URLRequest(url: request.url!)
+            clean.httpMethod = "GET"
+            clean.cachePolicy = .reloadIgnoringLocalCacheData
+            clean.setValue("PhotoDesk/\(Updates.current)", forHTTPHeaderField: "User-Agent")
+            completionHandler(clean)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            guard let http = response as? HTTPURLResponse else {
+                customError = "服务器响应无效。"
+                completionHandler(.cancel)
+                return
+            }
+            statusCode = http.statusCode
+            guard http.statusCode == 200 else {
+                completionHandler(.cancel)
+                return
+            }
+            totalBytes = max(0, http.expectedContentLength)
+            if totalBytes > maxBytes {
+                customError = "文件体积超过 256 MB 限制。"
+                completionHandler(.cancel)
+                return
+            }
+            do {
+                let fm = FileManager.default
+                if fm.fileExists(atPath: partURL.path) { try fm.removeItem(at: partURL) }
+                fm.createFile(atPath: partURL.path, contents: nil)
+                handle = try FileHandle(forWritingTo: partURL)
+                onProgress(0, totalBytes)
+                completionHandler(.allow)
+            } catch {
+                customError = "无法写入本地临时文件。"
+                completionHandler(.cancel)
+            }
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            guard customError == nil, let handle else { return }
+            receivedBytes += Int64(data.count)
+            if receivedBytes > maxBytes {
+                customError = "文件体积超过 256 MB 限制。"
+                dataTask.cancel()
+                return
+            }
+            do {
+                try handle.write(contentsOf: data)
+                hasher.update(data: data)
+                let now = Date()
+                if now.timeIntervalSince(lastReport) >= 0.15 || (totalBytes > 0 && receivedBytes >= totalBytes) {
+                    lastReport = now
+                    onProgress(receivedBytes, totalBytes)
+                }
+            } catch {
+                customError = "写入安装包失败，请检查磁盘空间。"
+                dataTask.cancel()
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            if let error {
+                finish(customError ?? error.localizedDescription)
+                return
+            }
+            finish(nil)
+        }
+    }
+
+    private final class SmallDataDelegate: NSObject, URLSessionDataDelegate, URLSessionTaskDelegate {
+        let maxBytes: Int
+        let urlPolicy: (URL?) -> Bool
+        var onComplete: ((Int?, Data?, String?) -> Void)?
+
+        private var redirectCount = 0
+        private var statusCode: Int?
+        private var buffer = Data()
+        private var customError: String?
+        private var finished = false
+
+        init(maxBytes: Int, urlPolicy: @escaping (URL?) -> Bool) {
+            self.maxBytes = maxBytes
+            self.urlPolicy = urlPolicy
+        }
+
+        private func finish(_ errorText: String?) {
+            if finished { return }
+            finished = true
+            let cb = onComplete
+            onComplete = nil
+            cb?(statusCode, buffer, customError ?? errorText)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            redirectCount += 1
+            if redirectCount > Updates.maxRedirects {
+                customError = "校验文件重定向次数过多。"
+                completionHandler(nil)
+                task.cancel()
+                return
+            }
+            guard urlPolicy(request.url) else {
+                customError = "校验文件地址不受信任。"
+                completionHandler(nil)
+                task.cancel()
+                return
+            }
+            var clean = URLRequest(url: request.url!)
+            clean.httpMethod = "GET"
+            clean.cachePolicy = .reloadIgnoringLocalCacheData
+            clean.setValue("PhotoDesk/\(Updates.current)", forHTTPHeaderField: "User-Agent")
+            completionHandler(clean)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+            guard let http = response as? HTTPURLResponse else {
+                customError = "校验文件响应无效。"
+                completionHandler(.cancel)
+                return
+            }
+            statusCode = http.statusCode
+            guard http.statusCode == 200 else {
+                completionHandler(.cancel)
+                return
+            }
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            if buffer.count + data.count > maxBytes {
+                customError = "校验文件过大。"
+                dataTask.cancel()
+                return
+            }
+            buffer.append(data)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            if let error {
+                finish(customError ?? error.localizedDescription)
+                return
+            }
+            finish(nil)
+        }
+    }
+
     static func compare(_ left: String, _ right: String) -> Int {
         let a = left.split(separator: ".").compactMap { Int($0) }
         let b = right.split(separator: ".").compactMap { Int($0) }
@@ -62,7 +332,7 @@ final class Updates {
         return 0
     }
 
-    static func parse(status: Int?, location: String?, current: String) -> (result: UpdateResult, page: String?) {
+    static func parse(status: Int?, location: String?, current: String) -> (result: UpdateResult, page: String?, tag: String?) {
         if let status, [301, 302, 303, 307, 308].contains(status) {
             if let location, location.hasPrefix(Updates.tags) {
                 let tag = String(location.dropFirst(Updates.tags.count))
@@ -72,17 +342,27 @@ final class Updates {
                     let diff = Updates.compare(version, current)
                     let state = diff > 0 ? "available" : diff == 0 ? "current" : "ahead"
                     let page = state == "available" ? Updates.tags + tag : nil
-                    return (UpdateResult(state: state, latest: version), page)
+                    let avail = state == "available"
+                    return (UpdateResult(state: state, latest: version, canDownload: avail), page, avail ? tag : nil)
                 }
-                return (UpdateResult(state: "invalid", latest: nil), nil)
+                return (UpdateResult(state: "invalid", latest: nil), nil, nil)
             }
-            return (UpdateResult(state: "invalid", latest: nil), nil)
+            return (UpdateResult(state: "invalid", latest: nil), nil, nil)
         }
-        return (UpdateResult(state: "unavailable", latest: nil), nil)
+        return (UpdateResult(state: "unavailable", latest: nil), nil, nil)
+    }
+
+    func setAvailableForTesting(tag: String, version: String) {
+        latestTag = tag
+        latestVersion = version
+        downloadPage = Updates.tags + tag
     }
 
     func check(completion: @escaping (UpdateResult) -> Void) {
         downloadPage = Updates.latest
+        latestTag = nil
+        latestVersion = nil
+        downloadedFile = nil
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 10
@@ -96,6 +376,10 @@ final class Updates {
                 let parsed = Updates.parse(status: status, location: location, current: Updates.current)
                 result = parsed.result
                 if let page = parsed.page { self?.downloadPage = page }
+                if let tag = parsed.tag {
+                    self?.latestTag = tag
+                    self?.latestVersion = parsed.result.latest
+                }
             }
             DispatchQueue.main.async { completion(result) }
         }
@@ -105,6 +389,242 @@ final class Updates {
         request.setValue("PhotoDesk/\(Updates.current)", forHTTPHeaderField: "User-Agent")
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         session.dataTask(with: request).resume()
+    }
+
+    func download(
+        assetURLOverride: URL? = nil,
+        checksumURLOverride: URL? = nil,
+        progress: @escaping ([String: Any]) -> Void,
+        completion: @escaping ([String: Any]) -> Void
+    ) {
+        guard let tag = latestTag, let ver = latestVersion else {
+            DispatchQueue.main.async {
+                completion(["state": "failed", "message": "没有可下载的新版本，请先重新检查更新。"])
+            }
+            return
+        }
+        let assetURL = assetURLOverride ?? URL(string: Updates.downloads + tag + "/" + Updates.assetName)!
+        let checksumURL = checksumURLOverride ?? URL(string: Updates.downloads + tag + "/" + Updates.checksumAsset)!
+
+        guard urlPolicy(assetURL) else {
+            DispatchQueue.main.async {
+                completion(["state": "failed",
+                            "message": "直接下载失败，当前网络可能无法直连，可重试或前往 GitHub 手动下载。",
+                            "detail": "下载地址不受信任。"])
+            }
+            return
+        }
+
+        let dir = downloadDirProvider()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let finalURL = dir.appendingPathComponent("PhotoDesk-v\(ver)-macOS-arm64.zip")
+        let partURL = dir.appendingPathComponent(".PhotoDesk-v\(ver)-macOS-arm64.zip.part")
+        downloadedFile = nil
+
+        stateLock.lock()
+        activeCancelled = false
+        stateLock.unlock()
+
+        let emitProgress: ([String: Any]) -> Void = { payload in
+            DispatchQueue.main.async { progress(payload) }
+        }
+        let finish: ([String: Any]) -> Void = { [weak self] payload in
+            self?.clearActiveSession()
+            DispatchQueue.main.async { completion(payload) }
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 600
+        config.httpShouldSetCookies = false
+
+        let delegate = FileDownloadDelegate(
+            partURL: partURL,
+            maxBytes: Updates.maxDownloadBytes,
+            urlPolicy: urlPolicy,
+            onProgress: { rec, tot in
+                emitProgress(["state": "downloading", "received": rec, "total": tot])
+            }
+        )
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        setActiveSession(session)
+
+        delegate.onComplete = { [weak self] status, received, total, digestHex, errorText in
+            session.invalidateAndCancel()
+            guard let self else {
+                try? FileManager.default.removeItem(at: partURL)
+                return
+            }
+            if self.isCancelled() {
+                try? FileManager.default.removeItem(at: partURL)
+                finish(["state": "cancelled"])
+                return
+            }
+            if let status, status != 200 {
+                try? FileManager.default.removeItem(at: partURL)
+                let msg = status == 404
+                    ? "当前版本暂未提供 macOS 安装包，请前往 GitHub 查看。"
+                    : "直接下载失败，当前网络可能无法直连，可重试或前往 GitHub 手动下载。"
+                finish(["state": "failed", "message": msg, "detail": "服务器返回 HTTP \(status)。"])
+                return
+            }
+            if let errorText {
+                try? FileManager.default.removeItem(at: partURL)
+                finish(["state": "failed",
+                        "message": "直接下载失败，当前网络可能无法直连，可重试或前往 GitHub 手动下载。",
+                        "detail": errorText])
+                return
+            }
+            guard received > 0, total == 0 || received == total, let actualHash = digestHex else {
+                try? FileManager.default.removeItem(at: partURL)
+                finish(["state": "failed",
+                        "message": "下载中断，文件不完整，可重试或前往 GitHub 手动下载。",
+                        "detail": "文件下载不完整。"])
+                return
+            }
+
+            emitProgress(["state": "verifying", "received": received, "total": total])
+            self.verifyChecksum(
+                checksumURL: checksumURL,
+                actualHash: actualHash,
+                partURL: partURL,
+                finalURL: finalURL,
+                ver: ver,
+                received: received,
+                total: total,
+                finish: finish
+            )
+        }
+
+        var request = URLRequest(url: assetURL)
+        request.httpMethod = "GET"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("PhotoDesk/\(Updates.current)", forHTTPHeaderField: "User-Agent")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        session.dataTask(with: request).resume()
+    }
+
+    private func verifyChecksum(
+        checksumURL: URL,
+        actualHash: String,
+        partURL: URL,
+        finalURL: URL,
+        ver: String,
+        received: Int64,
+        total: Int64,
+        finish: @escaping ([String: Any]) -> Void
+    ) {
+        if isCancelled() {
+            try? FileManager.default.removeItem(at: partURL)
+            finish(["state": "cancelled"])
+            return
+        }
+        guard urlPolicy(checksumURL) else {
+            try? FileManager.default.removeItem(at: partURL)
+            finish(["state": "failed",
+                    "message": "无法校验安装包，可重试或前往 GitHub 手动下载。",
+                    "detail": "校验文件地址不受信任。"])
+            return
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForResource = 20
+        config.httpShouldSetCookies = false
+
+        let delegate = SmallDataDelegate(maxBytes: Updates.maxChecksumBytes, urlPolicy: urlPolicy)
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        setActiveSession(session)
+
+        delegate.onComplete = { [weak self] status, data, errorText in
+            session.invalidateAndCancel()
+            guard let self else {
+                try? FileManager.default.removeItem(at: partURL)
+                return
+            }
+            if self.isCancelled() {
+                try? FileManager.default.removeItem(at: partURL)
+                finish(["state": "cancelled"])
+                return
+            }
+            if status == 200, let data, let text = String(data: data, encoding: .utf8) {
+                if let expected = Updates.parseSha256(text, asset: Updates.assetName),
+                   expected.lowercased() != actualHash.lowercased() {
+                    try? FileManager.default.removeItem(at: partURL)
+                    finish(["state": "failed",
+                            "message": "安装包校验失败，请重试或前往 GitHub 手动下载。",
+                            "detail": "SHA-256 校验不匹配。"])
+                    return
+                }
+            } else if status != 404 {
+                try? FileManager.default.removeItem(at: partURL)
+                let detail = status != nil ? "校验文件返回 HTTP \(status!)。" : (errorText ?? "无法获取校验文件。")
+                finish(["state": "failed",
+                        "message": "无法获取校验文件，可重试或前往 GitHub 手动下载。",
+                        "detail": detail])
+                return
+            }
+
+            do {
+                let fm = FileManager.default
+                if fm.fileExists(atPath: finalURL.path) { try fm.removeItem(at: finalURL) }
+                try fm.moveItem(at: partURL, to: finalURL)
+                self.downloadedFile = finalURL
+                finish([
+                    "state": "ready",
+                    "received": received,
+                    "total": total,
+                    "message": "新版本 v\(ver) 已下载到「下载」文件夹并校验完成。",
+                    "actionLabel": "在访达中显示"
+                ])
+            } catch {
+                try? FileManager.default.removeItem(at: partURL)
+                finish(["state": "failed",
+                        "message": "无法保存安装包，请检查磁盘空间后重试。",
+                        "detail": error.localizedDescription])
+            }
+        }
+
+        var request = URLRequest(url: checksumURL)
+        request.httpMethod = "GET"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("PhotoDesk/\(Updates.current)", forHTTPHeaderField: "User-Agent")
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        session.dataTask(with: request).resume()
+    }
+
+    func cancelDownload() {
+        stateLock.lock()
+        activeCancelled = true
+        let session = activeSession
+        stateLock.unlock()
+        session?.invalidateAndCancel()
+    }
+
+    private func setActiveSession(_ session: URLSession) {
+        stateLock.lock()
+        activeSession = session
+        stateLock.unlock()
+    }
+
+    private func clearActiveSession() {
+        stateLock.lock()
+        activeSession = nil
+        stateLock.unlock()
+    }
+
+    private func isCancelled() -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return activeCancelled
+    }
+
+    func installDownloaded() -> Bool {
+        guard let url = downloadedFile, FileManager.default.fileExists(atPath: url.path) else {
+            return false
+        }
+        if let revealHandler { return revealHandler(url) }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+        return true
     }
 
     func openRelease() -> Bool {

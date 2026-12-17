@@ -52,6 +52,7 @@ final class Engine {
     private var refreshing = false
     private var recycling = false
     private var checkingUpdate = false
+    private var downloadingUpdate = false
     private var statusCache: [String: String] = [:]
     private var undo: [String: UndoEntry] = [:]
     private var frameSources: [String: Photo] = [:]
@@ -71,6 +72,7 @@ final class Engine {
         closed = true
         scanJob?.cancel()
         frameJob?.cancel()
+        updates.cancelDownload()
     }
 
     // MARK: - Inbound
@@ -86,6 +88,14 @@ final class Engine {
     private func handle(_ message: [String: Any]) {
         guard !closed, let action = message["action"] as? String else { return }
         if action == "checkUpdate" { startUpdateCheck(); return }
+        if action == "downloadUpdate" { startUpdateDownload(); return }
+        if action == "cancelDownload" { updates.cancelDownload(); return }
+        if action == "installUpdate" {
+            if !updates.installDownloaded() {
+                post("releaseError", "安装包不可用，请重新下载。")
+            }
+            return
+        }
         if action == "openRelease" {
             if !updates.openRelease() {
                 post("releaseError", "无法打开默认浏览器，请检查 macOS 的默认应用设置。")
@@ -1252,14 +1262,31 @@ final class Engine {
     // MARK: - Updates
 
     private func startUpdateCheck() {
-        if checkingUpdate || closed { return }
+        if checkingUpdate || downloadingUpdate || closed { return }
         checkingUpdate = true
         updates.check { [weak self] result in
             guard let self else { return }
             self.checkingUpdate = false
             guard !self.closed else { return }
             let latest: Any = result.latest ?? NSNull()
-            self.post("updateResult", ["state": result.state, "latest": latest])
+            self.post("updateResult", ["state": result.state, "latest": latest, "canDownload": result.canDownload])
         }
+    }
+
+    private func startUpdateDownload() {
+        if downloadingUpdate || closed { return }
+        downloadingUpdate = true
+        updates.download(
+            progress: { [weak self] event in
+                guard let self, !self.closed else { return }
+                self.post("updateDownload", event)
+            },
+            completion: { [weak self] result in
+                guard let self else { return }
+                self.downloadingUpdate = false
+                guard !self.closed else { return }
+                self.post("updateDownload", result)
+            }
+        )
     }
 }

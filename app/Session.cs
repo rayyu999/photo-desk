@@ -15,6 +15,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
     string? chosen;
     readonly Updates releases = updates ?? new();
     bool checkingUpdate;
+    CancellationTokenSource? downloadingUpdate;
     bool choosing;
     bool closing;
     Task lastCommand = Task.CompletedTask;
@@ -28,6 +29,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         closing = true;
         scanning?.Cancel();
         frameJob?.Cancel();
+        downloadingUpdate?.Cancel();
         return Task.WhenAll(lastWrite, PendingRemovals);
     }
 
@@ -146,13 +148,43 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         {
             var m = JsonSerializer.Deserialize<JsonElement>(payload);
             var action = m.GetProperty("action").GetString();
-            // Update checks are independent of the scan and photo write queue.
+            // Update checks and downloads are independent of the scan and photo write queue.
             if (action == "checkUpdate")
             {
-                if (checkingUpdate) return;
+                if (checkingUpdate || downloadingUpdate != null) return;
                 checkingUpdate = true;
                 try { Post("updateResult", await releases.Check(lifetime)); }
                 finally { checkingUpdate = false; }
+                return;
+            }
+            if (action == "downloadUpdate")
+            {
+                if (downloadingUpdate != null) return;
+                var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+                downloadingUpdate = cts;
+                try
+                {
+                    var result = await releases.DownloadAsync(ev => Post("updateDownload", ev), cts.Token);
+                    Post("updateDownload", result);
+                }
+                finally
+                {
+                    downloadingUpdate = null;
+                    cts.Dispose();
+                }
+                return;
+            }
+            if (action == "cancelDownload")
+            {
+                downloadingUpdate?.Cancel();
+                return;
+            }
+            if (action == "installUpdate")
+            {
+                var (ok, launchedInstaller, err) = releases.InstallDownloaded();
+                if (!ok) Post("releaseError", err ?? "无法打开安装包。");
+                else if (launchedInstaller) Post("updateDownload", new UpdateDownloadEvent("ready",
+                    Message: "已启动安装程序，请先关闭当前 Photo Desk 窗口后继续安装。", ActionLabel: "重新启动安装程序"));
                 return;
             }
             if (action == "mapLicense")

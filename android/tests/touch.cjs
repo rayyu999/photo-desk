@@ -37,7 +37,10 @@ const assert=require('node:assert/strict');
             reply('editResult',{editId:m.editId,error:'模拟写入失败',photos});
           }else reply('editResult',{editId:m.editId});
         }
-        else if(m.action==='checkUpdate')reply('updateResult',{state:'noAndroid'});
+        else if(m.action==='checkUpdate')reply('updateResult',window.nextUpdateResult||{state:'noAndroid'});
+        else if(m.action==='downloadUpdate'){
+          if(window.nextDownloadReply){const fn=window.nextDownloadReply;window.nextDownloadReply=null;fn(reply);}
+        }
       };
       window.postMessage('PhotoDesk',location.origin,[channel.port2]);
     });
@@ -328,8 +331,46 @@ const assert=require('node:assert/strict');
     assert.equal(await p.locator('#ratingFilter').inputValue(),'below3');
     await tap('#clearFilter');
     console.log('PASS filter sheet backdrop, retained selection, Back and Done');
-    await tap('#menu');await tap('#settings');await tap('#checkUpdate');
+    await tap('#menu');await tap('#settings');
+    assert.ok(!await visible('#releaseActions'),'hide GitHub link before check');
+    await tap('#checkUpdate');
     await p.waitForFunction(()=>document.getElementById('updateStatus').textContent.includes('Android'));
+    assert.ok(await visible('#openRelease'),'fallback GitHub link on noAndroid');
+    // Up-to-date hides GitHub link
+    await p.evaluate(()=>{window.nextUpdateResult={state:'current',latest:'0.14.0',canDownload:false};});
+    await tap('#checkUpdate');
+    await p.waitForFunction(()=>document.getElementById('updateStatus').textContent.includes('已是最新'));
+    assert.ok(!await visible('#releaseActions'),'hide GitHub link when up to date');
+    // Offline shows GitHub link
+    await p.evaluate(()=>{window.nextUpdateResult={state:'offline'};});
+    await tap('#checkUpdate');
+    await p.waitForFunction(()=>document.getElementById('updateStatus').textContent.includes('无法连接'));
+    assert.ok(await visible('#openRelease'),'show GitHub link when offline');
+    // Available shows direct download and hides GitHub link
+    await p.evaluate(()=>{window.nextUpdateResult={state:'available',latest:'0.15.0',canDownload:true};});
+    await tap('#checkUpdate');
+    await p.waitForFunction(()=>document.getElementById('updateStatus').textContent.includes('v0.15.0'));
+    assert.ok(await visible('#downloadUpdate'),'show direct download when available');
+    assert.ok(!await visible('#openRelease'),'hide GitHub link when direct download is available');
+    // Direct download progress -> verifying -> ready -> install
+    await tap('#downloadUpdate');
+    await p.waitForFunction(()=>window.sent.some(m=>m.action==='downloadUpdate'));
+    assert.ok(await visible('#updateProgressBox'));
+    assert.ok(await visible('#cancelDownload'));
+    assert.ok(!await visible('#openRelease'));
+    await p.evaluate(()=>window.frameReply('updateDownload',{state:'downloading',received:524288,total:1048576}));
+    await p.waitForFunction(()=>document.getElementById('updateProgressText').textContent.includes('50%'));
+    await p.evaluate(()=>window.frameReply('updateDownload',{state:'verifying'}));
+    await p.waitForFunction(()=>document.getElementById('updateProgressText').textContent.includes('校验'));
+    await p.evaluate(()=>window.frameReply('updateDownload',{state:'ready',message:'新版本 v0.15.0 已下载并校验完成。',actionLabel:'立即安装'}));
+    await p.waitForFunction(()=>!document.getElementById('installUpdate').hidden);
+    assert.ok(!await visible('#openRelease'),'hide GitHub link when ready to install');
+    await tap('#installUpdate');
+    await p.waitForFunction(()=>window.sent.some(m=>m.action==='installUpdate'));
+    // Direct download failure reveals GitHub fallback
+    await p.evaluate(()=>window.frameReply('updateDownload',{state:'failed',detail:'连接超时'}));
+    await p.waitForFunction(()=>!document.getElementById('openRelease').hidden&&!document.getElementById('downloadUpdate').hidden);
+    assert.ok(await p.locator('#releaseError').textContent().then(t=>t.includes('连接超时')));
     assert.ok(await back());
     await p.evaluate(()=>publish('full',Array.from({length:48},(_,i)=>({
       ...samples[i%samples.length],id:'layout'+i,file:i+'.jpg',path:'样片/'+i+'.jpg',system:true

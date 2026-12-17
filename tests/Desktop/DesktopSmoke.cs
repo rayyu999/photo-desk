@@ -86,22 +86,22 @@ internal static class DesktopSmoke
                 await Evaluate(window.Browser, "hit('#checkUpdate');hit('#checkUpdate');key('Escape');hit('#settings')");
                 await WaitFor(window.Browser, "q('#settingsDialog').open && q('#checkUpdate').disabled && q('#releaseActions').hidden");
                 response.SetException(new HttpRequestException());
-                await WaitFor(window.Browser, "q('#updateStatus').textContent.includes('无法连接') && !q('#checkUpdate').disabled && !q('#releaseActions').hidden");
+                await WaitFor(window.Browser, "q('#updateStatus').textContent.includes('无法连接') && !q('#checkUpdate').disabled && !q('#releaseActions').hidden && !q('#openRelease').hidden");
                 if (handler.Calls != 1) throw new Exception("Duplicate update check");
                 response = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 await Evaluate(window.Browser, "hit('#openRelease');hit('#checkUpdate')");
                 response.SetResult(UpdateTests.Redirect(UpdateTests.Releases + "tag/v99.1.2"));
-                await WaitFor(window.Browser, "q('#updateStatus').textContent.includes('v99.1.2') && q('#openRelease').textContent==='前往 GitHub 下载'");
+                await WaitFor(window.Browser, "q('#updateStatus').textContent.includes('v99.1.2') && !q('#downloadUpdate').hidden && q('#openRelease').hidden");
                 if (opened.Count != 1 || opened[0] != UpdateTests.Releases + "latest")
                     throw new Exception("Offline download fallback");
-                await Evaluate(window.Browser, "hit('#openRelease');hit('#later')");
+                await Evaluate(window.Browser, "hit('#later')");
                 await WaitFor(window.Browser, "!q('#settingsDialog').open");
                 response = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 await Evaluate(window.Browser, "hit('#settings');hit('#checkUpdate')");
                 response.SetResult(UpdateTests.Redirect(UpdateTests.Releases + "tag/v" + Updates.Current));
-                await WaitFor(window.Browser, "q('#updateStatus').textContent.includes('已是最新') && q('#updateTime').textContent && q('#later').hidden");
+                await WaitFor(window.Browser, "q('#updateStatus').textContent.includes('已是最新') && q('#updateTime').textContent && q('#releaseActions').hidden");
                 await Evaluate(window.Browser, "hit('#closeSettings')");
-                if (handler.Calls != 3 || opened.Count != 2 || opened[1] != UpdateTests.Releases + "tag/v99.1.2")
+                if (handler.Calls != 3 || opened.Count != 1)
                     throw new Exception("Incorrect browser request");
             }
             window.Loaded += async (_,_) =>

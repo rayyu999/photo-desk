@@ -287,6 +287,10 @@ dialog{background:var(--surface);color:var(--text);border:1px solid var(--line);
 #settingsDialog strong{font-size:16px;font-weight:600}
 #appVersion{margin-top:3px}
 #updateStatus.available{font-weight:600;color:var(--text)}
+.updateProgress{display:flex;flex-direction:column;gap:6px;margin:10px 0 6px}
+.updateProgress[hidden]{display:none}
+#updateProgress{width:100%;height:6px;accent-color:var(--ink)}
+#updateProgressText{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 #settingsDialog .secondary:hover{background:var(--hover)}
 @media(max-width:420px){
   #releaseActions{flex-direction:column-reverse}

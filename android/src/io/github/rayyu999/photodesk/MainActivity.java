@@ -14,6 +14,7 @@ import android.webkit.*;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.*;
 
 public final class MainActivity extends Activity {
@@ -21,6 +22,7 @@ public final class MainActivity extends Activity {
     private static final int FOLDER = 1, FILES = 2, OUTPUT = 3, ALBUM = 4, LOCATION = 5;
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private final ExecutorService network = Executors.newSingleThreadExecutor();
+    private final ExecutorService updateDl = Executors.newSingleThreadExecutor();
     private final ExecutorService nasNet = Executors.newSingleThreadExecutor();
     private final ExecutorService editorExec = Executors.newSingleThreadExecutor();
     private final Semaphore decoders = new Semaphore(2);
@@ -32,7 +34,8 @@ public final class MainActivity extends Activity {
     private JSONObject exporting;
     private Uri chosen;
     private int grants;
-    private boolean picking, checking, ready, requesting, resumed;
+    private boolean picking, checking, ready, requesting, resumed, downloadingUpdate, pendingApkInstall;
+    private final AtomicBoolean cancelUpdate = new AtomicBoolean();
     private volatile boolean closed;
     private final Updates updates = new Updates();
 
@@ -181,13 +184,36 @@ public final class MainActivity extends Activity {
                 case "stopFrames": library.stopFrames = true; break;
                 case "stop": library.stopScan = true; break;
                 case "checkUpdate":
-                    if (!checking) {
+                    if (!checking && !downloadingUpdate) {
                         checking = true;
                         network.execute(() -> {
                             JSONObject result = updates.check(getApplicationContext());
                             runOnUiThread(() -> { checking = false; post("updateResult", result); });
                         });
                     }
+                    break;
+                case "downloadUpdate":
+                    if (!downloadingUpdate) {
+                        downloadingUpdate = true;
+                        cancelUpdate.set(false);
+                        updateDl.execute(() -> {
+                            JSONObject result = updates.download(getApplicationContext(),
+                                event -> { if (!closed) post("updateDownload", event); },
+                                cancelUpdate);
+                            runOnUiThread(() -> {
+                                downloadingUpdate = false;
+                                if (closed) return;
+                                post("updateDownload", result);
+                                if ("ready".equals(result.optString("state"))) triggerApkInstall();
+                            });
+                        });
+                    }
+                    break;
+                case "cancelDownload":
+                    cancelUpdate.set(true);
+                    break;
+                case "installUpdate":
+                    runOnUiThread(this::triggerApkInstall);
                     break;
                 case "mapLicense":
                     try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.openstreetmap.org/copyright"))); }
@@ -257,8 +283,40 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        if (pendingApkInstall && !closed) {
+            pendingApkInstall = false;
+            if (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls()) {
+                triggerApkInstall();
+            }
+        }
         // The selected set can change even if the permission still says "partial".
         if (ready && !requesting && !closed) work.execute(library::refreshAlbum);
+    }
+
+    private void triggerApkInstall() {
+        if (closed) return;
+        Intent intent = updates.installIntent();
+        if (intent == null) {
+            post("releaseError", "安装包不可用，请重新下载。");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingApkInstall = true;
+            post("releaseError", "请在系统设置中允许 Photo Desk 安装未知应用，返回后将自动继续安装。");
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName())));
+            } catch (ActivityNotFoundException e) {
+                pendingApkInstall = false;
+                post("releaseError", "无法打开系统安装权限设置，请在系统设置中允许本应用安装未知应用。");
+            }
+            return;
+        }
+        try {
+            startActivity(intent);
+        } catch (Exception e) {
+            post("releaseError", "无法启动系统安装程序，请稍后重试或前往 GitHub 手动下载。");
+        }
     }
 
     private void chooseOutput(JSONObject job) {
@@ -382,6 +440,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         closed = true;
+        cancelUpdate.set(true);
         if (discovery != null) discovery.stop();
         library.stopScan = library.stopFrames = library.stopEditor = true;
         if (port != null) port.close();
@@ -389,6 +448,7 @@ public final class MainActivity extends Activity {
         work.execute(library::close);
         work.shutdown();
         network.shutdownNow();
+        updateDl.shutdownNow();
         nasNet.shutdownNow();
         editorExec.shutdownNow();
         super.onDestroy();

@@ -292,13 +292,20 @@
     <button class="secondary" id="checkUpdate" autofocus>检查更新</button>
   </div>
   <div role="status" aria-live="polite">
-    <p id="updateStatus">仅在点击检查更新时连接 GitHub，不会自动下载或安装。</p>
+    <p id="updateStatus">点击检查更新可检测并直接下载新版本。</p>
+    <div id="updateProgressBox" class="updateProgress" hidden>
+      <progress id="updateProgress" value="0" max="100"></progress>
+      <small id="updateProgressText"></small>
+    </div>
     <small id="updateTime"></small>
     <p id="releaseError" class="note" hidden></p>
   </div>
-  <div class="dialogActions" id="releaseActions">
+  <div class="dialogActions" id="releaseActions" hidden>
     <button class="secondary" id="later" hidden>稍后</button>
-    <button class="secondary" id="openRelease">打开 GitHub 发布页</button>
+    <button class="secondary" id="cancelDownload" hidden>取消下载</button>
+    <button class="secondary" id="openRelease" hidden>打开 GitHub 发布页</button>
+    <button class="primary" id="downloadUpdate" hidden>立即下载</button>
+    <button class="primary" id="installUpdate" hidden>立即安装</button>
   </div>
   <section class="shortcuts" aria-labelledby="shortcutsTitle">
     <h4 id="shortcutsTitle" tabindex="-1"></h4>

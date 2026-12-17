@@ -328,18 +328,30 @@ private func testCore() {
         try? fm.removeItem(atPath: pPlan.after!.trashPath!)
         TrashOps.cleanup(pPlan.after!)
 
-        // Update version parsing
+        // Update version parsing, URL allowlist and SHA-256 verification
         let avail = Updates.parse(status: 302, location: "https://github.com/rayyu999/photo-desk/releases/tag/v0.15.0", current: "0.14.0")
-        check(avail.result.state == "available" && avail.result.latest == "0.15.0" && avail.page?.hasSuffix("/v0.15.0") == true,
+        check(avail.result.state == "available" && avail.result.latest == "0.15.0" && avail.result.canDownload && avail.tag == "v0.15.0" && avail.page?.hasSuffix("/v0.15.0") == true,
               "update available")
         let current = Updates.parse(status: 301, location: "https://github.com/rayyu999/photo-desk/releases/tag/v0.14.0", current: "0.14.0")
-        check(current.result.state == "current", "update current")
+        check(current.result.state == "current" && !current.result.canDownload && current.tag == nil, "update current")
         let ahead = Updates.parse(status: 302, location: "https://github.com/rayyu999/photo-desk/releases/tag/0.13.9", current: "0.14.0")
-        check(ahead.result.state == "ahead", "update ahead")
+        check(ahead.result.state == "ahead" && !ahead.result.canDownload, "update ahead")
         let invalid = Updates.parse(status: 302, location: "https://github.com/rayyu999/photo-desk/releases/tag/nightly", current: "0.14.0")
         check(invalid.result.state == "invalid", "update invalid tag")
         let unavailable = Updates.parse(status: 200, location: nil, current: "0.14.0")
         check(unavailable.result.state == "unavailable", "update unavailable")
+        check(Updates.isAllowedDownloadURL(URL(string: "https://github.com/rayyu999/photo-desk/releases/download/v0.15.0/PhotoDesk-macOS-arm64.zip")), "allow github.com https")
+        check(Updates.isAllowedDownloadURL(URL(string: "https://objects.githubusercontent.com/file")), "allow objects.githubusercontent.com")
+        check(Updates.isAllowedDownloadURL(URL(string: "https://release-assets.githubusercontent.com/file")), "allow release-assets.githubusercontent.com")
+        check(!Updates.isAllowedDownloadURL(URL(string: "http://github.com/rayyu999/photo-desk")), "reject http github")
+        check(!Updates.isAllowedDownloadURL(URL(string: "https://githubusercontent.com/file")), "reject bare githubusercontent")
+        check(!Updates.isAllowedDownloadURL(URL(string: "https://evil.example/file")), "reject untrusted host")
+        let sumsText = """
+        f7756a3fe2cbbc3d96fa04e431c1a4e3ed1cb64cd640a1364ff34d70a87fbbab  PhotoDesk-Windows-x64.exe
+        f058027c7d88df1c3e30d8a0efb13b816d9e103a196b994110ff2ed83c706830 *dist/PhotoDesk-macOS-arm64.zip
+        """
+        check(Updates.parseSha256(sumsText, asset: "PhotoDesk-macOS-arm64.zip") == "f058027c7d88df1c3e30d8a0efb13b816d9e103a196b994110ff2ed83c706830", "parse sha256 match")
+        check(Updates.parseSha256(sumsText, asset: "Missing.zip") == nil, "parse sha256 missing")
     } catch {
         check(false, "self-test threw", errorText(of: error))
     }
