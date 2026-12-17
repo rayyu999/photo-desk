@@ -2,7 +2,7 @@
 
 Photo Desk 是一款支持 Windows、macOS 和 Android 的本地选片工具。直接浏览照片，用数字键或触屏打星，再筛出值得精修的照片。也可以独立打开相框工具，把横竖照片统一导出为正方形。导入时只建立索引，评分保存在各自设备上，不改写原图或 EXIF。
 
-**[下载 Windows x64 版](https://github.com/rayyu999/photo-desk/releases/latest)**　·　[直接下载免安装版](https://github.com/rayyu999/photo-desk/releases/latest/download/PhotoDesk.exe)　·　[安装与更新](#安装与更新)　·　[相框导出](#相框导出)　·　[评分筛选与多选](#评分筛选与多选)　·　[RAW 选片](#raw-选片)　·　[照片定位与地图](#照片定位与地图)　·　[构建与验证](#构建与验证)
+**[下载 Windows x64 版](https://github.com/rayyu999/photo-desk/releases/latest)**　·　[直接下载免安装版](https://github.com/rayyu999/photo-desk/releases/latest/download/PhotoDesk-Windows-x64.exe)　·　[安装与更新](#安装与更新)　·　[相框导出](#相框导出)　·　[评分筛选与多选](#评分筛选与多选)　·　[RAW 选片](#raw-选片)　·　[照片定位与地图](#照片定位与地图)　·　[构建与验证](#构建与验证)
 
 **[下载 Android v0.13.1 安装包 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.13.1/PhotoDesk-Android.apk)**　·　[安卓安装与使用说明](android/README.md)　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/v0.13.1)
 
@@ -16,8 +16,8 @@ Photo Desk 是一款支持 Windows、macOS 和 Android 的本地选片工具。�
 
 在 Windows 11 x64 上打开 [GitHub 发布页](https://github.com/rayyu999/photo-desk/releases/latest)，在 Assets 中选择程序。两种版本均自带 .NET，需要本机已有 Microsoft Edge WebView2 运行时。试用版未签名，建议先用照片副本试用。
 
-- **安装版**　从 v0.14.0 起发布包命名为 `PhotoDesk-Windows-x64-Setup.exe`（v0.13.1 及以前为 `PhotoDesk-Setup.exe`），安装后程序名仍为 `PhotoDesk.exe`。从 v0.7.1 起，可在[安装窗口](docs/screenshots/install.png)中点击「浏览」选择本机文件夹，也能直接填写完整路径。默认安装到 `%LOCALAPPDATA%\Programs\PhotoDesk`，安装后从开始菜单打开。可在 Windows「设置 → 应用 → 已安装的应用」中卸载，卸载保留本机图库、缓存、回收站和照片。
-- **免安装版**　直接运行 `PhotoDesk-Windows-x64.exe`（v0.13.1 及以前为 `PhotoDesk.exe`）。同一 Windows 用户的两个版本共用[本机图库](#本机数据)，切换时先关闭正在运行的版本，无需重新导入。
+- **安装版**　运行 `PhotoDesk-Windows-x64-Setup.exe`，安装后程序名仍为 `PhotoDesk.exe`。从 v0.7.1 起，可在[安装窗口](docs/screenshots/install.png)中点击「浏览」选择本机文件夹，也能直接填写完整路径。默认安装到 `%LOCALAPPDATA%\Programs\PhotoDesk`，安装后从开始菜单打开。可在 Windows「设置 → 应用 → 已安装的应用」中卸载，卸载保留本机图库、缓存、回收站和照片。
+- **免安装版**　直接运行 `PhotoDesk-Windows-x64.exe`。同一 Windows 用户的两个版本共用[本机图库](#本机数据)，切换时先关闭正在运行的版本，无需重新导入。
 
 安装版升级时会显示上次的安装目录。更换位置后，程序会更新开始菜单快捷方式，核对旧版程序和卸载器，保留其他文件。请使用当前用户能写入的目录。如果新目录里已有同名程序或卸载器，请另选文件夹。更换安装位置不改变图库和缓存的存放位置。
 
