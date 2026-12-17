@@ -7,10 +7,13 @@ const icon = id => '<svg class="ico" aria-hidden="true"><use href="#'+id+'"/></s
 const esc = text => String(text ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const send = (action, args = {}) => chrome.webview.postMessage({ action, ...args });
 const touch=!!chrome.webview.android;
+const mac=!!window.photoDeskMac;
+const modKey=e=>mac?e.metaKey:e.ctrlKey;
+const trashWarn=touch?'永久删除，不进入系统相册回收站，无法恢复。':mac?'永久删除，不进入系统废纸篓，无法恢复。':'永久删除，不进入 Windows 回收站，无法恢复。';
 const key = p => ({id:p.id,version:p.version});
 const mb = n => (n / 1048576).toFixed(2)+' MB';
 const pad = n => String(n).padStart(2,'0');
-const folderName = path => path.split('\\').pop() || path;
+const folderName = path => path.split(mac?'/':'\\').pop() || path;
 const isUnc = path => typeof path === 'string' && path.startsWith('\\\\');
 const src = (p, large=false) => '/'+(large?'large':'thumb')+'/'+p.id+'/'+p.version;
 // Previews are always requested, even for offline rows, so a local cache can
@@ -52,8 +55,9 @@ const canEdit = p => !p.trashed&&!p.offline;
 const fmtTime = iso => { const d=new Date(iso); return isNaN(d)?String(iso??'—')
     : d.getFullYear()+'.'+pad(d.getMonth()+1)+'.'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes()); };
 
-$('demo').title='刷新图库 · F5';
+$('demo').title='刷新图库 · '+(mac?'⌘R':'F5');
 $('demo').setAttribute('aria-label','刷新图库');
+if(mac&&$('import')){$('import').title='导入目录 · ⌘ + I';$('import').setAttribute('aria-keyshortcuts','Meta+i');const k=$('import').querySelector('kbd');if(k)k.textContent='⌘ + I'}
 $('libraryCover').hidden=true;
 document.querySelector('.canvas').insertAdjacentHTML('beforeend','<span id="largeError" hidden></span>');
 $('notice').insertAdjacentHTML('beforebegin','<div id="scan" hidden><span id="progress"></span><button id="resort" hidden></button><button id="details" hidden>查看跳过项</button><button id="stop">停止扫描</button><button id="hideScan" aria-label="收起提示">'+icon('close')+'</button></div>');
@@ -94,7 +98,7 @@ function lock(text) {
 }
 function unlock() { recycling=false;refreshing=false;$('layout').inert=false; }
 function setFolders(data) {
-  folders=data.map(f=>({...f,prefix:f.path.toUpperCase().replace(/\\?$/,'\\')}));
+  folders=data.map(f=>({...f,prefix:f.path.toUpperCase().replace(mac?/\/?$/:/\\?$/,'')+(mac?'/':'\\')}));
   if(!albums[album]&&!folder()&&!systemAlbum()) {album='all';filter='-1';selection.clear()}
 }
 function navigation() {
@@ -482,7 +486,7 @@ function update(follow=true) {
     (bin||offline||locked()?'disabled':'')+' title="'+(n===rating?'清空评分':n+' 星')+'">'+icon('star')+'</button>').join('')+(bin?'':'<kbd>1 – 5</kbd>');
   $('mark').classList.toggle('restore',bin);
   $('mark').innerHTML=bin?icon('restore')+'<span>恢复照片</span>':icon('trash')+'<span>移入回收站</span><kbd>Delete</kbd>';
-  $('mark').title=bin?'恢复照片':scanning?'请先停止扫描或等待扫描完成':selection.many?'移入回收站前核对所选照片':'移入回收站 · Ctrl+Z 撤销';
+  $('mark').title=bin?'恢复照片':scanning?'请先停止扫描或等待扫描完成':selection.many?'移入回收站前核对所选照片':'移入回收站 · '+(mac?'⌘Z':'Ctrl+Z')+' 撤销';
   if(touch&&items.some(q=>q.mediaOnly)){
     $('mark').innerHTML=icon('folder')+'<span>授权原目录</span>';
     $('mark').title='回收前需授权照片所在目录';
@@ -645,6 +649,7 @@ function importFolder(path) {
     '<div><b>'+esc(folderName(path))+'</b><small>'+esc(path)+'</small></div></div>'+
     '<label class="checkRow"><input type="checkbox" id="recursive" checked><span>包含子目录<small>支持 JPG、JPEG、PNG 和相机 RAW（含富士 RAF）。同名 RAW 与 JPEG 独立管理。</small></span></label>'+
     (touch?'<p class="note">仅访问授权目录。评分保存在本机，回收和恢复需要目录支持移动文件。</p>':
+      mac?'<p class="note">本机与网络磁盘原地索引，程序不保存任何账号或密码。评分保存在本机，随时可以停止扫描。</p>':
       '<p class="note">本机与 NAS 目录都使用 Windows 已保存的凭据，程序不保存账号密码。评分保存在本机，随时可以停止扫描。</p>'),
     '导入目录',()=>send('import',{recursive:$('recursive').checked}));
 }
@@ -691,7 +696,7 @@ function purgeDialog(){
   const p=current();
   if(!p||!p.trashed||busy()||!usable(p))return;
   dialog('彻底删除这张照片？','<div class="stats"><div><b>1</b><span>张照片</span></div><div><b>'+mb(p.bytes).split(' ')[0]+'</b><span>MB 合计</span></div></div>'+
-    '<p class="warn">'+icon('info')+'永久删除，不进入'+(touch?'系统相册':' Windows ')+'回收站，无法恢复。</p>'+
+    '<p class="warn">'+icon('info')+trashWarn+'</p>'+
     '<p>将删除回收站中的这个文件，合计 1 张。</p><div class="reviewList">'+
     '<div class="reviewItem">'+image(p,'loading="lazy"')+'<div><b>'+esc(p.file)+'</b><small>'+esc(p.trashPath||p.path)+'</small></div><span class="size">'+mb(p.bytes)+'</span></div></div>',
     '彻底删除',()=>{lock('正在彻底删除…');send('purge',{item:key(p)});},true);
@@ -705,7 +710,7 @@ function emptyDialog(){
   const batches=new Set(rows.map(p=>p.trashBatch)).size;
   dialog('清空回收站？','<div class="stats"><div><b>'+rows.length+'</b><span>张照片</span></div><div><b>'+mb(total).split(' ')[0]+
     '</b><span>MB 合计</span></div><div><b>'+batches+'</b><span>个批次</span></div></div>'+
-    '<p class="warn">'+icon('info')+'永久删除，不进入'+(touch?'系统相册':' Windows ')+'回收站，无法恢复。</p>'+
+    '<p class="warn">'+icon('info')+trashWarn+'</p>'+
     '<p>将核对并删除其中 '+(target.length-keep.length)+' 个文件。文件缺失、已变化或无法核实的条目会保留并说明原因。</p><div class="reviewList">'+
     rows.map(p=>'<div class="reviewItem">'+image(p,'loading="lazy"')+'<div><b>'+esc(p.file)+'</b><small>'+esc(p.trashPath||p.path)+'</small></div><span class="size">'+
       (usable(p)?mb(p.bytes):statusText(p))+'</span></div>').join('')+'</div>',
@@ -938,7 +943,7 @@ $('size').oninput=()=>render(true);
 $('size').onchange=e=>e.target.blur();
 $('tiles').onclick=$('strip').onclick=e=>{
   const b=e.target.closest('[data-id]');if(!b)return;
-  choose(b.dataset.id,e);if(e.detail===2&&!e.target.closest('.check')&&!big&&!e.ctrlKey&&!e.shiftKey)view(true);
+  choose(b.dataset.id,e);if(e.detail===2&&!e.target.closest('.check')&&!big&&!e.ctrlKey&&!e.shiftKey&&!(mac&&e.metaKey))view(true);
 };
 $('strip').onwheel=e=>{if(e.deltaY&&!e.shiftKey){e.preventDefault();$('strip').scrollLeft+=e.deltaY}};
 $('gridView').onscroll=$('strip').onscroll=e=>{if(!e.target.hidden){lockOrder();render()}};
@@ -984,9 +989,10 @@ window.addEventListener('keydown',e=>{
   if($('tagDialog').open)return;
   if($('modal').open){if(e.key==='Escape'){e.preventDefault();$('modal').close()}return}
   if($('editorDialog')?.open){if(e.key==='Escape'){e.preventDefault();window.photoDeskEditorBack?.()}return}
+  const refreshKey=e=>e.key==='F5'||(mac&&e.metaKey&&!e.shiftKey&&e.key.toLowerCase()==='r');
   if(!touch&&homeControls?.isOpen()){
-    if(e.ctrlKey&&e.key.toLowerCase()==='i'){e.preventDefault();if(!e.repeat)addFolder()}
-    else if(e.key==='F5'){e.preventDefault();if(!e.repeat)refresh()}
+    if(modKey(e)&&e.key.toLowerCase()==='i'){e.preventDefault();if(!e.repeat)addFolder()}
+    else if(refreshKey(e)){e.preventDefault();if(!e.repeat)refresh()}
     return;
   }
   if(recycling||e.target.closest(touch?'option,select':':is(option,select:open)'))return;
@@ -998,14 +1004,14 @@ window.addEventListener('keydown',e=>{
     else if(album==='map')openMap(null,true);
     return;
   }
-  if(e.ctrlKey&&e.key.toLowerCase()==='i'){e.preventDefault();if(!e.repeat)addFolder();return}
-  if(e.key==='F5'){e.preventDefault();if(!e.repeat)refresh();return}
-  if(e.altKey||e.metaKey||e.target.closest('select,input,summary')||narrow()&&$('layout').classList.contains('open'))return;
-  if(e.ctrlKey&&e.key.toLowerCase()==='a'&&!e.shiftKey&&!inBin()&&rows.length){
+  if(modKey(e)&&e.key.toLowerCase()==='i'){e.preventDefault();if(!e.repeat)addFolder();return}
+  if(refreshKey(e)){e.preventDefault();if(!e.repeat)refresh();return}
+  if(e.altKey||(!mac&&e.metaKey)||e.target.closest('select,input,summary')||narrow()&&$('layout').classList.contains('open'))return;
+  if(modKey(e)&&e.key.toLowerCase()==='a'&&!e.shiftKey&&!inBin()&&rows.length){
     if(e.target.closest('#infoPanel')&&!window.getSelection().isCollapsed)return;
     e.preventDefault();lockOrder();selection.all(rows,selected);update(false);return;
   }
-  if(e.ctrlKey){if(e.key.toLowerCase()==='z'&&!e.shiftKey){e.preventDefault();undo()}return}
+  if(modKey(e)){if(e.key.toLowerCase()==='z'&&!e.shiftKey){e.preventDefault();undo()}return}
   if(!current()||e.target.closest('button'))return;
   if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();step(e.key==='ArrowRight'?1:-1,e);return}
   if(e.repeat)return;
@@ -1013,7 +1019,7 @@ window.addEventListener('keydown',e=>{
   else if(e.key.toLowerCase()==='i')$('infoButton').click();
   else if(!inBin()&&e.key.toLowerCase()==='e')$('editorCurrent')?.click();
   else if(!inBin()&&e.key.toLowerCase()==='t'){e.preventDefault();openTagDialog()}
-  else if(!inBin()&&e.key==='Delete'&&!e.shiftKey){e.preventDefault();recycle()}
+  else if(!inBin()&&(e.key==='Delete'||(mac&&e.key==='Backspace'))&&!e.shiftKey){e.preventDefault();recycle()}
   else if(!inBin()&&/^[0-5]$/.test(e.key))rate(+e.key);
 });
 new ResizeObserver(()=>render()).observe($('work'));

@@ -5,7 +5,9 @@ function setupEditors({getItems,inBin,locked,source,send,message,icon,touch}){
   const dialog=$('editorDialog'),btn=$('editorCurrent');
   if(!dialog||!btn)return ()=>({});
   const isTouch=!!touch;
-  document.documentElement.dataset.platform=isTouch?'android':'windows';
+  const mac=!!window.photoDeskMac;
+  document.documentElement.dataset.platform=mac?'mac':isTouch?'android':'windows';
+  const revealName=mac?'访达':'资源管理器';
 
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const fmtSize=b=>b>=1024*1024?(b/1048576).toFixed(1)+' MB':b>=1024?Math.round(b/1024)+' KB':(b||0)+' B';
@@ -88,8 +90,8 @@ function setupEditors({getItems,inBin,locked,source,send,message,icon,touch}){
     if(!isTouch){
       const single=online.length===1;
       $('editorOpenWith').disabled=!single;
-      $('editorOpenWith').title=single?'用 Windows 打开方式选择应用':'仅单张可用';
-      $('editorReveal').textContent=single?'在资源管理器中显示':'打开所在文件夹';
+      $('editorOpenWith').title=single?(mac?'用系统打开方式选择应用':'用 Windows 打开方式选择应用'):'仅单张可用';
+      $('editorReveal').textContent=single?'在'+revealName+'中显示':'打开所在文件夹';
     }
   }
 
@@ -110,7 +112,7 @@ function setupEditors({getItems,inBin,locked,source,send,message,icon,touch}){
       empty.querySelector('strong').textContent='未识别到修图软件';
       $('editorEmptyText').textContent=isTouch
         ?'点下方「系统分享」可选择任意已安装的修图应用。'
-        :'添加常用修图软件的 .exe，或用系统打开方式选择一次。';
+        :'添加常用修图软件的 '+(mac?'.app':'.exe')+'，或用系统打开方式选择一次。';
       return;
     }
     empty.hidden=true;
@@ -188,7 +190,7 @@ function setupEditors({getItems,inBin,locked,source,send,message,icon,touch}){
     showError('');
     if(!send){
       const hit=editors.find(e=>e.id===editorId);
-      const label=editorId==='openWith'?'系统打开方式':editorId==='reveal'?'资源管理器':editorId==='systemShare'?'系统分享':(hit?.name||'修图软件');
+      const label=editorId==='openWith'?'系统打开方式':editorId==='reveal'?revealName:editorId==='systemShare'?'系统分享':(hit?.name||'修图软件');
       if(hit)lastEditorId=hit.id;
       closeDialog();
       message('演示模式 · 将在 '+label+' 中打开 '+online.length+' 张照片');
@@ -219,7 +221,7 @@ function setupEditors({getItems,inBin,locked,source,send,message,icon,touch}){
     if(state==='preparing')return;
     showError('');
     if(send)send('addEditor');
-    else message('演示模式 · 桌面版可从此处选择 .exe 程序');
+    else message('演示模式 · 桌面版可从此处选择 '+(mac?'.app':'.exe')+' 程序');
   };
   $('editorOpenWith').onclick=()=>{if(!$('editorOpenWith').disabled)launch('openWith')};
   $('editorReveal').onclick=()=>launch('reveal');
@@ -301,7 +303,8 @@ function setupEditors({getItems,inBin,locked,source,send,message,icon,touch}){
         if(data?.ok){
           closeDialog();
           const name=data.editorName||'修图软件';
-          if(name==='资源管理器')message('已在资源管理器中显示');
+          if(name==='访达')message('已在访达中显示');
+          else if(name==='资源管理器')message('已在资源管理器中显示');
           else if(name==='系统打开方式')message('已调用系统打开方式');
           else if(name==='系统分享')message('已打开系统分享'+(data.skipped?'，跳过 '+data.skipped+' 张离线':''));
           else message('已在 '+name+' 中打开 '+data.launched+' 张'+(data.skipped?'，跳过 '+data.skipped+' 张离线':''));

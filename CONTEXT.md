@@ -1,6 +1,6 @@
 # Photo Desk 工作区交接
 
-**2026-12-17 · Windows 与 Android v0.14.0-rc1（预发布）**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
+**2026-12-17 · Windows、macOS 与 Android v0.14.0-rc2（预发布）**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
 
 桌面版支持真实目录导入、评分持久化、软件回收站和独立的相框导出。**单张按 Delete 会直接移动原文件，多选时只确认一次。彻底删除或清空需在回收站内另行确认，永久删除不经过 Windows 回收站。** 测试继续使用独立临时图库和一次性副本。浏览器设计稿只操作离线样片，刷新后重置。v0.1.0 发布版保持不变，新版本另行发布。
 
@@ -14,6 +14,7 @@
 
 ## 桌面版进度
 
+- 2026-12-17 v0.14.0-rc2 预发布：新增 macOS 原生版（[mac/](mac/)，Swift + AppKit + WKWebView，共享前端资源），实现选片、标签筛选、相框导出、回收站与恢复、外部编辑器、检查更新和本机图库，快捷键与文案按 macOS 适配；共享前端改动以 `window.photoDeskMac` 隔离，不影响 Windows 与 Android。本机通过 `--self-test` 与 `--smoke-test`（真实 WKWebView 界面）。预发布包包含 macOS arm64 应用（临时签名、未公证）、重新交叉编译的 Windows 免安装版/安装包，以及沿用预发布测试证书签名的 Android APK。
 - 2026-12-17 v0.14.0-rc1 预发布：新增照片标签与标签筛选。双端与离线原型可给单张或多选照片添加、移除标签，输入时合并全部图库标签与当前照片标签作为建议，点击即生效并可在弹窗内撤销；顶部标签下拉按当前范围计数、只选一个标签，与相册、文件夹、地图、评分和设备/镜头筛选叠加，切换目录或标签消失时自动复位。交互见[标签设计](docs/superpowers/specs/2026-12-16-tags-design.md)，共享逻辑与弹窗在 [tags.js](design/tags.js)。Windows（[Photos.cs](app/Photos.cs)、[Catalog.cs](app/Catalog.cs)、[Session.cs](app/Session.cs)、[TagTests.cs](tests/Desktop/TagTests.cs)）与 Android（[Library.java](android/src/io/github/rayyu999/photodesk/Library.java)、[Smoke.java](android/tests/Smoke.java)）沿用 `edit` 协议读写 `tags`。Chrome 离线原型回归（[preview.cjs](tests/preview.cjs)）与 Android 资源触控回归（[touch.cjs](android/tests/touch.cjs)，桥接为模拟）通过；Windows .NET 测试与 Android APK/模拟器尚未在对应平台复跑。
 - 2026-12-15 v0.13.1：修复 Windows 读取富士 RAF 内嵌 JPEG 的 NUL 填充镜头字段（WIC 返回 `string[]`）导致所有 RAF 显示「未记录镜头」的问题；镜头与 GPS 方向文本统一兼容字符串数组，新增元数据版本让旧图库按 F5 自动补读镜头，保留评分、文件版本与原图。新增 [LensTests.cs](tests/Desktop/LensTests.cs) 回归测试，Windows 全套测试通过。
 - 2026-12-15 照片定位与照片地图（随 v0.13.0 发布）：Windows 与 Android 在 EXIF 中读取并显示 GPS 坐标和离线城市库推断的「附近城市」，Windows 覆盖 JPEG、富士 RAF 内嵌 JPEG 与 TIFF 类 RAW，Android 10+ 系统相册按需申请 `ACCESS_MEDIA_LOCATION`（不申请设备定位）。旧图库和相册 EXIF 缓存自动补读定位，保留评分、版本与原图。新增共享的 [map.js](design/map.js)、[map.css](design/map.css) 与 [map-data.js](design/map-data.js)（Natural Earth v5.1.2 离线底图，含城市、陆地、湖泊、河流和建成区，生成脚本 [map-data.cjs](tools/map-data.cjs)），侧栏「照片地图」按屏幕聚合带张数的缩略图、可分组看大图或带入选片网格，在线 OpenStreetMap 街道图仅在用户确认后加载。离线原型、Android 触控回归、Android 模拟器测试和 Windows 单元/WebView2 回归已通过。
@@ -61,6 +62,8 @@
 - **删除保护**　逐项核对身份和版本，文件被替换或修改后，原版本的回收请求会被拒绝。只允许从软件回收站二次确认永久删除。离线、权限不足或无法核实的文件保留并说明原因。
 
 ## 已验证与待验证
+
+macOS 原生版（v0.14.0，`mac/`，Swift + AppKit + WKWebView，共享前端资源）已实现选片、标签筛选、相框导出、回收站与恢复、外部编辑器、检查更新和本机图库。本机通过 `--self-test`（核心与桥接引擎）和 `--smoke-test`（真实 WKWebView 界面：导入、评分、撤销、回收恢复、快捷键与 Mac 文案），未改动 Windows 与 Android。待验证：真实网络检查更新、外部编辑器与自定义 `.app` 启动、原生选择对话框、真实 RAW/HEIC 解码、NAS 目录与大批量性能；未公证与签名，仅本机试用。
 
 v0.7.1 通过 Windows `build.ps1 -Installer -Test`（525 条 PASS）与 Chrome 离线回归。用独立目录和注册表项验证默认静默安装、取消、自选中文路径、同名文件冲突、升级沿用路径、改装到另一目录、卸载和无关文件保留。另在隔离桌面验证系统选目录对话框的确认与取消。用 WebView2 验证选片和相框的设置快捷键、Esc 关闭与更新检查。测试安装窗口的截图使用示例路径。
 

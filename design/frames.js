@@ -4,6 +4,7 @@
 function setupFrames({library,source,send,getCurrent}) {
   const $=id=>document.getElementById(id);
   const page=$('framePage'), picker=$('framePicker'), status=$('frameStatus');
+  if(window.photoDeskMac&&$('frameFiles'))$('frameFiles').title='单独选择文件，不加入图库 · ⌘ + I';
   const canvas=$('frameCanvas'), ctx=canvas.getContext('2d');
   const defaults={size:2048,margin:6,border:0,background:'white',borderAt:'photo',format:'jpg'};
   const groups={frameSize:'size',frameBackground:'background',frameBorderAt:'borderAt',frameFormat:'format'};
@@ -107,7 +108,7 @@ function setupFrames({library,source,send,getCurrent}) {
       e.preventDefault();
       return;
     }
-    if(e.ctrlKey&&e.key.toLowerCase()==='i'){e.preventDefault();if(!e.repeat)$('frameFiles').click();return}
+    if((window.photoDeskMac?e.metaKey:e.ctrlKey)&&e.key.toLowerCase()==='i'){e.preventDefault();if(!e.repeat)$('frameFiles').click();return}
     if(e.key==='F5')e.preventDefault();
     if(e.ctrlKey||e.metaKey||e.altKey||e.target.closest('input,select,aside'))return;
     if(e.key==='ArrowRight'||e.key==='ArrowLeft'){

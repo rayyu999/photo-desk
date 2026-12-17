@@ -1,10 +1,12 @@
 # Photo Desk · 本地选片台
 
-Photo Desk 是一款支持 Windows 和 Android 的本地选片工具。直接浏览照片，用数字键或触屏打星，再筛出值得精修的照片。也可以独立打开相框工具，把横竖照片统一导出为正方形。导入时只建立索引，评分保存在各自设备上，不改写原图或 EXIF。
+Photo Desk 是一款支持 Windows、macOS 和 Android 的本地选片工具。直接浏览照片，用数字键或触屏打星，再筛出值得精修的照片。也可以独立打开相框工具，把横竖照片统一导出为正方形。导入时只建立索引，评分保存在各自设备上，不改写原图或 EXIF。
 
 **[下载 Windows x64 版](https://github.com/rayyu999/photo-desk/releases/latest)**　·　[直接下载免安装版](https://github.com/rayyu999/photo-desk/releases/latest/download/PhotoDesk.exe)　·　[安装与更新](#安装与更新)　·　[相框导出](#相框导出)　·　[评分筛选与多选](#评分筛选与多选)　·　[RAW 选片](#raw-选片)　·　[照片定位与地图](#照片定位与地图)　·　[构建与验证](#构建与验证)
 
 **[下载 Android v0.13.1 安装包 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.13.1/PhotoDesk-Android.apk)**　·　[安卓安装与使用说明](android/README.md)　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/v0.13.1)
+
+**[下载 macOS arm64 测试版](https://github.com/rayyu999/photo-desk/releases/download/v0.14.0-rc2/PhotoDesk-macOS-arm64.zip)**（预发布，未公证）　·　[macOS 构建与验证](#macos)
 
 ![Photo Desk 网格视图，左侧按文件夹和评分分类，右侧四列缩略图显示文件名和星级](docs/screenshots/grid.webp)
 
@@ -142,6 +144,20 @@ JPEG 质量可在 60–100 之间调节。原图档默认 100，固定档默认 
 网络测试独占创建一个随机子目录，仅在其中导入、移动和删除登记的副本。测试不会修改权限、映射盘或网络配置。完成后按文件身份和 SHA-256 核对副本，只删除已核对的副本和空目录。失败时可能留下测试子目录，请只检查输出中标出的相对目录，勿清空测试根。
 
 [RAW 测试记录](docs/desktop/raw-verification.md)　·　[NAS 与回收站测试](docs/desktop/verification.md)
+
+### macOS
+
+本机 macOS 使用 Swift 与 AppKit、WKWebView，共享 `design/` 和 `app/ui/` 的前端资源，功能与 Windows 版一致（选片、标签与筛选、相框导出、回收站、外部编辑器、检查更新）。需要 Xcode 命令行工具中的 Swift 编译器。预发布包解压得到 `PhotoDesk.app`，仅支持 Apple Silicon（arm64）、macOS 12 及以上；临时签名未公证，首次打开可能需要右键选择「打开」。
+
+```bash
+./mac/build.sh
+./dist/PhotoDesk.app/Contents/MacOS/PhotoDesk --self-test
+./dist/PhotoDesk.app/Contents/MacOS/PhotoDesk --smoke-test --home "$(mktemp -d)"
+```
+
+- `mac/build.sh` 输出 `dist/PhotoDesk.app`，做本机架构的临时签名（ad-hoc），未公证，仅适合本机试用。可用 `--home <目录>` 或环境变量 `PHOTODESK_HOME` 指定独立图库位置，默认 `~/Library/Application Support/PhotoDesk`。
+- `--self-test` 用临时目录和样片副本验证扫描、元数据、预览缓存、评分与标签、相框导出、回收与恢复、更新解析及桥接引擎。
+- `--smoke-test` 用独立空图库启动真实 WKWebView 界面，自动完成导入、评分、撤销、回收恢复和快捷键检查后退出。两者都不接触用户原图。
 
 ## 设计资料
 

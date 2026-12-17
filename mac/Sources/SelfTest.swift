@@ -1,0 +1,632 @@
+import Foundation
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+
+private var failures: [String] = []
+
+private func check(_ condition: Bool, _ name: String, _ detail: @autoclosure () -> String = "") {
+    if condition {
+        print("ok - \(name)")
+    } else {
+        let extra = detail()
+        failures.append(name + (extra.isEmpty ? "" : " (\(extra))"))
+        print("FAIL - \(name)" + (extra.isEmpty ? "" : " — \(extra)"))
+    }
+}
+
+private func makeImage(width: Int, height: Int, r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat = 1) -> CGImage {
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(red: r, green: g, blue: b, alpha: a)
+    ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    return ctx.makeImage()!
+}
+
+@discardableResult
+private func writeImage(path: String, image: CGImage, format: String = "jpg", props: [CFString: Any] = [:]) -> Bool {
+    let type = (format == "png" ? UTType.png.identifier : UTType.jpeg.identifier) as CFString
+    guard let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, type, 1, nil) else {
+        return false
+    }
+    CGImageDestinationAddImage(dest, image, props as CFDictionary)
+    return CGImageDestinationFinalize(dest)
+}
+
+private func imageSize(of data: Data) -> (Int, Int)? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+          let w = (props[kCGImagePropertyPixelWidth as String] as? NSNumber)?.intValue,
+          let h = (props[kCGImagePropertyPixelHeight as String] as? NSNumber)?.intValue else { return nil }
+    return (w, h)
+}
+
+private func waitUntil(_ timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if condition() { return true }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    }
+    return condition()
+}
+
+private func testCore() {
+    let fm = FileManager.default
+    let root = canonicalPath(NSTemporaryDirectory() + "/photodesk-selftest-" + uuidHex())
+    defer { try? fm.removeItem(atPath: root) }
+    do {
+        let home = root + "/home"
+        let photosDir = root + "/photos"
+        let subDir = photosDir + "/sub"
+        let hiddenDir = photosDir + "/.Trash"
+        try fm.createDirectory(atPath: subDir, withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: hiddenDir, withIntermediateDirectories: true)
+        let aPath = photosDir + "/a.jpg"
+        let bPath = photosDir + "/b.png"
+        let metaPath = photosDir + "/meta.jpg"
+        let dPath = subDir + "/d.jpg"
+        let textPath = photosDir + "/c.txt"
+        let linkPath = photosDir + "/link.jpg"
+        let hiddenPath = hiddenDir + "/ignored.jpg"
+        let jpegProps: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
+        _ = jpegProps
+        guard writeImage(path: aPath, image: makeImage(width: 80, height: 60, r: 0.9, g: 0.1, b: 0.1)),
+              writeImage(path: bPath, image: makeImage(width: 40, height: 80, r: 0.1, g: 0.2, b: 0.9, a: 0.5), format: "png"),
+              writeImage(path: dPath, image: makeImage(width: 64, height: 48, r: 0.1, g: 0.8, b: 0.2)),
+              writeImage(path: hiddenPath, image: makeImage(width: 20, height: 20, r: 0.5, g: 0.5, b: 0.5)) else {
+            check(false, "generate sample images")
+            return
+        }
+        let metaProps: [CFString: Any] = [
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "X-T5"],
+            kCGImagePropertyExifDictionary: [
+                kCGImagePropertyExifLensMake: "FUJIFILM",
+                kCGImagePropertyExifLensModel: "XF 35mm F1.4 R",
+                kCGImagePropertyExifDateTimeOriginal: "2026:05:06 07:08:09"
+            ],
+            kCGImagePropertyGPSDictionary: [
+                kCGImagePropertyGPSLatitude: 31.2,
+                kCGImagePropertyGPSLatitudeRef: "N",
+                kCGImagePropertyGPSLongitude: 121.5,
+                kCGImagePropertyGPSLongitudeRef: "E"
+            ]
+        ]
+        check(writeImage(path: metaPath, image: makeImage(width: 80, height: 60, r: 0.3, g: 0.4, b: 0.5), props: metaProps),
+              "write meta sample")
+        try Data("notes".utf8).write(to: URL(fileURLWithPath: textPath))
+        try fm.createSymbolicLink(atPath: linkPath, withDestinationPath: aPath)
+
+        // Scanner
+        let catalog = try Catalog(home: home)
+        let folder = try catalog.register(folder: Folder(path: photosDir + "/", recursive: true))
+        check(folder.path == canonicalPath(photosDir), "register canonical folder")
+        let job = ScanJob()
+        var progressCalls = 0
+        let summary = FolderScanner.scan(root: folder, cacheDir: catalog.cacheDir, job: job) { _ in progressCalls += 1 }
+        check(summary.seen.count == 4, "scan sees supported regular files", "\(summary.seen.count)")
+        check(summary.unsupported == 1, "scan counts unsupported files", "\(summary.unsupported)")
+        check(summary.skipped == 1, "scan skips symlink", "\(summary.skipped)")
+        check(!summary.seen.contains(linkPath) && !summary.seen.contains(hiddenPath), "scan ignores symlink and .Trash")
+        check(progressCalls >= 1, "scan delivers progress")
+        let files = try summary.seen.sorted().map { try Media.readFound(path: $0) }
+        let meta = files.first { $0.path == canonicalPath(metaPath) }
+        check(meta?.info.width == 80 && meta?.info.height == 60, "metadata dimensions")
+        check(meta?.info.camera == "X-T5", "metadata camera", "\(meta?.info.camera ?? "nil")")
+        check(meta?.info.lens == "XF 35mm F1.4 R", "metadata lens", "\(meta?.info.lens ?? "nil")")
+        check(meta?.info.date == "2026.05.06 07:08:09", "metadata exif date", "\(meta?.info.date ?? "nil")")
+        check(meta?.info.fromExif == true, "metadata fromExif")
+        check(abs((meta?.info.location?.lat ?? 0) - 31.2) < 0.001 &&
+              abs((meta?.info.location?.lon ?? 0) - 121.5) < 0.001, "metadata gps")
+        check(meta?.info.metaVersion == 2 && meta?.info.locationChecked == true, "metadata version")
+
+        let merged = try catalog.mergeFound(files)
+        check(merged.count == 4 && catalog.photos.count == 4, "catalog merge stores photos")
+        let a = catalog.activeByPath(aPath)
+        let b = catalog.activeByPath(bPath)
+        check(a != nil && b != nil, "catalog indexes active paths")
+        guard let photoA = a, let photoB = b else { return }
+
+        // Orientation + previews
+        let orientPath = root + "/orient.jpg"
+        check(writeImage(path: orientPath, image: makeImage(width: 80, height: 60, r: 0.7, g: 0.2, b: 0.2),
+                         props: [kCGImagePropertyOrientation: 6]), "write orientation sample")
+        let orientFile = try Media.readFound(path: orientPath)
+        check(orientFile.info.orientation == 6 && orientFile.info.width == 60 && orientFile.info.height == 80,
+              "orientation swaps dimensions", "\(orientFile.info.width)x\(orientFile.info.height) o=\(orientFile.info.orientation)")
+        let oriented = try Media.loadOriented(path: orientPath, maxPixel: 512)
+        check(oriented.width == 60 && oriented.height == 80, "oriented decode", "\(oriented.width)x\(oriented.height)")
+
+        let previews = PreviewStore(home: home)
+        let jpegPreview = try previews.data(for: photoA, edge: 512)
+        check(jpegPreview.count > 100 && jpegPreview[0] == 0xFF && jpegPreview[1] == 0xD8, "jpeg preview bytes")
+        let pngPreview = try previews.data(for: photoB, edge: 512)
+        check(pngPreview.count > 50 && pngPreview[0] == 0x89 && pngPreview[1] == 0x50, "png preview stays png")
+        let cachedFiles = (try? fm.contentsOfDirectory(atPath: catalog.cacheDir)) ?? []
+        check(cachedFiles.contains { $0.hasPrefix("pd1.\(photoA.id).\(photoA.version).512.") }, "preview cache file")
+        previews.remove(photoA.id)
+        check(waitUntil(1.0) { !((try? fm.contentsOfDirectory(atPath: catalog.cacheDir)) ?? [])
+            .contains { $0.hasPrefix("pd1.\(photoA.id).") } }, "preview remove deletes cache")
+        var removedThrew = false
+        do { _ = try previews.data(for: photoA, edge: 512) } catch { removedThrew = true }
+        check(removedThrew, "preview removed id rejected")
+
+        // Edits, persistence, tags
+        let editedA = try catalog.prepareEdit(ticket: Ticket(id: photoA.id, version: photoA.version),
+                                              stars: 4, tags: [" 旅行 ", "旅行", "胶片"],
+                                              hasStars: true, hasTags: true)
+        check(editedA.tags == ["旅行", "胶片"], "tags normalized", "\(editedA.tags)")
+        try catalog.commitEdits([editedA])
+        check(catalog.photos[photoA.id]?.stars == 4 && catalog.photos[photoA.id]?.tags == ["旅行", "胶片"],
+              "edit persisted in memory")
+        let badVersion = (try? catalog.prepareEdit(ticket: Ticket(id: photoA.id, version: "wrong"),
+                                                   stars: 2, tags: nil, hasStars: true, hasTags: false)) == nil
+        check(badVersion, "edit rejects stale version")
+        let emptyTag = (try? TagRules.normalize(["  "])) == nil
+        check(emptyTag, "empty tag rejected")
+        let longTag = (try? TagRules.normalize([String(repeating: "a", count: 33)])) == nil
+        check(longTag, "long tag rejected")
+        let manyTags = (try? TagRules.normalize((0..<31).map { "t\($0)" })) == nil
+        check(manyTags, "tag count limit")
+        let controlTag = (try? TagRules.normalize(["a\u{0001}b"])) == nil
+        check(controlTag, "control tag rejected")
+
+        let reloaded = try Catalog(home: home)
+        check(reloaded.photos[photoA.id]?.stars == 4 && reloaded.photos[photoA.id]?.tags == ["旅行", "胶片"],
+              "edit survives reload")
+        check(reloaded.folders == catalog.folders, "folders survive reload")
+        let unchanged = try reloaded.mergeFound(files)
+        check(unchanged.isEmpty, "unchanged rescan does not rewrite", "\(unchanged.count)")
+
+        // Missing file handling
+        try fm.removeItem(atPath: dPath)
+        let secondScan = FolderScanner.scan(root: folder, cacheDir: reloaded.cacheDir, job: ScanJob()) { _ in }
+        let missing = try reloaded.markMissing(folder: folder, seen: secondScan.seen)
+        check(missing.count == 1 && missing.first?.offline == true, "missing file marked offline")
+        guard let offlinePhoto = missing.first else { return }
+        let offlineEdit = (try? reloaded.prepareEdit(ticket: Ticket(id: offlinePhoto.id, version: offlinePhoto.version),
+                                                     stars: 1, tags: nil, hasStars: true, hasTags: false)) == nil
+        check(offlineEdit, "offline photo cannot be edited")
+        try reloaded.applyLibraryAndJournal(removeIds: [offlinePhoto.id], updates: [], newJournal: [])
+
+        // Frame export
+        let frameSrc = root + "/frame-src"
+        let frameOut = root + "/frame-out"
+        try fm.createDirectory(atPath: frameSrc, withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: frameOut, withIntermediateDirectories: true)
+        let srcPath = frameSrc + "/pic.jpg"
+        check(writeImage(path: srcPath, image: makeImage(width: 80, height: 60, r: 0.8, g: 0.3, b: 0.2)), "write frame source")
+        let sourceBytes = try Data(contentsOf: URL(fileURLWithPath: srcPath))
+        let framePhoto = try FrameExport.open(path: srcPath, home: home)
+        let fixed = FrameOptions(size: 1080, margin: 6, border: 20, background: "white",
+                                 borderAt: "photo", format: "jpg", quality: 95)
+        let out1 = try FrameExport.write(photo: framePhoto, directory: frameOut, options: fixed, cancel: { false })
+        check(out1 == frameOut + "/pic-相框.jpg", "frame output name", out1)
+        if let bytes = fm.contents(atPath: out1), let size = imageSize(of: bytes) {
+            check(size.0 == 1080 && size.1 == 1080, "frame fixed canvas dimensions", "\(size)")
+        } else {
+            check(false, "frame output readable")
+        }
+        let out2 = try FrameExport.write(photo: framePhoto, directory: frameOut, options: fixed, cancel: { false })
+        check(out2 == frameOut + "/pic-相框 (2).jpg", "frame avoids overwrite", out2)
+        let original = FrameOptions(size: 0, margin: 10, border: 0, background: "black",
+                                    borderAt: "canvas", format: "png", quality: nil)
+        let out3 = try FrameExport.write(photo: framePhoto, directory: frameOut, options: original, cancel: { false })
+        check(out3.hasSuffix(".png"), "frame png output", out3)
+        if let bytes = fm.contents(atPath: out3) {
+            check(bytes[0] == 0x89 && bytes[1] == 0x50, "frame png signature")
+            if let size = imageSize(of: bytes) {
+                check(size.0 == 100 && size.1 == 100, "original canvas math", "\(size)")
+            }
+        }
+        let afterBytes = try Data(contentsOf: URL(fileURLWithPath: srcPath))
+        check(afterBytes == sourceBytes, "frame export leaves original untouched")
+        let badOptions = FrameOptions(size: 999, margin: 6, border: 0, background: "white",
+                                      borderAt: "photo", format: "jpg", quality: 95)
+        check((try? FrameExport.write(photo: framePhoto, directory: frameOut, options: badOptions, cancel: { false })) == nil,
+              "frame rejects invalid options")
+        check((try? FrameExport.destination(root + "/nope", home: home)) == nil, "frame rejects missing destination")
+        let readOnlyDir = root + "/readonly"
+        try fm.createDirectory(atPath: readOnlyDir, withIntermediateDirectories: true)
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnlyDir)
+        var directoryError = false
+        do {
+            _ = try FrameExport.write(photo: framePhoto, directory: readOnlyDir, options: fixed, cancel: { false })
+        } catch is FrameDirectoryError {
+            directoryError = true
+        } catch {
+            directoryError = false
+        }
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnlyDir)
+        check(directoryError, "frame reports directory errors")
+        let cancelImmediately = (try? FrameExport.write(photo: framePhoto, directory: frameOut, options: fixed, cancel: { true })) == nil
+        check(cancelImmediately, "frame respects cancel")
+        try Data("changed!".utf8).write(to: URL(fileURLWithPath: srcPath))
+        check((try? FrameExport.write(photo: framePhoto, directory: frameOut, options: fixed, cancel: { false })) == nil,
+              "frame detects changed source")
+
+        // Trash workflow
+        let trashHome = root + "/trash-home"
+        let trashRootDir = root + "/trash-root"
+        let trashSub = trashRootDir + "/nested"
+        try fm.createDirectory(atPath: trashSub, withIntermediateDirectories: true)
+        let tPath = trashSub + "/t.jpg"
+        let uPath = trashSub + "/u.jpg"
+        check(writeImage(path: tPath, image: makeImage(width: 50, height: 40, r: 0.2, g: 0.5, b: 0.8)), "write trash sample")
+        check(writeImage(path: uPath, image: makeImage(width: 40, height: 50, r: 0.8, g: 0.5, b: 0.2)), "write trash sample 2")
+        let trashCatalog = try Catalog(home: trashHome)
+        let trashFolder = try trashCatalog.register(folder: Folder(path: trashRootDir, recursive: true))
+        let trashFiles = [try Media.readFound(path: canonicalPath(tPath)), try Media.readFound(path: canonicalPath(uPath))]
+        _ = try trashCatalog.mergeFound(trashFiles)
+        guard let tp = trashCatalog.activeByPath(canonicalPath(tPath)) else {
+            check(false, "trash sample indexed")
+            return
+        }
+        let batch = TrashOps.newBatch()
+        let plan = try TrashOps.planRecycle(tp, folders: trashCatalog.folders, batch: batch)
+        let op = PendingOp(op: uuidHex(), action: "trash", before: tp, after: plan.after)
+        try trashCatalog.transaction { trashCatalog.journal.append(op) }
+        try trashCatalog.applyLibraryAndJournal(removeIds: [], updates: [], newJournal: trashCatalog.journal)
+        let reservedDuring = trashCatalog.isReserved(plan.before.path)
+        check(reservedDuring, "pending op reserves path")
+        try TrashOps.execute(plan)
+        try trashCatalog.applyLibraryAndJournal(removeIds: [], updates: [plan.after!], newJournal: [])
+        let trashed = trashCatalog.photos[tp.id]!
+        check(trashed.trashed && !fm.fileExists(atPath: tPath), "recycle moved original")
+        check(fm.fileExists(atPath: trashed.trashPath ?? ""), "trash file exists at destination")
+        check(TrashOps.binStatus(trashed) == "ok", "trash status ok")
+        let warnings = TrashOps.writeManifests([trashed])
+        check(warnings.isEmpty, "manifest written", "\(warnings.map { $0.reason })")
+        let batchDir = trashFolder.path + "/.photodesk-trash/" + batch
+        if let manifestData = fm.contents(atPath: batchDir + "/manifest.json"),
+           let index = try? JSONDecoder().decode(ManifestIndex.self, from: manifestData) {
+            check(index.batch == batch && index.items.count == 1 && index.items[0].id == tp.id, "manifest contents")
+        } else {
+            check(false, "manifest readable")
+        }
+        let restoredPlan = try TrashOps.planRestore(trashed)
+        try TrashOps.execute(restoredPlan)
+        try trashCatalog.applyLibraryAndJournal(removeIds: [], updates: [restoredPlan.after!], newJournal: [])
+        check(fm.fileExists(atPath: tPath) && !fm.fileExists(atPath: trashed.trashPath ?? ""), "restore moved back")
+        check(!fm.fileExists(atPath: batchDir), "restore cleans empty batch and manifest")
+        let restored = trashCatalog.photos[tp.id]!
+        check(!restored.trashed && TrashOps.binStatus(restored) == "unverified", "restore clears trash state")
+        // recycle + purge
+        let batch2 = TrashOps.newBatch()
+        let plan2 = try TrashOps.planRecycle(restored, folders: trashCatalog.folders, batch: batch2)
+        try TrashOps.execute(plan2)
+        try trashCatalog.applyLibraryAndJournal(removeIds: [], updates: [plan2.after!], newJournal: [])
+        let trashed2 = trashCatalog.photos[tp.id]!
+        _ = TrashOps.writeManifests([trashed2])
+        let purgePlan = try TrashOps.planPurge(trashed2)
+        try TrashOps.execute(purgePlan)
+        try trashCatalog.applyLibraryAndJournal(removeIds: [tp.id], updates: [], newJournal: [])
+        check(!fm.fileExists(atPath: trashed2.trashPath ?? ""), "purge deletes file")
+        check(trashCatalog.photos[tp.id] == nil, "purge removes catalog record")
+        check(!fm.fileExists(atPath: trashFolder.path + "/.photodesk-trash/" + batch2), "purge cleans batch dir")
+
+        // Untouched sibling remains original
+        let uBytes = try Data(contentsOf: URL(fileURLWithPath: uPath))
+        check(uBytes.count > 100, "sibling file untouched")
+
+        // Pending reconciliation probes
+        let probeBase = try Media.readFound(path: canonicalPath(uPath))
+        let probePhoto = Photo(id: "probe", path: probeBase.path, stamp: probeBase.stamp, info: probeBase.info, version: "v")
+        let pBatch = TrashOps.newBatch()
+        let pPlan = try TrashOps.planRecycle(probePhoto, folders: trashCatalog.folders, batch: pBatch)
+        try TrashOps.execute(pPlan)
+        let movedOp = PendingOp(op: "op1", action: "trash", before: probePhoto, after: pPlan.after)
+        let probeMoved = Engine.probePending(movedOp)
+        check(probeMoved.kind == "trashed" && !probeMoved.uncertain, "probe pending trash success", probeMoved.kind)
+        let unsavedSource = trashRootDir + "/unsaved.jpg"
+        check(writeImage(path: unsavedSource, image: makeImage(width: 30, height: 30, r: 0.5, g: 0.1, b: 0.1)), "write probe source")
+        let unsavedFile = try Media.readFound(path: unsavedSource)
+        let unsavedPhoto = Photo(id: "probe2", path: unsavedFile.path, stamp: unsavedFile.stamp, info: unsavedFile.info, version: "v")
+        let unsavedPlan = try TrashOps.planRecycle(unsavedPhoto, folders: trashCatalog.folders, batch: TrashOps.newBatch())
+        let probeCancel = Engine.probePending(PendingOp(op: "op2", action: "trash", before: unsavedPhoto, after: unsavedPlan.after))
+        check(probeCancel.kind == "cancelled", "probe pending trash cancelled", probeCancel.kind)
+        try? fm.removeItem(atPath: pPlan.after!.trashPath!)
+        TrashOps.cleanup(pPlan.after!)
+
+        // Update version parsing
+        let avail = Updates.parse(status: 302, location: "https://github.com/rayyu999/photo-desk/releases/tag/v0.15.0", current: "0.14.0")
+        check(avail.result.state == "available" && avail.result.latest == "0.15.0" && avail.page?.hasSuffix("/v0.15.0") == true,
+              "update available")
+        let current = Updates.parse(status: 301, location: "https://github.com/rayyu999/photo-desk/releases/tag/v0.14.0", current: "0.14.0")
+        check(current.result.state == "current", "update current")
+        let ahead = Updates.parse(status: 302, location: "https://github.com/rayyu999/photo-desk/releases/tag/0.13.9", current: "0.14.0")
+        check(ahead.result.state == "ahead", "update ahead")
+        let invalid = Updates.parse(status: 302, location: "https://github.com/rayyu999/photo-desk/releases/tag/nightly", current: "0.14.0")
+        check(invalid.result.state == "invalid", "update invalid tag")
+        let unavailable = Updates.parse(status: 200, location: nil, current: "0.14.0")
+        check(unavailable.result.state == "unavailable", "update unavailable")
+    } catch {
+        check(false, "self-test threw", errorText(of: error))
+    }
+}
+
+
+private func testEngine() {
+    let fm = FileManager.default
+    let root = canonicalPath(NSTemporaryDirectory() + "/photodesk-engine-test-" + uuidHex())
+    defer { try? fm.removeItem(atPath: root) }
+    do {
+        let home = root + "/home"
+        let photosDir = root + "/photos"
+        let subDir = photosDir + "/sub"
+        let frameOut = root + "/frame-out"
+        try fm.createDirectory(atPath: subDir, withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: frameOut, withIntermediateDirectories: true)
+        let aPath = photosDir + "/a.jpg"
+        let bPath = subDir + "/b.png"
+        let cPath = photosDir + "/c.jpg"
+        let textPath = photosDir + "/notes.txt"
+        check(writeImage(path: aPath, image: makeImage(width: 80, height: 60, r: 0.9, g: 0.1, b: 0.1)), "engine sample a")
+        check(writeImage(path: bPath, image: makeImage(width: 40, height: 60, r: 0.1, g: 0.2, b: 0.9), format: "png"), "engine sample b")
+        check(writeImage(path: cPath, image: makeImage(width: 60, height: 60, r: 0.2, g: 0.8, b: 0.2)), "engine sample c")
+        try Data("notes".utf8).write(to: URL(fileURLWithPath: textPath))
+
+        let hub = PreviewHub()
+        let previews = PreviewStore(home: home)
+        let engine = try Engine(home: home, previews: previews, hub: hub)
+        var sent: [[String: Any]] = []
+        engine.send = { msg in sent.append(msg) }
+        var folderPick: String? = photosDir
+        var filePick: [String] = []
+        var appPick: String? = nil
+        engine.pickFolder = { _, completion in completion(folderPick) }
+        engine.pickFiles = { completion in completion(filePick) }
+        engine.pickApp = { completion in completion(appPick) }
+
+        func typeOf(_ m: [String: Any]) -> String { m["type"] as? String ?? "" }
+        func dataOf(_ m: [String: Any]?) -> [String: Any] { (m?["data"] as? [String: Any]) ?? [:] }
+        func waitType(_ name: String, from index: Int, timeout: TimeInterval = 6) -> [String: Any]? {
+            var found: [String: Any]?
+            let ok = waitUntil(timeout) {
+                if let m = sent.dropFirst(index).first(where: { typeOf($0) == name }) { found = m; return true }
+                return false
+            }
+            return ok ? found : nil
+        }
+        func waitAction(_ name: String, from index: Int, timeout: TimeInterval = 6) -> [String: Any]? {
+            var found: [String: Any]?
+            let ok = waitUntil(timeout) {
+                if let m = sent.dropFirst(index).first(where: {
+                    ($0["type"] as? String) == "binResult" && (($0["data"] as? [String: Any])?["action"] as? String) == name
+                }) { found = m; return true }
+                return false
+            }
+            return ok ? found : nil
+        }
+
+        engine.receive(["action": "ready"])
+        check(waitType("done", from: 0) != nil, "engine ready completes scan", "\(sent.map { typeOf($0) })")
+        check(sent.contains { typeOf($0) == "appVersion" }, "engine posts appVersion")
+        check(sent.contains { typeOf($0) == "frameFolders" }, "engine posts frameFolders")
+
+        var mark = sent.count
+        engine.receive(["action": "choose"])
+        check(waitType("chosen", from: mark) != nil, "engine choose emits chosen")
+        mark = sent.count
+        engine.receive(["action": "import", "recursive": true])
+        let importDone = waitType("done", from: mark)
+        check(importDone != nil, "engine import scan completes", "\(sent.dropFirst(mark).map { typeOf($0) })")
+        check(engine.catalog.folders.count == 1 && engine.catalog.photos.count == 3, "engine import indexes photos",
+              "\(engine.catalog.photos.count)")
+        let batchPhotos = sent.dropFirst(mark).filter { typeOf($0) == "batch" }
+            .flatMap { (($0["data"] as? [String: Any])?["photos"] as? [[String: Any]]) ?? [] }
+        check(batchPhotos.count == 3, "engine batch delivers photos", "\(batchPhotos.count)")
+        let scanning = sent.dropFirst(mark).first { typeOf($0) == "scanning" }
+        check((dataOf(scanning)["imported"] as? Bool) == true &&
+              (dataOf(scanning)["path"] as? String) == canonicalPath(photosDir), "engine scanning payload")
+
+        guard let a = engine.catalog.activeByPath(canonicalPath(aPath)),
+              let b = engine.catalog.activeByPath(canonicalPath(bPath)),
+              let c = engine.catalog.activeByPath(canonicalPath(cPath)) else {
+            check(false, "engine photos active")
+            return
+        }
+        let hubEntry = hub.photo(id: a.id, version: a.version)
+        check(hubEntry != nil && !hubEntry!.isFrame, "engine syncs preview hub")
+        let previewBytes = try previews.data(for: a, edge: 512)
+        check(previewBytes.count > 100, "engine preview decodes")
+
+        // Edits
+        mark = sent.count
+        engine.receive(["action": "edit", "id": a.id, "version": a.version, "stars": 5, "tags": ["旅行", "胶片"], "editId": 1])
+        check(waitType("editResult", from: mark) != nil, "engine single edit result")
+        check(engine.catalog.photos[a.id]?.stars == 5 && engine.catalog.photos[a.id]?.tags == ["旅行", "胶片"],
+              "engine single edit applied")
+        mark = sent.count
+        engine.receive(["action": "edit", "id": a.id, "version": "stale", "stars": 1, "editId": 2])
+        let staleResult = dataOf(waitType("editResult", from: mark))
+        check((staleResult["error"] as? String) != nil && staleResult["photo"] is [String: Any],
+              "engine stale edit returns correction", "\(staleResult)")
+        mark = sent.count
+        engine.receive(["action": "edit", "items": [
+            ["id": a.id, "version": a.version, "stars": 3, "tags": []],
+            ["id": b.id, "version": b.version, "stars": 2]
+        ], "editId": 3])
+        check(waitType("editResult", from: mark) != nil, "engine batch edit result")
+        check(engine.catalog.photos[a.id]?.stars == 3 && engine.catalog.photos[a.id]?.tags == [], "engine batch edit a")
+        check(engine.catalog.photos[b.id]?.stars == 2, "engine batch edit b")
+
+        // Frames
+        let framePhoto = try FrameExport.open(path: cPath, home: home)
+        filePick = [canonicalPath(cPath), canonicalPath(textPath), photosDir + "/missing.jpg"]
+        mark = sent.count
+        engine.receive(["action": "pickFrames"])
+        let pickResult = dataOf(waitType("frameResult", from: mark))
+        let addedShows = (pickResult["added"] as? [[String: Any]]) ?? []
+        let pickIssues = (pickResult["issues"] as? [[String: Any]]) ?? []
+        check(addedShows.count == 1 && pickIssues.count == 2, "engine pickFrames filters invalid",
+              "added=\(addedShows.count) issues=\(pickIssues.count)")
+        let frameId = addedShows.first?["id"] as? String ?? ""
+        let frameVersion = addedShows.first?["version"] as? String ?? ""
+        check(hub.photo(id: frameId, version: frameVersion)?.isFrame == true, "engine frame hub entry")
+        let frameThumb = try previews.data(for: framePhoto, edge: 192)
+        check(frameThumb.count > 50, "engine frame preview decodes")
+
+        folderPick = frameOut
+        mark = sent.count
+        engine.receive(["action": "exportFrames", "items": [["id": frameId, "version": frameVersion]],
+                        "options": ["size": 2048, "margin": 6, "border": 8, "background": "white",
+                                    "borderAt": "photo", "format": "jpg", "quality": 92],
+                        "chooseFolder": true])
+        let exportResult = dataOf(waitType("frameResult", from: mark))
+        let saved = (exportResult["saved"] as? [String]) ?? []
+        check(saved.count == 1 && fm.fileExists(atPath: saved.first ?? ""), "engine frame export saves file",
+              "\(exportResult)")
+        check(engine.catalog.frameFolders.last == frameOut, "engine frame export remembers folder")
+        let exportTypes = sent.dropFirst(mark).map { typeOf($0) }
+        let foldersIndex = exportTypes.lastIndex(of: "frameFolders") ?? -1
+        let resultIndex = exportTypes.lastIndex(of: "frameResult") ?? -1
+        check(foldersIndex >= 0 && foldersIndex < resultIndex, "engine frameFolders posted before frameResult")
+
+        mark = sent.count
+        engine.receive(["action": "frameInfo", "id": frameId, "version": frameVersion])
+        let frameInfo = dataOf(waitType("frameInfo", from: mark))
+        check((frameInfo["info"] as? [String: Any])?["width"] as? Int == 60, "engine frameInfo payload")
+        engine.receive(["action": "removeFrames", "ids": [frameId]])
+        check(hub.photo(id: frameId, version: frameVersion) == nil, "engine removeFrames clears hub")
+
+        folderPick = root + "/missing-out"
+        mark = sent.count
+        engine.receive(["action": "exportFrames", "items": [["id": c.id, "version": c.version]],
+                        "options": ["size": 1080, "margin": 6, "border": 0, "background": "black",
+                                    "borderAt": "photo", "format": "png"],
+                        "chooseFolder": true])
+        let folderErr = dataOf(waitType("frameResult", from: mark))
+        check((folderErr["folderError"] as? Bool) == true && ((folderErr["issues"] as? [Any])?.count ?? 0) == 1,
+              "engine export reports folder error", "\(folderErr)")
+
+        folderPick = frameOut
+        mark = sent.count
+        engine.receive(["action": "setFrameFolder", "mode": "pick"])
+        check((dataOf(waitType("frameResult", from: mark))["dismissed"] as? Bool) == true, "engine setFrameFolder pick")
+        check(engine.catalog.frameFolders.pinned == frameOut, "engine frame pinned folder saved")
+        mark = sent.count
+        engine.receive(["action": "setFrameFolder", "mode": "clear"])
+        check((dataOf(waitType("frameResult", from: mark))["dismissed"] as? Bool) == true, "engine setFrameFolder clear")
+        check(engine.catalog.frameFolders.pinned == nil && engine.catalog.frameFolders.last == nil, "engine frame folders cleared")
+
+        // Editors
+        let appPath = root + "/TestEditor.app"
+        try fm.createDirectory(atPath: appPath + "/Contents", withIntermediateDirectories: true)
+        let plist: [String: Any] = ["CFBundleDisplayName": "测试修图", "CFBundleName": "TestEditor",
+                                    "CFBundleIdentifier": "test.photodesk.editor"]
+        let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try plistData.write(to: URL(fileURLWithPath: appPath + "/Contents/Info.plist"))
+        mark = sent.count
+        engine.receive(["action": "listEditors"])
+        let listResult = dataOf(waitType("editorsList", from: mark))
+        check((listResult["platform"] as? String) == "mac" && listResult["editors"] is [Any], "engine editorsList payload")
+        appPick = appPath
+        mark = sent.count
+        engine.receive(["action": "addEditor"])
+        let addedList = dataOf(waitType("editorsList", from: mark))
+        let addedId = addedList["addedId"] as? String ?? ""
+        let editorRows = (addedList["editors"] as? [[String: Any]]) ?? []
+        check(!addedId.isEmpty && editorRows.contains { ($0["id"] as? String) == addedId && ($0["name"] as? String) == "测试修图" },
+              "engine addEditor adds custom app", "\(addedList)")
+        mark = sent.count
+        engine.receive(["action": "removeEditor", "id": addedId])
+        let removedList = dataOf(waitType("editorsList", from: mark))
+        let afterRows = (removedList["editors"] as? [[String: Any]]) ?? []
+        check(!afterRows.contains { ($0["id"] as? String) == addedId }, "engine removeEditor removes custom app")
+        mark = sent.count
+        engine.receive(["action": "openEditor", "editorId": "missing-editor",
+                        "items": [["id": a.id, "version": "stale"]]])
+        let badEditor = dataOf(waitType("editorResult", from: mark))
+        check((badEditor["ok"] as? Bool) == false && (badEditor["error"] as? String) != nil,
+              "engine openEditor reports stale items", "\(badEditor)")
+
+        // Bin: recycle -> undo -> recycle -> purge
+        mark = sent.count
+        engine.receive(["action": "recycle", "items": [["id": a.id, "version": a.version]]])
+        let recycle1 = waitAction("recycle", from: mark)
+        let recycle1Data = dataOf(recycle1)
+        let token = recycle1Data["token"] as? String ?? ""
+        check((recycle1Data["count"] as? Int) == 1 && !token.isEmpty, "engine recycle returns undo token", "\(recycle1Data)")
+        check(!fm.fileExists(atPath: canonicalPath(aPath)) && engine.catalog.photos[a.id]?.trashed == true,
+              "engine recycle moves file and updates catalog")
+        let recycleTypes = sent.dropFirst(mark).map { typeOf($0) }
+        let libBefore = recycleTypes.lastIndex(of: "library") ?? -1
+        let binIdx = recycleTypes.lastIndex(of: "binResult") ?? -1
+        check(libBefore >= 0 && libBefore < binIdx, "engine library posted before binResult")
+        let hubAfterTrash = hub.photo(id: a.id, version: a.version)
+        check(hubAfterTrash?.photo.trashed == true, "engine preview hub follows trash state")
+        check(recycle1 != nil, "engine recycle result")
+        mark = sent.count
+        engine.receive(["action": "undoBatch", "token": token])
+        let undoData = dataOf(waitAction("undoBatch", from: mark))
+        check((undoData["count"] as? Int) == 1 && fm.fileExists(atPath: canonicalPath(aPath)) &&
+              engine.catalog.photos[a.id]?.trashed == false, "engine undoBatch restores photo")
+        mark = sent.count
+        engine.receive(["action": "recycle", "items": [["id": a.id, "version": a.version]]])
+        _ = waitAction("recycle", from: mark)
+        let trashedA = engine.catalog.photos[a.id]!
+        check(trashedA.trashed, "engine second recycle")
+        mark = sent.count
+        engine.receive(["action": "purge", "item": ["id": a.id, "version": a.version]])
+        let purgeData = dataOf(waitAction("purge", from: mark))
+        check((purgeData["count"] as? Int) == 1 && engine.catalog.photos[a.id] == nil &&
+              !fm.fileExists(atPath: trashedA.trashPath ?? "-"), "engine purge removes photo")
+
+        // Bin: recycle two + emptyBin + forgetMissing behavior
+        mark = sent.count
+        engine.receive(["action": "recycle", "items": [["id": b.id, "version": b.version], ["id": c.id, "version": c.version]]])
+        let recycle2Data = dataOf(waitAction("recycle", from: mark))
+        check((recycle2Data["count"] as? Int) == 2, "engine batch recycle", "\(recycle2Data)")
+        check(!fm.fileExists(atPath: canonicalPath(bPath)) && !fm.fileExists(atPath: canonicalPath(cPath)),
+              "engine batch recycle moved files")
+        // Simulate a missing trash file to check forgetMissing after refresh.
+        let trashedB = engine.catalog.photos[b.id]!
+        if let bp = trashedB.trashPath { try fm.removeItem(atPath: bp) }
+        mark = sent.count
+        engine.receive(["action": "refreshBin"])
+        _ = waitType("library", from: mark)
+        let bShow = (dataOf(sent.dropFirst(mark).first { typeOf($0) == "library" })["photos"] as? [[String: Any]])?
+            .first { ($0["id"] as? String) == b.id }
+        check((bShow?["binStatus"] as? String) == "missing", "engine refreshBin reports missing", "\(String(describing: bShow?["binStatus"]))")
+        mark = sent.count
+        engine.receive(["action": "forgetMissing", "item": ["id": b.id, "version": b.version]])
+        let forgetData = dataOf(waitAction("forgetMissing", from: mark))
+        check((forgetData["count"] as? Int) == 1 && engine.catalog.photos[b.id] == nil, "engine forgetMissing removes record", "\(forgetData)")
+        // emptyBin with c + b? only c remains trashed (b forgotten).
+        let cTrashed = engine.catalog.photos[c.id]!
+        let trashCount = engine.catalog.currentTrashCount()
+        mark = sent.count
+        engine.receive(["action": "emptyBin", "items": [["id": c.id, "version": c.version]], "keep": []])
+        let emptyData = dataOf(waitAction("emptyBin", from: mark))
+        check(trashCount == 1 && (emptyData["count"] as? Int) == 1 && engine.catalog.photos[c.id] == nil &&
+              !fm.fileExists(atPath: cTrashed.trashPath ?? "-"), "engine emptyBin purges verified file", "\(emptyData)")
+
+        // Detach
+        mark = sent.count
+        engine.receive(["action": "detach", "path": canonicalPath(photosDir)])
+        let detachLib = dataOf(waitType("library", from: mark))
+        check((detachLib["folders"] as? [Any])?.isEmpty == true && (detachLib["photos"] as? [Any])?.isEmpty == true,
+              "engine detach clears active library view")
+
+        // Error path: commands rejected while refreshing is covered by state; verify stop/update actions do not crash.
+        engine.receive(["action": "stop"])
+        engine.receive(["action": "stopFrames"])
+        engine.shutdown()
+    } catch {
+        check(false, "engine test threw", errorText(of: error))
+    }
+}
+
+func runSelfTest() -> Bool {
+    failures = []
+    testCore()
+    testEngine()
+    if failures.isEmpty {
+        print("SELF-TEST PASSED")
+        return true
+    }
+    print("SELF-TEST FAILED: \(failures.count) failure(s)")
+    for failure in failures { print("  - \(failure)") }
+    return false
+}

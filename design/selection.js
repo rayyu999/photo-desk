@@ -7,7 +7,8 @@ class PhotoSelection {
   has(id,focus) { return this.many?this.ids.has(id):focus===id; }
   replace(photos) { this.ids=new Map(photos.map(p=>[this.idOf(p),p.version])); }
   all(rows,focus) { this.replace(rows); this.anchor=focus; }
-  pick(rows,focus,id,{ctrlKey,shiftKey,target}={}) {
+  pick(rows,focus,id,{ctrlKey,shiftKey,metaKey,target}={}) {
+    if(metaKey&&window.photoDeskMac)ctrlKey=true;
     const at=target=>rows.findIndex(p=>this.idOf(p)===target);
     if(shiftKey){
       if(this.anchor==null)this.anchor=focus;

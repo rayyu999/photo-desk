@@ -19,6 +19,12 @@ function pickHomePhotos(photos,limit,previous=[],random=Math.random){
 function setupHome({locked,busy,go,src,inBin,addFolder,afterEnter}){
   const $=id=>document.getElementById(id);
   const home=$('homePage'),layout=$('layout');
+  if(window.photoDeskMac){
+    const row=$('homeImport');
+    if(row){row.title='导入目录 · ⌘ + I';row.setAttribute('aria-keyshortcuts','Meta+i');const k=row.querySelector('kbd');if(k)k.textContent='⌘ + I'}
+    const intro=$('homeIntro');
+    if(intro){const p=intro.querySelector('p');if(p)p.textContent='支持本机与已挂载的网络磁盘。原地索引，照片留在原处，评分保存在本机。'}
+  }
   const logo=document.querySelector('.brandmark');
   logo.setAttribute('aria-hidden','true');
   $('homeTitle').prepend(logo.cloneNode(true));

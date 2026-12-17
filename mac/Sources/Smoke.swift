@@ -1,0 +1,296 @@
+import Foundation
+import WebKit
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+
+private var smokeRunner: SmokeRunner?
+
+func runSmokeTest(on delegate: AppDelegate, webView: WKWebView, engine: Engine) {
+    let runner = SmokeRunner(webView: webView, engine: engine)
+    smokeRunner = runner
+    runner.start()
+}
+
+private final class SmokeRunner {
+    let webView: WKWebView
+    let engine: Engine
+    let fm = FileManager.default
+    let root: String
+    let photosDir: String
+    let aPath: String
+    let bPath: String
+    let cPath: String
+    private var finished = false
+    private var failures: [String] = []
+
+    init(webView: WKWebView, engine: Engine) {
+        self.webView = webView
+        self.engine = engine
+        self.root = canonicalPath(NSTemporaryDirectory() + "/photodesk-smoke-" + uuidHex())
+        self.photosDir = root + "/photos"
+        self.aPath = photosDir + "/alpha.jpg"
+        self.bPath = photosDir + "/beta.png"
+        self.cPath = photosDir + "/gamma.jpg"
+    }
+
+    private func check(_ condition: Bool, _ name: String, _ detail: @autoclosure () -> String = "") {
+        if condition {
+            print("ok - smoke: \(name)")
+        } else {
+            let extra = detail()
+            failures.append(name + (extra.isEmpty ? "" : " (\(extra))"))
+            print("FAIL - smoke: \(name)" + (extra.isEmpty ? "" : " — \(extra)"))
+        }
+    }
+
+    private func finish(_ ok: Bool) {
+        if finished { return }
+        finished = true
+        engine.shutdown()
+        try? fm.removeItem(atPath: root)
+        if ok && failures.isEmpty {
+            print("SMOKE PASSED")
+            exit(0)
+        }
+        print("SMOKE FAILED: \(failures.count) failure(s)")
+        for failure in failures { print("  - \(failure)") }
+        exit(1)
+    }
+
+    private func fail(_ message: String) {
+        failures.append(message)
+        print("FAIL - smoke: \(message)")
+        finish(false)
+    }
+
+    private func js(_ code: String, _ completion: @escaping (Any?) -> Void) {
+        webView.evaluateJavaScript(code) { result, error in
+            if let error {
+                completion("JS_ERROR: \(error.localizedDescription)")
+            } else {
+                completion(result)
+            }
+        }
+    }
+
+    private func evalBool(_ code: String, _ completion: @escaping (Bool) -> Void) {
+        js("!!(\(code))") { result in
+            if let number = result as? NSNumber { completion(number.boolValue) } else { completion(false) }
+        }
+    }
+
+    private func evalString(_ code: String, _ completion: @escaping (String) -> Void) {
+        js(code) { result in
+            if let text = result as? String { completion(text) } else { completion("") }
+        }
+    }
+
+    private func waitJS(_ name: String, _ code: String, timeout: TimeInterval = 8, then: @escaping () -> Void) {
+        let deadline = Date().addingTimeInterval(timeout)
+        func tick() {
+            evalBool(code) { ok in
+                if ok { then(); return }
+                if Date() > deadline { self.fail("timeout waiting for \(name)"); return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { tick() }
+            }
+        }
+        tick()
+    }
+
+    private func waitSwift(_ name: String, timeout: TimeInterval = 8, condition: @escaping () -> Bool, then: @escaping () -> Void) {
+        let deadline = Date().addingTimeInterval(timeout)
+        func tick() {
+            if condition() { then(); return }
+            if Date() > deadline { self.fail("timeout waiting for \(name)"); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { tick() }
+        }
+        tick()
+    }
+
+    private func delay(_ seconds: TimeInterval, _ next: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: next)
+    }
+
+    private func makeImage(width: Int, height: Int, r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat = 1) -> CGImage {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(red: r, green: g, blue: b, alpha: a)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx.makeImage()!
+    }
+
+    @discardableResult
+    private func writeImage(path: String, image: CGImage, format: String = "jpg") -> Bool {
+        let type = (format == "png" ? UTType.png.identifier : UTType.jpeg.identifier) as CFString
+        guard let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, type, 1, nil) else {
+            return false
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        return CGImageDestinationFinalize(dest)
+    }
+
+    func start() {
+        do {
+            try fm.createDirectory(atPath: photosDir, withIntermediateDirectories: true)
+            guard writeImage(path: aPath, image: makeImage(width: 240, height: 160, r: 0.85, g: 0.15, b: 0.15)),
+                  writeImage(path: bPath, image: makeImage(width: 160, height: 240, r: 0.1, g: 0.25, b: 0.9), format: "png"),
+                  writeImage(path: cPath, image: makeImage(width: 180, height: 180, r: 0.15, g: 0.75, b: 0.25)) else {
+                fail("could not create smoke samples")
+                return
+            }
+        } catch {
+            fail("could not create smoke directory: \(errorText(of: error))")
+            return
+        }
+        // Replace native pickers so the smoke test can drive the real UI end to end.
+        engine.pickFolder = { [photosDir] _, completion in completion(photosDir) }
+        engine.pickFiles = { completion in completion([]) }
+        engine.pickApp = { completion in completion(nil) }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+            self?.fail("global timeout")
+        }
+
+        waitJS("page ready",
+               "document.readyState === 'complete' && window.photoDeskMac === true && " +
+               "!!document.getElementById('homeImport') && " +
+               "document.getElementById('homeImport').querySelector('kbd').textContent === '⌘ + I' && " +
+               "document.getElementById('homeSummary').textContent.includes('0 张照片')") { [weak self] in
+            self?.stepHomeImport()
+        }
+    }
+
+    private func stepHomeImport() {
+        waitJS("home visible", "document.getElementById('homePage').hidden === false && document.getElementById('layout').hidden === true") {
+            self.evalBool("document.documentElement.dataset.platform === 'mac'") { ok in
+                self.check(ok, "platform dataset is mac")
+            }
+            self.js("document.getElementById('homeImport').click(); 'clicked'") { _ in
+                self.waitJS("import dialog", "document.getElementById('modal').open === true && !!document.getElementById('accept')") {
+                    self.evalString("document.getElementById('modal').textContent") { text in
+                        self.check(text.contains("网络磁盘"), "mac import note", text)
+                    }
+                    self.js("document.getElementById('accept').click(); 'accepted'") { _ in
+                        self.stepAfterImport()
+                    }
+                }
+            }
+        }
+    }
+
+    private func stepAfterImport() {
+        waitJS("scan complete and tiles shown",
+               "document.getElementById('layout').hidden === false && document.getElementById('homePage').hidden === true && " +
+               "document.getElementById('progress').textContent.includes('扫描完成') && " +
+               "document.querySelectorAll('#tiles [data-id]').length === 3", timeout: 12) {
+            self.waitJS("tile previews loaded",
+                        "(() => { const imgs = Array.from(document.querySelectorAll('#tiles img')); " +
+                        "return imgs.length >= 3 && imgs.every(im => im.complete && im.naturalWidth > 0 && im.src.startsWith('photodesk://app/thumb/')); })()", timeout: 12) {
+                self.checkDOMChrome()
+                self.stepRateAndUndo()
+            }
+        }
+    }
+
+    private func checkDOMChrome() {
+        evalString("document.querySelector('#folderList button b')?.textContent || ''") { folder in
+            self.check(folder == "photos", "posix folder name in sidebar", folder)
+        }
+        evalString("document.getElementById('import').querySelector('kbd').textContent") { kbd in
+            self.check(kbd == "⌘ + I", "import shortcut label", kbd)
+        }
+        evalString("document.getElementById('demo').title") { title in
+            self.check(title.contains("⌘R"), "refresh tooltip", title)
+        }
+        evalString("document.getElementById('mark').title") { title in
+            self.check(title.contains("⌘Z"), "recycle tooltip", title)
+        }
+    }
+
+    private func stepRateAndUndo() {
+        js("document.querySelector('#tiles [data-id]').click(); 'selected'") { _ in
+            self.delay(0.15) {
+                self.js("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'4',bubbles:true})); 'rated'") { _ in
+                    self.waitSwift("rating saved", condition: {
+                        self.engine.catalog.photos.values.contains { $0.stars == 4 }
+                    }) {
+                        self.waitJS("rating rendered", "document.querySelectorAll('#rating .lit').length === 4 && !document.getElementById('rating').hidden") {
+                            self.js("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'z',metaKey:true,bubbles:true})); 'undo'") { _ in
+                                self.waitSwift("cmd+z undo saved", condition: {
+                                    self.engine.catalog.photos.values.allSatisfy { $0.stars == 0 }
+                                }) {
+                                    self.waitJS("rating undo rendered", "document.querySelectorAll('#rating .lit').length === 0") {
+                                        self.stepEditorDialog()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func stepEditorDialog() {
+        js("document.getElementById('editorCurrent').click(); 'open'") { _ in
+            self.waitJS("editor dialog mac layout",
+                        "document.getElementById('editorDialog').open === true && " +
+                        "document.getElementById('editorReveal').textContent === '在访达中显示' && " +
+                        "getComputedStyle(document.getElementById('editorAdd')).display !== 'none' && " +
+                        "getComputedStyle(document.getElementById('editorShare')).display === 'none' && " +
+                        "document.getElementById('editorOpenWith').title.includes('系统打开方式')", timeout: 10) {
+                self.js("document.getElementById('editorClose').click(); 'closed'") { _ in
+                    self.waitJS("editor dialog closed", "document.getElementById('editorDialog').open === false") {
+                        self.stepSettings()
+                    }
+                }
+            }
+        }
+    }
+
+    private func stepSettings() {
+        js("document.getElementById('settings').click(); 'open'") { _ in
+            self.waitJS("settings shortcuts mac", "document.getElementById('settingsDialog').open === true && " +
+                        "document.getElementById('shortcutList').textContent.includes('⌘ + I') && " +
+                        "document.getElementById('shortcutList').textContent.includes('⌘ + R') && " +
+                        "document.getElementById('shortcutNote').textContent.includes('⌘ + Z')") {
+                self.js("document.getElementById('closeSettings').click(); 'closed'") { _ in
+                    self.waitJS("settings closed", "document.getElementById('settingsDialog').open === false") {
+                        self.stepRecycleUndo()
+                    }
+                }
+            }
+        }
+    }
+
+    private func stepRecycleUndo() {
+        js("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true})); 'delete'") { _ in
+            self.waitSwift("backspace recycles", condition: {
+                self.engine.catalog.photos.values.contains { $0.trashed }
+            }) {
+                let moved = self.engine.catalog.photos.values.first { $0.trashed }
+                let movedPath = moved?.path ?? self.aPath
+                self.waitSwift("file moved to trash", condition: {
+                    guard let trashed = self.engine.catalog.photos.values.first(where: { $0.trashed }) else { return false }
+                    return !self.fm.fileExists(atPath: trashed.path) &&
+                        self.fm.fileExists(atPath: trashed.trashPath ?? "")
+                }) {
+                    self.waitJS("recycle toast with undo", "!document.getElementById('toast').hidden && !!document.getElementById('undo') && document.querySelectorAll('#tiles [data-id]').length === 2") {
+                        self.js("document.getElementById('undo').click(); 'undo'") { _ in
+                            self.waitSwift("undo restores photo", condition: {
+                                self.engine.catalog.photos.values.allSatisfy { !$0.trashed } && self.fm.fileExists(atPath: movedPath)
+                            }) {
+                                self.waitJS("gallery restored", "document.querySelectorAll('#tiles [data-id]').length === 3") {
+                                    self.check(self.failures.isEmpty, "smoke steps all passed")
+                                    self.finish(true)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

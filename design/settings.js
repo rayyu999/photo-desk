@@ -3,27 +3,29 @@
   const $=id=>document.getElementById(id);
   const dialog=$('settingsDialog'),check=$('checkUpdate'),status=$('updateStatus'),open=$('openRelease');
   const host=window.chrome?.webview;
+  const mac=!!window.photoDeskMac;
+  const mod=mac?'⌘':'Ctrl';
   const galleryKeys=[
-    ['导入目录','Ctrl + I'],['网格 / 大图','空格'],
-    ['增减选择','Ctrl + 单击'],['评分 / 清空','1 – 5 / 0'],
+    ['导入目录',mod+' + I'],['网格 / 大图','空格'],
+    ['增减选择',mod+' + 单击'],['评分 / 清空','1 – 5 / 0'],
     ['连续选择','Shift + 单击 / ← →'],['移入回收站','Delete'],
-    ['全选当前结果','Ctrl + A'],['撤销','Ctrl + Z'],
+    ['全选当前结果',mod+' + A'],['撤销',mod+' + Z'],
     ['上一张 / 下一张','← →'],['照片信息','I'],
-    ['去修图','E'],['添加标签','T'],host?['刷新图库','F5']:['打开快捷键','?'],
+    ['去修图','E'],['添加标签','T'],host?(mac?['刷新图库','⌘ + R']:['刷新图库','F5']):['打开快捷键','?'],
     ['关闭 / 返回','Esc']
   ];
-  const homeKeys=[['导入目录','Ctrl + I'],['刷新图库','F5'],['打开快捷键','?'],['关闭弹窗','Esc']];
+  const homeKeys=[['导入目录',mod+' + I'],['刷新图库',mac?'⌘ + R':'F5'],['打开快捷键','?'],['关闭弹窗','Esc']];
   function showSettings(shortcuts){
     const framing=!$('framePage').hidden;
     const onHome=!host?.android&&!framing&&$('homePage')&&!$('homePage').hidden;
-    const frameKeys=[['添加图片','Ctrl + I'],['上一张 / 下一张','← →'],[$('frameBack').textContent.trim()||'返回选片','Esc']];
+    const frameKeys=[['添加图片',mod+' + I'],['上一张 / 下一张','← →'],[$('frameBack').textContent.trim()||'返回选片','Esc']];
     $('shortcutsTitle').textContent=framing?'相框快捷键':onHome?'首页快捷键':'选片快捷键';
     $('shortcutList').innerHTML=(framing?frameKeys:onHome?homeKeys:galleryKeys).map(([label,keys])=>
       '<div><span>'+label+'</span><kbd>'+keys+'</kbd></div>').join('');
     $('shortcutNote').textContent=framing?
       '临时添加的图片不会进入图库，移除或清空列表不会删除文件。':
       onHome?'从首页可进入选片、相框导出或回收站。进入工作区后，可点击侧栏左上角「首页」返回，并保留选片进度与相框队列。':
-      '单张按 Delete 直接回收，多选时先确认清单。Esc 取消多选，Ctrl + Z 撤销评分、标签或回收。回收站内评分、标签和 Delete 不生效。';
+      '单张按 Delete 直接回收，多选时先确认清单。Esc 取消多选，'+mod+' + Z 撤销评分、标签或回收。回收站内评分、标签和 Delete 不生效。';
     if(host?.android){
       $('shortcutsTitle').textContent=framing?'相框导出':'触屏操作';
       $('shortcutList').hidden=true;
