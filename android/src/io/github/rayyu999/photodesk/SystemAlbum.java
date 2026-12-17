@@ -82,7 +82,8 @@ final class SystemAlbum {
     }
     private boolean gearValid(JSONObject cached, long bytes, long modified) {
         return cached != null && cached.optLong("bytes") == bytes && cached.optLong("modified") == modified
-            && cached.optBoolean("readLocation") == readLocation;
+            && cached.optBoolean("readLocation") == readLocation
+            && cached.optInt("metaVersion", 0) >= Images.META_VERSION;
     }
 
     List<JSONObject> pendingGear() {
@@ -117,6 +118,7 @@ final class SystemAlbum {
         info.put("camera", entry.opt("camera"));
         info.put("lens", entry.opt("lens"));
         info.put("location", entry.opt("location"));
+        info.put("metaVersion", entry.optInt("metaVersion"));
     }
 
     synchronized JSONObject applyGear(String id, long bytes, long modified, JSONObject gear) {

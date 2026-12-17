@@ -18,6 +18,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -72,6 +73,8 @@ final class Images {
 
     private static final long MAX_PREVIEW_DECODE_PIXELS = 24_000_000L;
     private static final long MAX_EXPORT_DECODE_PIXELS = 32_000_000L;
+
+    static final int META_VERSION = 2;
 
     private static final String DATE_TAG_FORMAT = "yyyy:MM:dd HH:mm:ss";
     private static final String DATE_OUTPUT_FORMAT = "yyyy.MM.dd HH:mm:ss";
@@ -170,6 +173,7 @@ final class Images {
         json.put("camera", camera == null ? JSONObject.NULL : camera);
         json.put("lens", lens == null ? JSONObject.NULL : lens);
         json.put("location", exif.location == null ? JSONObject.NULL : exif.location);
+        json.put("metaVersion", META_VERSION);
         return json;
     }
 
@@ -550,9 +554,89 @@ final class Images {
         } else {
             // Propagate failures opening an unredacted URI so the caller can retry
             // the normal URI for camera/lens metadata.
-            try (InputStream in = src.open()) { exif = readExif(in); }
+            try (InputStream in = src.open()) { exif = readExifWithLens(in); }
         }
-        return Library.json("camera",exif.camera,"lens",exif.lens,"location",exif.location);
+        return Library.json("camera",exif.camera,"lens",exif.lens,"location",exif.location,"metaVersion",META_VERSION);
+    }
+
+    // android.media.ExifInterface does not expose LensMake/LensModel, so read
+    // the lens tags directly from the JPEG EXIF IFD.
+    static String lensFromExif(byte[] data) {
+        if (data == null || data.length < 4) return null;
+        int tiff = -1;
+        if ((data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xD8) {
+            int pos = 2;
+            while (pos + 4 <= data.length && (data[pos] & 0xFF) == 0xFF) {
+                while (pos < data.length && (data[pos] & 0xFF) == 0xFF) pos++;
+                if (pos >= data.length) break;
+                int marker = data[pos++] & 0xFF;
+                if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+                if (marker == 0xD8 || marker == 0xD9 || marker == 0xDA || pos + 2 > data.length) break;
+                int length = ((data[pos] & 0xFF) << 8) | (data[pos + 1] & 0xFF);
+                if (length < 2 || pos + length > data.length) break;
+                if (marker == 0xE1 && length >= 8 &&
+                        data[pos + 2] == 'E' && data[pos + 3] == 'x' && data[pos + 4] == 'i' &&
+                        data[pos + 5] == 'f' && data[pos + 6] == 0 && data[pos + 7] == 0) {
+                    tiff = pos + 8;
+                    break;
+                }
+                pos += length;
+            }
+        } else if (data[0] == 'I' && data[1] == 'I' || data[0] == 'M' && data[1] == 'M') {
+            tiff = 0;
+        }
+        if (tiff < 0 || tiff + 8 > data.length) return null;
+        boolean little;
+        if (data[tiff] == 'I' && data[tiff + 1] == 'I') little = true;
+        else if (data[tiff] == 'M' && data[tiff + 1] == 'M') little = false;
+        else return null;
+        if (uint16(data, tiff + 2, little) != 42) return null;
+        long ifd0 = uint32(data, tiff + 4, little);
+        if (ifd0 < 0) return null;
+        String[] lens = new String[2];
+        long exifIfd = readLensIfd(data, tiff, ifd0, little, lens);
+        if (exifIfd >= 0) readLensIfd(data, tiff, exifIfd, little, lens);
+        return combineLens(clean(lens[0]), clean(lens[1]));
+    }
+
+    private static long readLensIfd(byte[] data, int tiff, long ifd, boolean little, String[] lens) {
+        long startLong = tiff + ifd;
+        if (ifd < 0 || startLong < 0 || startLong > data.length - 2) return -1;
+        int start = (int) startLong;
+        int count = uint16(data, start, little);
+        if (count < 0) return -1;
+        long exifIfd = -1;
+        for (int i = 0; i < count; i++) {
+            long entryLong = (long) start + 2 + (long) i * 12;
+            if (entryLong > data.length - 12) break;
+            int entry = (int) entryLong;
+            int tag = uint16(data, entry, little);
+            if (tag == 0x8769) exifIfd = uint32(data, entry + 8, little);
+            else if (tag == 0xA433) lens[0] = ascii(data, tiff, entry, little);
+            else if (tag == 0xA434) lens[1] = ascii(data, tiff, entry, little);
+        }
+        return exifIfd;
+    }
+
+    private static String ascii(byte[] data, int tiff, int entry, boolean little) {
+        long count = uint32(data, entry + 4, little);
+        if (count <= 0 || count > 512) return null;
+        long offset = count <= 4 ? entry + 8 : uint32(data, entry + 8, little);
+        if (count > 4) offset = offset < 0 ? -1 : tiff + offset;
+        if (offset < 0 || offset > data.length - count) return null;
+        return new String(data, (int) offset, (int) count, StandardCharsets.ISO_8859_1);
+    }
+
+    private static int uint16(byte[] data, int at, boolean little) {
+        if (at < 0 || at + 2 > data.length) return -1;
+        int a = data[at] & 0xFF, b = data[at + 1] & 0xFF;
+        return little ? a | (b << 8) : (a << 8) | b;
+    }
+
+    private static long uint32(byte[] data, int at, boolean little) {
+        if (at < 0 || at + 4 > data.length) return -1;
+        long a = data[at] & 0xFF, b = data[at + 1] & 0xFF, c = data[at + 2] & 0xFF, d = data[at + 3] & 0xFF;
+        return little ? a | (b << 8) | (c << 16) | (d << 24) : (a << 24) | (b << 16) | (c << 8) | d;
     }
 
     private static String combineLens(String make, String model) {
@@ -565,11 +649,28 @@ final class Images {
         return make + " " + model;
     }
 
+    private static Exif readExifWithLens(InputStream raw) throws IOException {
+        byte[] prefix = new byte[262144];
+        int size = 0;
+        while (size < prefix.length) {
+            int n = raw.read(prefix, size, prefix.length - size);
+            if (n < 0) break;
+            size += n;
+        }
+        Exif exif;
+        try (InputStream full = new SequenceInputStream(new ByteArrayInputStream(prefix, 0, size), raw)) {
+            exif = readExif(full);
+        }
+        if (exif.lens == null)
+            exif.lens = lensFromExif(size == prefix.length ? prefix : Arrays.copyOf(prefix, size));
+        return exif;
+    }
+
     private static Exif exifOfStream(ImageSource src) {
         InputStream in = null;
         try {
             in = src.open();
-            return readExif(in);
+            return readExifWithLens(in);
         } catch (Exception ignored) {
             return new Exif();
         } finally {
@@ -578,12 +679,9 @@ final class Images {
     }
 
     private static Exif exifOfBytes(byte[] data) {
-        ByteArrayInputStream in = new ByteArrayInputStream(data);
-        try {
-            return readExif(in);
-        } finally {
-            closeQuietly(in);
-        }
+        Exif exif = readExif(new ByteArrayInputStream(data));
+        if (exif.lens == null) exif.lens = lensFromExif(data);
+        return exif;
     }
 
     private static Date parseExifDate(String value) {

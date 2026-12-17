@@ -1,6 +1,6 @@
 # Photo Desk 工作区交接
 
-**2026-12-17 · Windows、macOS 与 Android v0.14.0-rc2（预发布）**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
+**2026-12-17 · Windows、macOS 与 Android v0.14.0-rc3（预发布）**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
 
 桌面版支持真实目录导入、评分持久化、软件回收站和独立的相框导出。**单张按 Delete 会直接移动原文件，多选时只确认一次。彻底删除或清空需在回收站内另行确认，永久删除不经过 Windows 回收站。** 测试继续使用独立临时图库和一次性副本。浏览器设计稿只操作离线样片，刷新后重置。v0.1.0 发布版保持不变，新版本另行发布。
 
@@ -14,6 +14,7 @@
 
 ## 桌面版进度
 
+- 2026-12-17 v0.14.0-rc3 预发布：修复 Android 端镜头始终显示「未知」的问题。因系统 `android.media.ExifInterface` 不支持 `LensMake` / `LensModel`（0xA433 / 0xA434），在 [Images.java](android/src/io/github/rayyu999/photodesk/Images.java) 新增 JPEG / RAF 内嵌 JPEG EXIF IFD 镜头解析（兼容大小端字节序、NUL 填充、前置其他 APP1 段与截断数据，流式路径预缓冲前 256KB），并通过 `metaVersion = 2` 让旧图库和系统相册缓存自动补读镜头，保留评分、标签、版本与原图（[Library.java](android/src/io/github/rayyu999/photodesk/Library.java)、[SystemAlbum.java](android/src/io/github/rayyu999/photodesk/SystemAlbum.java)）。Android `versionCode` 升至 17，沿用预发布测试证书签名（可覆盖 rc1/rc2）；Windows 与 macOS 资产沿用 rc2。宿主 JVM EXIF 单元测试与包内资源触控回归通过，尚未在真机/模拟器复跑。
 - 2026-12-17 v0.14.0-rc2 预发布：新增 macOS 原生版（[mac/](mac/)，Swift + AppKit + WKWebView，共享前端资源），实现选片、标签筛选、相框导出、回收站与恢复、外部编辑器、检查更新和本机图库，快捷键与文案按 macOS 适配；共享前端改动以 `window.photoDeskMac` 隔离，不影响 Windows 与 Android。本机通过 `--self-test` 与 `--smoke-test`（真实 WKWebView 界面）。预发布包包含 macOS arm64 应用（临时签名、未公证）、重新交叉编译的 Windows 免安装版/安装包（资产命名为 `PhotoDesk-Windows-x64.exe` 与 `PhotoDesk-Windows-x64-Setup.exe`，安装后程序仍为 `PhotoDesk.exe`），以及沿用预发布测试证书签名的 Android APK。
 - 2026-12-17 v0.14.0-rc1 预发布：新增照片标签与标签筛选。双端与离线原型可给单张或多选照片添加、移除标签，输入时合并全部图库标签与当前照片标签作为建议，点击即生效并可在弹窗内撤销；顶部标签下拉按当前范围计数、只选一个标签，与相册、文件夹、地图、评分和设备/镜头筛选叠加，切换目录或标签消失时自动复位。交互见[标签设计](docs/superpowers/specs/2026-12-16-tags-design.md)，共享逻辑与弹窗在 [tags.js](design/tags.js)。Windows（[Photos.cs](app/Photos.cs)、[Catalog.cs](app/Catalog.cs)、[Session.cs](app/Session.cs)、[TagTests.cs](tests/Desktop/TagTests.cs)）与 Android（[Library.java](android/src/io/github/rayyu999/photodesk/Library.java)、[Smoke.java](android/tests/Smoke.java)）沿用 `edit` 协议读写 `tags`。Chrome 离线原型回归（[preview.cjs](tests/preview.cjs)）与 Android 资源触控回归（[touch.cjs](android/tests/touch.cjs)，桥接为模拟）通过；Windows .NET 测试与 Android APK/模拟器尚未在对应平台复跑。
 - 2026-12-15 v0.13.1：修复 Windows 读取富士 RAF 内嵌 JPEG 的 NUL 填充镜头字段（WIC 返回 `string[]`）导致所有 RAF 显示「未记录镜头」的问题；镜头与 GPS 方向文本统一兼容字符串数组，新增元数据版本让旧图库按 F5 自动补读镜头，保留评分、文件版本与原图。新增 [LensTests.cs](tests/Desktop/LensTests.cs) 回归测试，Windows 全套测试通过。
