@@ -68,16 +68,16 @@ try {
         if ($NasTestRoot) { Invoke-PhotoDeskShareTest }
         if ($Installer) {
             & "$root\installer\Build-Setup.ps1" -AppExe "$stage\publish\PhotoDesk.exe" -Stage $stage -MakeNSIS $MakeNSIS -Test:($Test -or $Scale)
-            Copy-Item -LiteralPath "$stage\PhotoDesk-Setup.exe" -Destination $dist -Force
+            Copy-Item -LiteralPath "$stage\PhotoDesk-Setup.exe" -Destination "$dist\PhotoDesk-Windows-x64-Setup.exe" -Force
         }
-        Copy-Item -LiteralPath "$stage\publish\PhotoDesk.exe" -Destination $dist -Force
+        Copy-Item -LiteralPath "$stage\publish\PhotoDesk.exe" -Destination "$dist\PhotoDesk-Windows-x64.exe" -Force
     } finally {
         Pop-Location
     }
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force
 }
-Get-FileHash -LiteralPath "$dist\PhotoDesk.exe" -Algorithm SHA256 | Select-Object Algorithm, Hash
+Get-FileHash -LiteralPath "$dist\PhotoDesk-Windows-x64.exe" -Algorithm SHA256 | Select-Object Algorithm, Hash
 if ($Installer) {
-    Get-FileHash -LiteralPath "$dist\PhotoDesk-Setup.exe" -Algorithm SHA256 | Select-Object Algorithm, Hash
+    Get-FileHash -LiteralPath "$dist\PhotoDesk-Windows-x64-Setup.exe" -Algorithm SHA256 | Select-Object Algorithm, Hash
 }

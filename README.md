@@ -16,8 +16,8 @@ Photo Desk 是一款支持 Windows、macOS 和 Android 的本地选片工具。�
 
 在 Windows 11 x64 上打开 [GitHub 发布页](https://github.com/rayyu999/photo-desk/releases/latest)，在 Assets 中选择程序。两种版本均自带 .NET，需要本机已有 Microsoft Edge WebView2 运行时。试用版未签名，建议先用照片副本试用。
 
-- **安装版**　运行 `PhotoDesk-Setup.exe`。从 v0.7.1 起，可在[安装窗口](docs/screenshots/install.png)中点击「浏览」选择本机文件夹，也能直接填写完整路径。默认安装到 `%LOCALAPPDATA%\Programs\PhotoDesk`，安装后从开始菜单打开。可在 Windows「设置 → 应用 → 已安装的应用」中卸载，卸载保留本机图库、缓存、回收站和照片。
-- **免安装版**　直接运行 `PhotoDesk.exe`。同一 Windows 用户的两个版本共用[本机图库](#本机数据)，切换时先关闭正在运行的版本，无需重新导入。
+- **安装版**　从 v0.14.0 起发布包命名为 `PhotoDesk-Windows-x64-Setup.exe`（v0.13.1 及以前为 `PhotoDesk-Setup.exe`），安装后程序名仍为 `PhotoDesk.exe`。从 v0.7.1 起，可在[安装窗口](docs/screenshots/install.png)中点击「浏览」选择本机文件夹，也能直接填写完整路径。默认安装到 `%LOCALAPPDATA%\Programs\PhotoDesk`，安装后从开始菜单打开。可在 Windows「设置 → 应用 → 已安装的应用」中卸载，卸载保留本机图库、缓存、回收站和照片。
+- **免安装版**　直接运行 `PhotoDesk-Windows-x64.exe`（v0.13.1 及以前为 `PhotoDesk.exe`）。同一 Windows 用户的两个版本共用[本机图库](#本机数据)，切换时先关闭正在运行的版本，无需重新导入。
 
 安装版升级时会显示上次的安装目录。更换位置后，程序会更新开始菜单快捷方式，核对旧版程序和卸载器，保留其他文件。请使用当前用户能写入的目录。如果新目录里已有同名程序或卸载器，请另选文件夹。更换安装位置不改变图库和缓存的存放位置。
 
@@ -122,7 +122,7 @@ JPEG 质量可在 60–100 之间调节。原图档默认 100，固定档默认 
 
 ## 构建与验证
 
-在 Windows PowerShell 中从项目根目录运行。需要 .NET 10 SDK，首次还原 NuGet 包需要网络。[构建脚本](build.ps1)在 Windows 临时目录中构建，输出 `dist\PhotoDesk.exe`，也适用于 WSL 源码工作区。
+在 Windows PowerShell 中从项目根目录运行。需要 .NET 10 SDK，首次还原 NuGet 包需要网络。[构建脚本](build.ps1)在 Windows 临时目录中构建，输出 `dist\PhotoDesk-Windows-x64.exe`，也适用于 WSL 源码工作区。
 
 ```powershell
 .\build.ps1
@@ -132,7 +132,7 @@ JPEG 质量可在 60–100 之间调节。原图档默认 100，固定档默认 
 ```
 
 - `-Test` 使用临时图库和样片副本，包含相框像素与混合来源导出、RAF 和 TIFF 系列容器测试，以及 120 张混合样片的桌面交互回归。发布到构建临时目录后，脚本还会给单文件程序传入 `--smoke-test`，用独立空图库等待 WebView2 页面就绪并自动退出。
-- `-Installer` 用 [NSIS 3](https://nsis.sourceforge.io/)（已用 3.13 验证）额外生成 `dist\PhotoDesk-Setup.exe`。安装界面使用 Windows 自带的 .NET Framework 4.x 和 WPF，构建时会调用系统的 `csc.exe`。若 `makensis.exe` 已加入 PATH，可省略 `-MakeNSIS`。配合 `-Test` 时会单独构建一个测试安装包，使用临时目录、临时快捷方式和独立注册表项，验证安装窗口、中文路径、目录冲突、升级、更换位置、程序占用、阻止降级和卸载。更新检查用模拟响应验证，不会真的打开浏览器。
+- `-Installer` 用 [NSIS 3](https://nsis.sourceforge.io/)（已用 3.13 验证）额外生成 `dist\PhotoDesk-Windows-x64-Setup.exe`。安装界面使用 Windows 自带的 .NET Framework 4.x 和 WPF，构建时会调用系统的 `csc.exe`。若 `makensis.exe` 已加入 PATH，可省略 `-MakeNSIS`。配合 `-Test` 时会单独构建一个测试安装包，使用临时目录、临时快捷方式和独立注册表项，验证安装窗口、中文路径、目录冲突、升级、更换位置、程序占用、阻止降级和卸载。更新检查用模拟响应验证，不会真的打开浏览器。
 - `-Scale` 将本机扫描测试扩大到 1,001 张。上述命令均不访问 NAS。
 - 真实共享验证仅在显式传入 `-Test -NasTestRoot` 时运行。仅使用专用、可写的测试目录。可选的 `-MappedTestRoot` 必须是同一目录的现有映射盘路径。以下变量由调用方临时设置。请勿将共享地址或账号写入仓库。
 
