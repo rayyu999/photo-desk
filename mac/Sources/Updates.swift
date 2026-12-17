@@ -13,7 +13,8 @@ final class Updates {
     static let latest = releases + "latest"
     static let tags = releases + "tag/"
     static let downloads = releases + "download/"
-    static let assetName = "PhotoDesk-macOS-arm64.zip"
+    static let assetName = "PhotoDesk-macOS-arm64.dmg"
+    static let assetCandidates = ["PhotoDesk-macOS-arm64.dmg", "PhotoDesk-macOS-arm64.zip"]
     static let checksumAsset = "SHA256SUMS.txt"
     static let maxDownloadBytes: Int64 = 256 * 1024 * 1024
     static let maxChecksumBytes = 65536
@@ -403,24 +404,15 @@ final class Updates {
             }
             return
         }
-        let assetURL = assetURLOverride ?? URL(string: Updates.downloads + tag + "/" + Updates.assetName)!
         let checksumURL = checksumURLOverride ?? URL(string: Updates.downloads + tag + "/" + Updates.checksumAsset)!
-
-        guard urlPolicy(assetURL) else {
-            DispatchQueue.main.async {
-                completion(["state": "failed",
-                            "message": "直接下载失败，当前网络可能无法直连，可重试或前往 GitHub 手动下载。",
-                            "detail": "下载地址不受信任。"])
-            }
-            return
+        let candidates: [(name: String, url: URL)]
+        if let assetURLOverride {
+            candidates = [(Updates.assetName, assetURLOverride)]
+        } else {
+            candidates = Updates.assetCandidates.map { ($0, URL(string: Updates.downloads + tag + "/" + $0)!) }
         }
 
-        let dir = downloadDirProvider()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let finalURL = dir.appendingPathComponent("PhotoDesk-v\(ver)-macOS-arm64.zip")
-        let partURL = dir.appendingPathComponent(".PhotoDesk-v\(ver)-macOS-arm64.zip.part")
         downloadedFile = nil
-
         stateLock.lock()
         activeCancelled = false
         stateLock.unlock()
@@ -432,6 +424,38 @@ final class Updates {
             self?.clearActiveSession()
             DispatchQueue.main.async { completion(payload) }
         }
+
+        attemptDownload(
+            candidates: candidates,
+            index: 0,
+            ver: ver,
+            checksumURL: checksumURL,
+            emitProgress: emitProgress,
+            finish: finish
+        )
+    }
+
+    private func attemptDownload(
+        candidates: [(name: String, url: URL)],
+        index: Int,
+        ver: String,
+        checksumURL: URL,
+        emitProgress: @escaping ([String: Any]) -> Void,
+        finish: @escaping ([String: Any]) -> Void
+    ) {
+        let candidate = candidates[index]
+        guard urlPolicy(candidate.url) else {
+            finish(["state": "failed",
+                    "message": "直接下载失败，当前网络可能无法直连，可重试或前往 GitHub 手动下载。",
+                    "detail": "下载地址不受信任。"])
+            return
+        }
+
+        let dir = downloadDirProvider()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let ext = candidate.name.hasSuffix(".dmg") ? "dmg" : "zip"
+        let finalURL = dir.appendingPathComponent("PhotoDesk-v\(ver)-macOS-arm64.\(ext)")
+        let partURL = dir.appendingPathComponent(".PhotoDesk-v\(ver)-macOS-arm64.\(ext).part")
 
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 20
@@ -460,6 +484,18 @@ final class Updates {
                 finish(["state": "cancelled"])
                 return
             }
+            if status == 404 && index + 1 < candidates.count {
+                try? FileManager.default.removeItem(at: partURL)
+                self.attemptDownload(
+                    candidates: candidates,
+                    index: index + 1,
+                    ver: ver,
+                    checksumURL: checksumURL,
+                    emitProgress: emitProgress,
+                    finish: finish
+                )
+                return
+            }
             if let status, status != 200 {
                 try? FileManager.default.removeItem(at: partURL)
                 let msg = status == 404
@@ -486,6 +522,7 @@ final class Updates {
             emitProgress(["state": "verifying", "received": received, "total": total])
             self.verifyChecksum(
                 checksumURL: checksumURL,
+                assetName: candidate.name,
                 actualHash: actualHash,
                 partURL: partURL,
                 finalURL: finalURL,
@@ -496,7 +533,7 @@ final class Updates {
             )
         }
 
-        var request = URLRequest(url: assetURL)
+        var request = URLRequest(url: candidate.url)
         request.httpMethod = "GET"
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("PhotoDesk/\(Updates.current)", forHTTPHeaderField: "User-Agent")
@@ -506,6 +543,7 @@ final class Updates {
 
     private func verifyChecksum(
         checksumURL: URL,
+        assetName: String,
         actualHash: String,
         partURL: URL,
         finalURL: URL,
@@ -547,7 +585,7 @@ final class Updates {
                 return
             }
             if status == 200, let data, let text = String(data: data, encoding: .utf8) {
-                if let expected = Updates.parseSha256(text, asset: Updates.assetName),
+                if let expected = Updates.parseSha256(text, asset: assetName),
                    expected.lowercased() != actualHash.lowercased() {
                     try? FileManager.default.removeItem(at: partURL)
                     finish(["state": "failed",
@@ -569,12 +607,15 @@ final class Updates {
                 if fm.fileExists(atPath: finalURL.path) { try fm.removeItem(at: finalURL) }
                 try fm.moveItem(at: partURL, to: finalURL)
                 self.downloadedFile = finalURL
+                let isDmg = finalURL.pathExtension.lowercased() == "dmg"
                 finish([
                     "state": "ready",
                     "received": received,
                     "total": total,
-                    "message": "新版本 v\(ver) 已下载到「下载」文件夹并校验完成。",
-                    "actionLabel": "在访达中显示"
+                    "message": isDmg
+                        ? "新版本 v\(ver) 安装镜像已下载到「下载」文件夹并校验完成。"
+                        : "新版本 v\(ver) 已下载到「下载」文件夹并校验完成。",
+                    "actionLabel": isDmg ? "打开安装包" : "在访达中显示"
                 ])
             } catch {
                 try? FileManager.default.removeItem(at: partURL)
@@ -623,6 +664,9 @@ final class Updates {
             return false
         }
         if let revealHandler { return revealHandler(url) }
+        if url.pathExtension.lowercased() == "dmg" {
+            if NSWorkspace.shared.open(url) { return true }
+        }
         NSWorkspace.shared.activateFileViewerSelecting([url])
         return true
     }

@@ -340,7 +340,7 @@ private func testCore() {
         check(invalid.result.state == "invalid", "update invalid tag")
         let unavailable = Updates.parse(status: 200, location: nil, current: "0.14.0")
         check(unavailable.result.state == "unavailable", "update unavailable")
-        check(Updates.isAllowedDownloadURL(URL(string: "https://github.com/rayyu999/photo-desk/releases/download/v0.15.0/PhotoDesk-macOS-arm64.zip")), "allow github.com https")
+        check(Updates.isAllowedDownloadURL(URL(string: "https://github.com/rayyu999/photo-desk/releases/download/v0.15.0/PhotoDesk-macOS-arm64.dmg")), "allow github.com https")
         check(Updates.isAllowedDownloadURL(URL(string: "https://objects.githubusercontent.com/file")), "allow objects.githubusercontent.com")
         check(Updates.isAllowedDownloadURL(URL(string: "https://release-assets.githubusercontent.com/file")), "allow release-assets.githubusercontent.com")
         check(!Updates.isAllowedDownloadURL(URL(string: "http://github.com/rayyu999/photo-desk")), "reject http github")
@@ -348,10 +348,10 @@ private func testCore() {
         check(!Updates.isAllowedDownloadURL(URL(string: "https://evil.example/file")), "reject untrusted host")
         let sumsText = """
         f7756a3fe2cbbc3d96fa04e431c1a4e3ed1cb64cd640a1364ff34d70a87fbbab  PhotoDesk-Windows-x64.exe
-        f058027c7d88df1c3e30d8a0efb13b816d9e103a196b994110ff2ed83c706830 *dist/PhotoDesk-macOS-arm64.zip
+        f058027c7d88df1c3e30d8a0efb13b816d9e103a196b994110ff2ed83c706830 *dist/PhotoDesk-macOS-arm64.dmg
         """
-        check(Updates.parseSha256(sumsText, asset: "PhotoDesk-macOS-arm64.zip") == "f058027c7d88df1c3e30d8a0efb13b816d9e103a196b994110ff2ed83c706830", "parse sha256 match")
-        check(Updates.parseSha256(sumsText, asset: "Missing.zip") == nil, "parse sha256 missing")
+        check(Updates.parseSha256(sumsText, asset: "PhotoDesk-macOS-arm64.dmg") == "f058027c7d88df1c3e30d8a0efb13b816d9e103a196b994110ff2ed83c706830", "parse sha256 match")
+        check(Updates.parseSha256(sumsText, asset: "Missing.dmg") == nil, "parse sha256 missing")
     } catch {
         check(false, "self-test threw", errorText(of: error))
     }

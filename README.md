@@ -6,7 +6,7 @@ Photo Desk 是一款支持 Windows、macOS 和 Android 的本地选片工具。�
 
 **[下载 Android v0.14.0 安装包 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.14.0/PhotoDesk-Android.apk)**　·　[安卓安装与使用说明](android/README.md)　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/v0.14.0)
 
-**[下载 macOS arm64 版](https://github.com/rayyu999/photo-desk/releases/download/v0.14.0/PhotoDesk-macOS-arm64.zip)**（v0.14.0，未公证）　·　[macOS 构建与验证](#macos)
+**[下载 macOS arm64 版 DMG](https://github.com/rayyu999/photo-desk/releases/download/v0.14.0/PhotoDesk-macOS-arm64.dmg)**（v0.14.0，未公证）　·　[macOS 构建与验证](#macos)
 
 ![Photo Desk 网格视图，左侧按文件夹和评分分类，右侧四列缩略图显示文件名和星级](docs/screenshots/grid.webp)
 
@@ -147,15 +147,15 @@ JPEG 质量可在 60–100 之间调节。原图档默认 100，固定档默认 
 
 ### macOS
 
-本机 macOS 使用 Swift 与 AppKit、WKWebView，共享 `design/` 和 `app/ui/` 的前端资源，功能与 Windows 版一致（选片、标签与筛选、相框导出、回收站、外部编辑器、检查更新）。需要 Xcode 命令行工具中的 Swift 编译器。预发布包解压得到 `PhotoDesk.app`，仅支持 Apple Silicon（arm64）、macOS 12 及以上；临时签名未公证，首次打开可能需要右键选择「打开」。
+本机 macOS 使用 Swift 与 AppKit、WKWebView，共享 `design/` 和 `app/ui/` 的前端资源，功能与 Windows 版一致（选片、标签与筛选、相框导出、回收站、外部编辑器、检查更新）。需要 Xcode 命令行工具中的 Swift 编译器。发布包为 `PhotoDesk-macOS-arm64.dmg` 磁盘镜像，双击打开后将 `PhotoDesk.app` 拖入「应用程序」即可；仅支持 Apple Silicon（arm64）、macOS 12 及以上，临时签名未公证，首次打开可能需要右键选择「打开」。
 
 ```bash
-./mac/build.sh
+./mac/build.sh --dmg
 ./dist/PhotoDesk.app/Contents/MacOS/PhotoDesk --self-test
 ./dist/PhotoDesk.app/Contents/MacOS/PhotoDesk --smoke-test --home "$(mktemp -d)"
 ```
 
-- `mac/build.sh` 输出 `dist/PhotoDesk.app`，做本机架构的临时签名（ad-hoc），未公证，仅适合本机试用。可用 `--home <目录>` 或环境变量 `PHOTODESK_HOME` 指定独立图库位置，默认 `~/Library/Application Support/PhotoDesk`。
+- `mac/build.sh` 输出 `dist/PhotoDesk.app`（加上 `--dmg` 同时生成 `dist/PhotoDesk-macOS-arm64.dmg`），做本机架构的临时签名（ad-hoc），未公证。可用 `--home <目录>` 或环境变量 `PHOTODESK_HOME` 指定独立图库位置，默认 `~/Library/Application Support/PhotoDesk`。
 - `--self-test` 用临时目录和样片副本验证扫描、元数据、预览缓存、评分与标签、相框导出、回收与恢复、更新解析及桥接引擎。
 - `--smoke-test` 用独立空图库启动真实 WKWebView 界面，自动完成导入、评分、撤销、回收恢复和快捷键检查后退出。两者都不接触用户原图。
 
