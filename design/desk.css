@@ -664,3 +664,53 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
 .gearCard[aria-pressed=true]{background:var(--active-bg);border-color:var(--border)}
 .gearCard[aria-pressed=true] .gearImg{background:#fff}
 .gearCard:disabled{opacity:.65;cursor:default}
+/* 标签：信息面板芯片、筛选下拉与标签弹窗 */
+#tagCurrent{width:36px;height:36px}
+#tagCurrent svg{width:21px;height:21px}
+#tagCurrent[aria-disabled=true]{opacity:.38;cursor:default}
+#tagFilterBox{max-width:min(220px,34vw);min-width:0}
+#tagFilterBox select{max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tagFilterBox option{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:32px;padding-right:32px}
+#tagFilterBox option::checkmark{float:right;line-height:32px}
+#tagFilterBox:has(option:not([value=""]):checked){background:var(--active-bg);color:var(--pressed)}
+/* 新增标签筛选后，1680 像素以下把工具栏换到标题下一行，避免标题和下拉被挤到换行 */
+@media(min-width:1061px) and (max-width:1679px){
+  header{flex-wrap:wrap;gap:0;min-height:76px}
+  .heading{height:76px}
+  .tools{order:3;width:100%;padding-bottom:14px}
+  #sizeBox{margin-left:auto;border-left:none}
+}
+@media(min-width:1680px){header{gap:12px}.tools{gap:6px}}
+@media(max-width:610px){.tools{flex-wrap:wrap}}
+.tagList{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.tagChip{display:inline-flex;align-items:stretch;max-width:100%;min-height:28px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface)}
+.tagName{display:block;max-width:156px;min-height:28px;padding:0 4px 0 9px;font-size:12.5px;line-height:28px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:var(--r-sm) 0 0 var(--r-sm);flex:0 1 auto;min-width:0}
+.tagName:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.tagName[aria-pressed=true]{background:var(--active-bg);color:var(--pressed);font-weight:600}
+.tagName:disabled,.tagRemove:disabled{cursor:default}
+.tagRemove{width:26px;min-height:28px;flex:none;color:var(--muted-icon);border-radius:0 var(--r-sm) var(--r-sm) 0;padding:0}
+.tagRemove svg{width:13px;height:13px}
+.tagRemove:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.tagAdd{min-height:28px;padding:0 10px;border:1px dashed var(--border);border-radius:var(--r-sm);background:var(--surface);font-size:12.5px;color:var(--sub);white-space:nowrap}
+.tagAdd:hover{background:var(--hover);color:var(--text)}
+.tagEmpty{margin:8px 0 0;font-size:12px;color:var(--faint)}
+.emptyActions{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:10px}
+#empty .emptyActions .secondary,#empty .emptyActions .primary{margin-top:0}
+#tagDialog{width:min(460px,calc(100vw - 32px))}
+#tagDialog h3{gap:10px;margin-bottom:12px}
+#tagDialog #tagClose{width:32px;height:32px;color:var(--faint);flex:none;margin-right:-6px}
+#tagInput{display:block;width:100%;height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:14px;cursor:text;user-select:text;-webkit-user-select:text}
+#tagInput:focus-visible{outline:1px solid var(--faint);outline-offset:-1px;border-color:var(--muted-icon)}
+#tagInput[aria-invalid=true]{border-color:var(--text);box-shadow:0 0 0 1px var(--text)}
+#tagHint{min-height:18px;margin:6px 2px 0!important;font-size:12px!important;line-height:1.5;color:var(--faint)}
+#tagHint.error{color:var(--text);font-weight:600}
+.tagSuggest{display:flex;flex-direction:column;gap:2px;margin-top:8px;max-height:min(260px,40vh);overflow:auto;overscroll-behavior:contain;min-height:0}
+.tagSuggest:empty{display:none}
+.tagOpt{display:flex;align-items:center;gap:8px;width:100%;min-height:38px;padding:0 10px;border-radius:8px;text-align:left;color:var(--text);font-size:13.5px;flex:none}
+.tagOpt:hover{background:var(--hover)}
+.tagOpt[aria-selected=true]{background:var(--active-bg)}
+.tagOptName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.tagCount{flex:none;color:var(--faint);font-size:12px;font-variant-numeric:tabular-nums;font-weight:400}
+.tagPart{flex:none;padding:1px 5px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--sub);font-size:11.5px;line-height:1.35}
+.tagOpt .tick{flex:none;width:15px;height:15px;color:var(--pressed);stroke-width:2}
+#tagDialog #toast{position:fixed;bottom:24px;z-index:10}

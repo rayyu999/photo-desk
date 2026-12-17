@@ -31,7 +31,12 @@ const assert=require('node:assert/strict');
             bytes:1200,root:'tree',directory:'照片',info:{date:'2026.01.01 00:00:00',width:640,height:480},stars:i%6}));
           window.samples=photos;
           publish('none');
-        }else if(m.action==='edit')reply('editResult',{editId:m.editId});
+        }else if(m.action==='edit'){
+          if(window.editFailure){
+            const photos=window.editFailure;window.editFailure=null;
+            reply('editResult',{editId:m.editId,error:'模拟写入失败',photos});
+          }else reply('editResult',{editId:m.editId});
+        }
         else if(m.action==='checkUpdate')reply('updateResult',{state:'noAndroid'});
       };
       window.postMessage('PhotoDesk',location.origin,[channel.port2]);
@@ -702,6 +707,170 @@ const assert=require('node:assert/strict');
     assert.equal(await p.locator('.mapPin').count(),0);
     await back();
     console.log('PASS Android GPS permission, revocation, cluster, orientation and back handling');
+
+    // Android tags: bottom action bar, bottom sheet, suggestions, filter sheet, offline and rollback.
+    await p.setViewportSize({width:360,height:720});
+    const tagSamples=await p.evaluate(()=>window.samples);
+    const tagged=[
+      {...tagSamples[0],tags:[],system:true},
+      {...tagSamples[1],tags:['旅行'],system:true},
+      {...tagSamples[2],tags:['旅行','风景'],system:true},
+      {...tagSamples[3],tags:['街拍'],system:true},
+      {...tagSamples[4],tags:[],system:true},
+      {...tagSamples[5],tags:['夜景','旅行'],system:true}
+    ];
+    await p.evaluate(photos=>publish('full',photos,[{root:'tree',path:'照片',recursive:true}]),tagged);
+    await tap('#menu');await tap('[data-view=all]');
+    await p.waitForFunction(()=>document.querySelectorAll('#tiles .tile').length===6);
+    await p.evaluate(()=>{sent.length=0});
+    const tagBtn=p.locator('#tagCurrent');
+    assert.ok(await visible('#tagCurrent'));
+    let tagBox=await tagBtn.boundingBox();
+    assert.ok(tagBox.width>=44&&tagBox.height>=44,'Android 标签按钮触控尺寸');
+    assert.equal(await p.locator('#tagCurrent span').evaluate(el=>getComputedStyle(el).display),'none');
+    await p.setViewportSize({width:560,height:720});
+    assert.notEqual(await p.locator('#tagCurrent span').evaluate(el=>getComputedStyle(el).display),'none');
+    assert.equal(await p.locator('#tagCurrent span').innerText(),'标签');
+    tagBox=await tagBtn.boundingBox();assert.ok(tagBox.width>44&&tagBox.height>=44);
+    await p.setViewportSize({width:360,height:720});
+    const tagCdp=await p.context().newCDPSession(p);
+    const longPress=async sel=>{
+      const b=await p.locator(sel).boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2;
+      await tagCdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+      await p.waitForTimeout(550);
+      await tagCdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await p.waitForTimeout(80);
+    };
+    await longPress('#tiles .tile[data-id="x1"]');
+    await p.locator('#tiles .tile[data-id="x2"]').tap();
+    await p.waitForFunction(()=>document.getElementById('touchCount').textContent==='已选 2 张');
+    assert.ok(await visible('#tagCurrent'));
+    assert.ok(await p.evaluate(()=>{
+      const fits=s=>{const el=document.querySelector(s),r=el.getBoundingClientRect();return r.width>0&&r.left>=-1&&r.right<=innerWidth+1&&el.getBoundingClientRect().height>=44};
+      return fits('#tagCurrent')&&fits('#mark')&&document.querySelector('#controls').scrollWidth<=document.querySelector('#controls').clientWidth+1;
+    }),'360 多选底栏标签按钮不被裁切');
+    await tagBtn.tap();
+    await p.locator('#tagDialog[open]').waitFor();
+    assert.equal(await p.locator('#tagTitleText').innerText(),'标签 · 已选 2 张');
+    const tagSheet=await p.locator('#tagDialog').boundingBox();
+    assert.ok(Math.abs(tagSheet.y+tagSheet.height-720)<=1.5&&tagSheet.x>=-1&&tagSheet.x+tagSheet.width<=361,'Android 标签弹窗贴底');
+    assert.equal(await p.locator('#tagInput').evaluate(el=>getComputedStyle(el).fontSize),'16px');
+    assert.ok((await p.locator('#tagInput').boundingBox()).height>=44);
+    assert.ok((await p.locator('#tagDone').boundingBox()).height>=44);
+    const optBoxes=await p.locator('#tagSuggest .tagOpt').evaluateAll(list=>list.map(b=>{
+      const r=b.getBoundingClientRect();return {h:r.height,right:r.right};
+    }));
+    assert.ok(optBoxes.length===4&&optBoxes.every(b=>b.h>=48&&b.right<=360),'Android 标签建议行高度');
+    const tagRow=key=>p.locator('#tagSuggest .tagOpt[data-key="'+key+'"]');
+    assert.equal(await tagRow('旅行').getAttribute('aria-selected'),'true');
+    assert.equal(await tagRow('风景').getAttribute('aria-selected'),'false');
+    assert.equal(await tagRow('风景').locator('.tagPart').innerText(),'部分');
+    await image('tags');
+    await tagRow('旅行').tap();
+    await p.waitForFunction(()=>sent.filter(m=>m.action==='edit').length===1);
+    const editChanges=m=>(m.items||[m]).map(x=>[x.id,x.tags]).sort().map(x=>JSON.stringify(x));
+    let editMsg=await p.evaluate(()=>sent.find(m=>m.action==='edit'));
+    assert.deepEqual(editChanges(editMsg),['["x1",[]]','["x2",["风景"]]']);
+    assert.ok((editMsg.items||[editMsg]).every(x=>!('stars' in x)));
+    assert.ok((await p.locator('#tagDialog #toast').innerText()).includes('已从 2 张照片移除标签「旅行」'));
+    assert.ok(await visible('#tagDialog #toast #undo'));
+    assert.equal(await tagRow('旅行').getAttribute('aria-selected'),'false');
+    await tagRow('风景').tap();
+    await p.waitForFunction(()=>sent.filter(m=>m.action==='edit').length===2);
+    editMsg=await p.evaluate(()=>sent.filter(m=>m.action==='edit').at(-1));
+    assert.deepEqual(editChanges(editMsg),['["x1",["风景"]]'],'已带该标签的照片不重复提交');
+    assert.equal(await tagRow('风景').getAttribute('aria-selected'),'true');
+    assert.equal(await tagRow('风景').locator('.tagPart').count(),0);
+    assert.ok((await p.locator('#tagDialog #toast').innerText()).includes('已为 2 张照片添加标签「风景」'));
+    await tagRow('风景').tap();
+    await p.waitForFunction(()=>sent.filter(m=>m.action==='edit').length===3);
+    await tap('#tagDialog #undo');
+    await p.waitForFunction(()=>sent.filter(m=>m.action==='edit').length===4);
+    editMsg=await p.evaluate(()=>sent.filter(m=>m.action==='edit').at(-1));
+    assert.deepEqual(editChanges(editMsg),['["x1",["风景"]]','["x2",["风景"]]']);
+    assert.equal(await tagRow('风景').getAttribute('aria-selected'),'true');
+    assert.ok((await p.locator('#tagDialog #toast').innerText()).includes('已撤销 · 2 张照片'));
+    await p.locator('#tagInput').fill('人像');
+    await p.locator('#tagInput').press('Enter');
+    await p.waitForFunction(()=>sent.filter(m=>m.action==='edit').length===5);
+    editMsg=await p.evaluate(()=>sent.filter(m=>m.action==='edit').at(-1));
+    assert.deepEqual(editChanges(editMsg),['["x1",["风景","人像"]]','["x2",["风景","人像"]]']);
+    assert.equal(await p.locator('#tagInput').inputValue(),'');
+    assert.equal(await tagRow('人像').getAttribute('aria-selected'),'true');
+    await p.touchscreen.tap(8,8);
+    await p.waitForFunction(()=>!document.getElementById('tagDialog').open);
+    assert.ok(!await visible('#bigView'),'点遮罩收起标签弹窗且不触发下层照片');
+    assert.equal(await p.locator('#touchCount').innerText(),'已选 2 张');
+    await tagBtn.tap();await p.locator('#tagDialog[open]').waitFor();
+    assert.ok(await back());await p.waitForFunction(()=>!document.getElementById('tagDialog').open);
+    assert.ok(await visible('#gridView'));assert.ok(!await visible('#homePage'));
+    await tagBtn.tap();await p.locator('#tagDialog[open]').waitFor();
+    await tap('#tagDone');await p.waitForFunction(()=>!document.getElementById('tagDialog').open);
+    await tap('#touchMulti');
+    await p.waitForFunction(()=>!document.getElementById('touchCount').offsetParent);
+    await tap('#infoButton');
+    await p.locator('#infoPanel .tagName').first().waitFor();
+    assert.deepEqual(await p.locator('#infoPanel .tagName').allInnerTexts(),['风景','人像']);
+    assert.ok(await p.locator('#infoPanel .tagName, #infoPanel .tagRemove, #infoPanel #tagAdd').evaluateAll(list=>list.every(el=>el.getBoundingClientRect().height>=44)),'Android 标签芯片触控高度');
+    await p.locator('#infoPanel .tagName[data-tag="风景"]').tap();
+    await p.waitForFunction(()=>document.getElementById('infoPanel').hidden&&document.querySelectorAll('#tiles .tile').length===2);
+    assert.equal(await p.locator('#tagFilter').inputValue(),'风景');
+    assert.ok(await p.locator('#touchFilter').evaluate(el=>el.classList.contains('on')),'标签筛选生效时筛选按钮高亮');
+    await tap('#touchFilter');
+    assert.ok(await p.locator('#touchSheet #tagFilter').isVisible(),'筛选与排序弹层包含标签下拉');
+    assert.equal(await p.locator('#touchSheet #tagFilter').inputValue(),'风景');
+    const sheetLabels=await p.locator('#touchSheet #tagFilter option').allInnerTexts();
+    assert.ok(sheetLabels.includes('全部标签')&&sheetLabels.includes('旅行 · 1 张'));
+    await p.selectOption('#touchSheet #tagFilter','');
+    await p.waitForFunction(()=>document.querySelectorAll('#tiles .tile').length===6);
+    assert.ok(!await p.locator('#touchFilter').evaluate(el=>el.classList.contains('on')));
+    await tap('#closeSheet');
+    await p.waitForFunction(()=>!document.getElementById('touchSheet').open);
+    // Offline entries and mixed selections reject the whole batch.
+    const offlinePhotos=[
+      {...tagSamples[0],tags:['离线'],offline:true,system:true},
+      {...tagSamples[1],tags:['旅行'],system:true},
+      {...tagSamples[2],tags:['离线','旅行'],offline:true,system:true}
+    ];
+    await p.evaluate(photos=>publish('full',photos,[{root:'tree',path:'照片',recursive:true}]),offlinePhotos);
+    await p.waitForFunction(()=>document.querySelectorAll('#tiles .tile').length===3);
+    await p.waitForFunction(()=>document.getElementById('tagCurrent').getAttribute('aria-disabled')==='true');
+    await tagBtn.tap({force:true});
+    await p.waitForFunction(()=>document.getElementById('toast').textContent.includes('全部离线'));
+    assert.ok(!await p.evaluate(()=>document.getElementById('tagDialog').open));
+    await p.evaluate(()=>{sent.length=0});
+    await longPress('#tiles .tile[data-id="x1"]');
+    await p.locator('#tiles .tile[data-id="x2"]').tap();
+    await p.waitForFunction(()=>document.getElementById('touchCount').textContent==='已选 2 张');
+    assert.equal(await tagBtn.getAttribute('aria-disabled'),'false');
+    await tagBtn.tap();await p.locator('#tagDialog[open]').waitFor();
+    await tagRow('旅行').tap();
+    await p.waitForFunction(()=>document.querySelector('#tagDialog #toast')?.textContent.includes('选区中有离线照片'));
+    assert.ok(!await p.evaluate(()=>sent.some(m=>m.action==='edit')),'离线混选整批拒绝');
+    assert.equal(await tagRow('旅行').getAttribute('aria-selected'),'true');
+    assert.equal(await p.locator('#tagDialog #toast #undo').count(),0);
+    assert.ok(await back());await p.waitForFunction(()=>!document.getElementById('tagDialog').open);
+    await tap('#touchMulti');
+    // A failed write closes the tag dialog, rolls the photo back and shows the existing error dialog.
+    await p.locator('#tiles .tile[data-id="x1"]').tap();
+    await p.evaluate(()=>{
+      sent.length=0;
+      window.editFailure=[{...window.samples[1],tags:['旅行'],system:true}];
+    });
+    await tagBtn.tap();await p.locator('#tagDialog[open]').waitFor();
+    await p.locator('#tagInput').fill('新标签');
+    await p.locator('#tagInput').press('Enter');
+    await p.waitForFunction(()=>!document.getElementById('tagDialog').open);
+    await p.locator('#modal[open]').waitFor();
+    assert.ok((await p.locator('#modal').innerText()).includes('操作未完成'));
+    assert.ok((await p.locator('#modal').innerText()).includes('模拟写入失败'));
+    editMsg=await p.evaluate(()=>sent.find(m=>m.action==='edit'));
+    assert.deepEqual(Object.keys(editMsg).sort(),['action','editId','id','tags','version']);
+    assert.deepEqual(editMsg.tags,['旅行','新标签']);
+    assert.ok(await back());await p.waitForFunction(()=>!document.getElementById('modal').open);
+    assert.ok(await p.locator('.tile[data-id="x1"]').getAttribute('title').then(t=>t.includes('标签：旅行')&&!t.includes('新标签')));
+    assert.ok(await p.locator('.tile').evaluateAll(list=>list.every(t=>!t.title.includes('新标签'))));
+    console.log('PASS Android tag sheet, multi-select, suggestions, undo, filter sheet, offline rejection and rollback');
 
     assert.deepEqual(errors,[]);
     console.log('PASS Android touch, bridge, swipe, selection, filters, recycle cancellation, settings and frame queue');

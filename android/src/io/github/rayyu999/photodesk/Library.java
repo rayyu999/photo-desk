@@ -164,12 +164,33 @@ final class Library {
         return "smb".equals(kind) ? smb.hash(s, p.optString("share"), rel) : webdav.hash(s, rel);
     }
 
+    static JSONArray tagsOf(JSONObject p) {
+        JSONArray tags = p == null ? null : p.optJSONArray("tags");
+        return tags == null ? new JSONArray() : new JSONArray(tags.toString());
+    }
+    // Normalized like the Windows catalog: trim, collapse whitespace, dedupe, bounded.
+    static JSONArray cleanTags(JSONArray raw) throws IOException {
+        JSONArray out = new JSONArray();
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < raw.length(); i++) {
+            Object value = raw.opt(i);
+            if (!(value instanceof String)) throw new IOException("标签格式无效");
+            String tag = ((String) value).replaceAll("[\\s\\p{Z}]+", " ").trim();
+            if (tag.isEmpty()) throw new IOException("标签不能为空");
+            if (tag.length() > 32) throw new IOException("标签不能超过 32 个字");
+            if (tag.matches(".*\\p{Cc}.*")) throw new IOException("标签包含无效字符");
+            if (seen.add(tag.toLowerCase(Locale.ROOT))) out.put(tag);
+        }
+        if (out.length() > 30) throw new IOException("每张照片最多 30 个标签");
+        return out;
+    }
     static JSONObject show(JSONObject p) throws Exception {
         JSONObject row = new JSONObject();
         for (String key : new String[]{"id","version","file","path","directory","bytes","info","stars","offline",
                 "trashed","trashAt","trashBatch","trashPath","binStatus","root","kind"}) row.put(key,p.opt(key));
         if (p.optBoolean("mediaOnly")) row.put("mediaOnly",true);
         row.put("offline",p.optBoolean("offline") || p.has("pending")).put("trashed",p.optBoolean("trashed"));
+        row.put("tags", tagsOf(p));
         return row;
     }
     private JSONArray roots() {
@@ -348,10 +369,23 @@ final class Library {
             for (int i=0; i<items.length(); i++) {
                 JSONObject input = items.getJSONObject(i);
                 JSONObject p = ticket(input,false);
-                int stars = input.getInt("stars");
-                if (stars < 0 || stars > 5) throw new IOException("星级无效");
+                boolean hasStars = input.has("stars"), hasTags = input.has("tags");
+                if (!hasStars && !hasTags) throw new IOException("没有要保存的更改");
+                JSONObject next = copy(p);
+                if (hasStars) {
+                    Object raw = input.opt("stars");
+                    if (!(raw instanceof Number)) throw new IOException("星级无效");
+                    int stars = ((Number) raw).intValue();
+                    if (stars < 0 || stars > 5) throw new IOException("星级无效");
+                    next.put("stars",stars);
+                }
+                if (hasTags) {
+                    Object raw = input.opt("tags");
+                    if (!(raw instanceof JSONArray)) throw new IOException("标签格式无效");
+                    next.put("tags",cleanTags((JSONArray) raw));
+                }
                 verifySource(p);
-                changes.add(copy(p).put("stars",stars));
+                changes.add(next);
             }
             commit(changes);
         } catch (Exception e) {
@@ -595,7 +629,8 @@ final class Library {
                     "etag", e.etag,
                     "info", info,
                     "version", same ? before.getString("version") : token(),
-                    "stars", same ? before.optInt("stars") : 0
+                    "stars", same ? before.optInt("stars") : 0,
+                    "tags", same ? tagsOf(before) : new JSONArray()
                 );
                 seen.add(id);
                 s.batch.add(p);
@@ -633,10 +668,11 @@ final class Library {
                     ? before.getJSONObject("info") : Images.info(docs.resolver,f.uri,f.name,f.date);
                 JSONObject p = json("id",id,"uri",f.uri.toString(),"parent",parent.toString(),"root",folder.getString("root"),
                     "path",full,"directory",path,"file",f.name,"bytes",f.size,"modified",f.date,"identity",hash,"info",info,
-                    "version",same ? before.getString("version") : token(),"stars",same ? before.optInt("stars") : 0);
+                    "version",same ? before.getString("version") : token(),"stars",same ? before.optInt("stars") : 0,
+                    "tags",same ? tagsOf(before) : new JSONArray());
                 // MediaStore timestamps are in seconds, document timestamps are in ms.
                 if (before != null && before.optBoolean("mediaOnly") && SystemAlbum.sameFile(before,p))
-                    p.put("stars",before.optInt("stars")).put("version",before.getString("version"));
+                    p.put("stars",before.optInt("stars")).put("version",before.getString("version")).put("tags",tagsOf(before));
                 seen.add(id);
                 s.batch.add(p);
                 if (s.batch.size() >= 48 || s.count == 0 && s.batch.size() >= 8) flush(s);

@@ -161,10 +161,12 @@ final class SystemAlbum {
     synchronized void sync(JSONObject changed) {
         String id = changed.optString("id");
         JSONObject row = rows.get(id);
+        JSONArray tags = tagsOf(changed);
         if (!sameFile(row,changed) || row.optInt("stars")==changed.optInt("stars")
-                && row.optString("version").equals(changed.optString("version"))) return;
+                && row.optString("version").equals(changed.optString("version"))
+                && tagsOf(row).toString().equals(tags.toString())) return;
         try {
-            rows.put(id,copy(row).put("stars",changed.optInt("stars")).put("version",changed.getString("version")));
+            rows.put(id,copy(row).put("stars",changed.optInt("stars")).put("version",changed.getString("version")).put("tags",tags));
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
 
@@ -251,7 +253,8 @@ final class SystemAlbum {
                 JSONObject prior = saved.get(id);
                 if (!sameFile(prior,row)) prior = rows.get(id);
                 boolean same = sameFile(prior,row);
-                row.put("version",same?prior.getString("version"):token()).put("stars",same?prior.optInt("stars"):0);
+                row.put("version",same?prior.getString("version"):token()).put("stars",same?prior.optInt("stars"):0)
+                   .put("tags",same?tagsOf(prior):new JSONArray());
                 next.put(id,row);
             }
         }

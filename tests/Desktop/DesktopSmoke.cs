@@ -420,7 +420,7 @@ internal static class DesktopSmoke
         await Wait("document.querySelectorAll('.tile').length < 60 && document.querySelectorAll('.tile').length > 2");
         await Eval("hit('#settings');key('5');key('Delete');key('ArrowRight')");
         await Wait("q('#settingsDialog').open && !q('#checkUpdate').disabled && q('#appVersion').textContent==='当前版本 v" + Updates.Current + "'");
-        await Wait("!q('#keys') && q('#shortcutsTitle').textContent==='选片快捷键' && document.querySelectorAll('#shortcutList kbd').length===13");
+        await Wait("!q('#keys') && q('#shortcutsTitle').textContent==='选片快捷键' && document.querySelectorAll('#shortcutList kbd').length===14");
         await Shot("settings");
         await Eval("key('Escape');key('?')");
         await Wait("q('#settingsDialog').open && document.activeElement.id==='shortcutsTitle'");

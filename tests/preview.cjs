@@ -90,7 +90,7 @@ try{
  assert.equal(await count('#keys'),0);
  await key('?');assert.equal(await txt('#shortcutsTitle'),'选片快捷键');
  assert.equal(await p.evaluate(()=>document.activeElement.id),'shortcutsTitle');
- assert.equal(await count('#shortcutList kbd'),13);await key('Escape');
+ assert.equal(await count('#shortcutList kbd'),14);await key('Escape');
  await click('#settings');assert.ok(await p.locator('#settingsDialog').isVisible());
  assert.equal(await txt('#shortcutsTitle'),'选片快捷键');await click('#closeSettings');
  await click('#demo');await click('#cancel');
@@ -401,6 +401,266 @@ try{
  assert.equal(await p.evaluate(()=>document.activeElement.id),'cancel');
  await key('Escape');
  await p.reload({waitUntil:'networkidle'});
+ // Tags: dialog, suggestions, filter, batch edits, undo, bin and narrow layout.
+ await p.setViewportSize({width:1440,height:930});
+ {
+   const chips=()=>p.locator('#infoPanel .tagName').evaluateAll(list=>list.map(b=>b.textContent));
+   const optionKeys=()=>p.locator('#tagFilter option').evaluateAll(list=>list.map(o=>[o.value,o.textContent]));
+   const infoOpen=async()=>{if(await p.locator('#infoPanel').isHidden())await click('#infoButton')};
+   const row=key=>p.locator('#tagSuggest .tagOpt[data-key="'+key+'"]');
+   const tagDialog=()=>p.locator('#tagDialog');
+   const submit=async text=>{await p.locator('#tagInput').fill(text);await key('Enter')};
+   const multiPick=async(...ns)=>{
+     await choose(ns[0]);
+     for(const n of ns.slice(1))await p.locator('#tiles .tile').nth(n).evaluate(el=>
+       el.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true,detail:1})));
+   };
+   assert.deepEqual(await p.evaluate(()=>({
+     fields:[' 旅行 ，旅行、ＡＢＣ;abc\n夜景 ','a'.repeat(33),'  '].map(t=>PhotoTags.parse(t)),
+     clean:PhotoTags.clean(' a　 b\u0000c '),
+     key:PhotoTags.key('ＡＢＣ'),
+     summarize:PhotoTags.summarize([{tags:['Street']},{tags:['street']},{tags:['street']}]),
+     tie:PhotoTags.summarize([{tags:['Trip']},{tags:['trip']}])
+   })),{
+     fields:[{tags:['旅行','ABC','夜景'],error:null},{tags:[],error:'标签不能超过 32 个字'},{tags:[],error:null}],
+     clean:'a bc',key:'abc',
+     summarize:[{key:'street',name:'street',count:3}],
+     tie:[{key:'trip',name:'Trip',count:2}]
+   });
+   assert.deepEqual(await optionKeys(),[['','全部标签'],['旅行','旅行 · 9 张'],['风景','风景 · 5 张'],['人像','人像 · 5 张'],['街拍','街拍 · 4 张'],['夜景','夜景 · 4 张']]);
+
+   // 1–3: single add, split/dedupe, length and count limits.
+   await choose(5);await infoOpen();
+   assert.equal(await p.locator('#tagEmpty').isVisible(),true);
+   await key('t');assert.equal(await tagDialog().isVisible(),true);
+   assert.equal(await txt('#tagTitleText'),'标签');
+   assert.equal(await p.evaluate(()=>document.activeElement.id),'tagInput');
+   await submit('旅行');
+   assert.deepEqual(await chips(),['旅行']);
+   assert.ok((await txt('#toast')).includes('已添加标签「旅行」'));
+   assert.equal(await count('#toast #undo'),1);
+   assert.equal(await count('.tile'),24);
+   assert.equal(await tagDialog().isVisible(),true);
+   assert.equal(await p.locator('#tagInput').inputValue(),'');
+   const tile5Title=await p.locator('.tile[data-id="5"]').getAttribute('title');
+   assert.ok(tile5Title.includes('标签：旅行'));
+   assert.equal(await p.locator('.tile[data-id="5"]').getAttribute('aria-label'),'DSC_8411.JPG，4 星');
+   await key('Delete');assert.equal(await count('.tile'),24,'弹窗打开时照片快捷键停用');
+   await submit('风景，夜景, 旅行 ');
+   assert.deepEqual(await chips(),['旅行','风景','夜景']);
+   assert.ok((await txt('#toast')).includes('已添加标签'));
+   await submit('a'.repeat(33));
+   assert.equal(await txt('#tagHint'),'标签不能超过 32 个字');
+   assert.equal(await p.locator('#tagInput').getAttribute('aria-invalid'),'true');
+   assert.deepEqual(await chips(),['旅行','风景','夜景']);
+   await p.locator('#tagInput').fill('x');
+   assert.equal(await txt('#tagHint'),'');
+   assert.equal(await p.locator('#tagInput').getAttribute('aria-invalid'),null);
+   await submit(Array.from({length:27},(_,i)=>'t'+(i+1)).join(','));
+   assert.equal(await count('#infoPanel .tagChip'),30);
+   assert.ok((await p.locator('.tile[data-id="5"]').getAttribute('title')).includes('标签：旅行、风景、夜景 等 30 个'));
+   await submit('over');
+   assert.equal(await txt('#tagHint'),'每张照片最多 30 个标签');
+   assert.equal(await count('#infoPanel .tagChip'),30);
+   await checkMono();
+   await snap('tags-dialog');
+   await key('Escape');assert.equal(await tagDialog().isVisible(),false);
+   await key('Control+z');assert.equal(await count('#infoPanel .tagChip'),3,'撤销一次恢复添加 27 个标签前');
+
+   // 4: suggestions, IME-safe enter, keyboard navigation, chip remove and undo with filter.
+   await p.reload({waitUntil:'networkidle'});
+   await choose(0);await infoOpen();
+   await key('t');await key('ArrowDown');
+   assert.equal(await p.evaluate(()=>document.activeElement.dataset.key),'旅行');
+   assert.equal(await row('旅行').getAttribute('aria-selected'),'true');
+   assert.equal(await row('风景').getAttribute('aria-selected'),'false');
+   assert.equal(await count('#tagSuggest .tagOpt'),5);
+   assert.ok((await row('旅行').innerText()).includes('9 张'));
+   await key('ArrowDown');assert.equal(await p.evaluate(()=>document.activeElement.dataset.key),'风景');
+   await key('End');
+   assert.equal(await p.evaluate(()=>document.activeElement.dataset.key),'夜景');
+   await key('Home');assert.equal(await p.evaluate(()=>document.activeElement.dataset.key),'旅行');
+   await key('ArrowUp');
+   assert.equal(await p.evaluate(()=>document.activeElement.id),'tagInput');
+   await p.locator('#tagInput').fill('夜');
+   assert.deepEqual(await p.locator('#tagSuggest .tagOpt').evaluateAll(l=>l.map(b=>b.dataset.key)),['夜景']);
+   await p.locator('#tagInput').fill('');
+   await p.locator('#tagInput').dispatchEvent('keydown',{key:'Enter',isComposing:true,bubbles:true});
+   assert.ok((await chips()).includes('旅行'),'输入法组字中的回车不提交');
+   await p.locator('#tagInput').fill('');
+   await row('旅行').click();
+   assert.deepEqual(await chips(),[]);
+   assert.ok((await txt('#toast')).includes('已移除标签「旅行」'));
+   assert.equal(await row('旅行').getAttribute('aria-selected'),'false');
+   await row('旅行').click();
+   assert.deepEqual(await chips(),['旅行']);
+   assert.equal(await row('旅行').getAttribute('aria-selected'),'true');
+   await key('Control+z');
+   assert.deepEqual(await chips(),['旅行'],'弹窗打开时 Ctrl+Z 不撤销标签');
+   // Backdrop closes; clicking inside the dialog does not.
+   await p.mouse.click(6,6);
+   assert.equal(await tagDialog().isVisible(),false);
+   await p.reload({waitUntil:'networkidle'});
+   await choose(0);await infoOpen();
+   await key('t');
+   const dbox=await tagDialog().boundingBox();
+   await p.mouse.click(dbox.x+6,dbox.y+6);
+   assert.equal(await tagDialog().isVisible(),true,'点弹窗边缘不关闭');
+   await p.locator('#infoPanel .tagRemove[data-tag="旅行"]').evaluate(el=>el.click());
+   assert.deepEqual(await chips(),[]);
+   assert.ok((await txt('#toast')).includes('已移除标签「旅行」'));
+   await key('Escape');
+   await key('Control+z');assert.deepEqual(await chips(),['旅行']);
+   assert.ok((await txt('#toast')).includes('已撤销'));
+   // Removing the only tag while filtered restores the filter and selection on undo.
+   await p.selectOption('#tagFilter','旅行');
+   assert.equal(await count('.tile'),9);
+   await p.locator('#infoPanel .tagRemove[data-tag="旅行"]').click();
+   assert.equal(await count('.tile'),8);
+   await key('Control+z');
+   assert.equal(await count('.tile'),9);
+   assert.equal(await p.locator('#tagFilter').inputValue(),'旅行');
+   assert.deepEqual(await chips(),['旅行']);
+
+   // 5: chip name toggles the filter; narrow layout hides the info panel.
+   await p.reload({waitUntil:'networkidle'});
+   await choose(0);await infoOpen();
+   await p.locator('#infoPanel .tagName[data-tag="旅行"]').click();
+   assert.equal(await p.locator('#tagFilter').inputValue(),'旅行');
+   assert.equal(await p.locator('#tagFilter option:checked').textContent(),'旅行 · 9 张');
+   assert.equal(await txt('#amount'),'9 张');
+   assert.equal(await count('.tile'),9);
+   assert.equal(await p.locator('#infoPanel .tagName[data-tag="旅行"]').getAttribute('aria-pressed'),'true');
+   assert.ok(await p.locator('#tagFilterBox').evaluate(el=>getComputedStyle(el).borderColor!=='' ));
+   await p.locator('#infoPanel .tagName[data-tag="旅行"]').click();
+   assert.equal(await p.locator('#tagFilter').inputValue(),'');
+   assert.equal(await count('.tile'),24);
+   await p.setViewportSize({width:390,height:812});
+   await p.reload({waitUntil:'networkidle'});
+   await choose(0);await click('#infoButton');
+   assert.equal(await p.locator('#infoPanel').isVisible(),true);
+   await p.locator('#infoPanel .tagName[data-tag="旅行"]').click();
+   assert.equal(await p.locator('#infoPanel').isVisible(),false,'窄屏点击标签后收起信息面板');
+   assert.equal(await p.locator('#tagFilter').inputValue(),'旅行');
+   assert.equal(await count('.tile'),9);
+   await p.setViewportSize({width:1440,height:930});
+
+   // 6–7: batch add/remove and partial state.
+   await p.reload({waitUntil:'networkidle'});
+   await key('Control+a');assert.equal(await count('.tile.selected'),24);
+   await key('t');
+   assert.equal(await txt('#tagTitleText'),'标签 · 已选 24 张');
+   await submit('人像');
+   assert.ok((await txt('#toast')).includes('已为 24 张照片添加标签「人像」'));
+   assert.equal(await row('人像').getAttribute('aria-selected'),'true');
+   assert.equal(await row('人像').locator('.tagPart').count(),0);
+   assert.ok(await p.locator('.tile').evaluateAll(list=>list.every(t=>t.title.includes('人像'))));
+   await row('人像').click();
+   assert.ok((await txt('#toast')).includes('已从 24 张照片移除标签「人像」'));
+   assert.ok(await p.locator('.tile').evaluateAll(list=>list.every(t=>!t.title.includes('人像'))));
+   assert.equal(await row('人像').count(),0,'全库不再有该标签时建议行消失');
+   await key('Escape');await key('Control+z');
+   assert.ok(await p.locator('.tile').evaluateAll(list=>list.every(t=>t.title.includes('人像'))));
+   await p.reload({waitUntil:'networkidle'});
+   await multiPick(4,0,6);assert.equal(await count('.tile.selected'),3);
+   await key('t');
+   assert.equal(await txt('#tagTitleText'),'标签 · 已选 3 张');
+   assert.equal(await row('夜景').getAttribute('aria-selected'),'false');
+   assert.equal(await row('夜景').locator('.tagPart').textContent(),'部分');
+   assert.equal(await row('旅行').getAttribute('aria-selected'),'true');
+   await row('夜景').click();
+   assert.equal(await row('夜景').getAttribute('aria-selected'),'true');
+   assert.equal(await count('#tagSuggest .tagPart'),0);
+   assert.ok((await txt('#toast')).includes('已为 3 张照片添加标签「夜景」'));
+   await row('夜景').click();
+   assert.ok((await txt('#toast')).includes('已从 3 张照片移除标签「夜景」'));
+   await key('Escape');
+
+   // 8–11: filter stacking, counts, empty state and gear combination.
+   await p.reload({waitUntil:'networkidle'});
+   await p.selectOption('#tagFilter','旅行');
+   assert.equal(await count('.tile'),9);
+   await filter('4');
+   assert.equal(await count('.tile'),4);
+   assert.equal(await p.locator('#tagFilter').inputValue(),'旅行');
+   assert.equal(await p.locator('#ratingFilter').inputValue(),'4');
+   await click('[data-view="d1"]');
+   assert.equal(await p.locator('#tagFilter').inputValue(),'');
+   assert.equal(await p.locator('#ratingFilter').inputValue(),'-1');
+   assert.deepEqual(await optionKeys(),[['','全部标签'],['风景','风景 · 1 张'],['旅行','旅行 · 1 张'],['人像','人像 · 1 张'],['夜景','夜景 · 1 张'],['街拍','街拍 · 0 张']]);
+   await p.selectOption('#tagFilter','旅行');
+   assert.equal(await count('.tile'),1);
+   await p.reload({waitUntil:'networkidle'});
+   await p.selectOption('#tagFilter','街拍');
+   await filter('5');
+   assert.equal(await count('.tile'),0);
+   assert.equal(await p.locator('#empty').isVisible(),true);
+   assert.deepEqual(await p.locator('#empty button').evaluateAll(l=>l.map(b=>b.id)),['clearFilter','clearTags']);
+   await snap('tags-empty');await checkMono();
+   await click('#clearTags');
+   assert.equal(await p.locator('#tagFilter').inputValue(),'');
+   assert.equal(await p.locator('#ratingFilter').inputValue(),'5');
+   assert.equal(await count('.tile'),5);
+   await p.reload({waitUntil:'networkidle'});
+   await click('[data-view="gear"]');
+   await click('#cameraPick');await click('#gearMenu [data-key="SONY ILCE-7M4"]');
+   assert.equal(await count('.tile'),6);
+   assert.deepEqual(await optionKeys(),[['','全部标签'],['旅行','旅行 · 3 张'],['人像','人像 · 2 张'],['风景','风景 · 1 张'],['街拍','街拍 · 1 张'],['夜景','夜景 · 1 张']]);
+   assert.ok((await txt('#cameraPick')).includes('α7 IV'));
+   await p.selectOption('#tagFilter','旅行');
+   assert.equal(await count('.tile'),3);
+   assert.equal(await p.locator('#tagFilter').inputValue(),'旅行');
+   assert.ok((await txt('#cameraPick')).includes('α7 IV'));
+   await snap('tags-filter');await checkMono();
+
+   // 12: rating and tag history undo independently in order.
+   await p.reload({waitUntil:'networkidle'});
+   await choose(0);await infoOpen();
+   await key('2');assert.equal(await count('#rating .lit'),2);
+   await key('t');await submit('甲');await submit('乙');
+   assert.ok((await txt('#toast')).includes('已添加标签「乙」'));
+   await key('Escape');
+   assert.deepEqual(await chips(),['旅行','甲','乙']);
+   await key('Control+z');assert.deepEqual(await chips(),['旅行','甲']);assert.equal(await count('#rating .lit'),2);
+   await key('Control+z');assert.deepEqual(await chips(),['旅行']);assert.equal(await count('#rating .lit'),2);
+   await key('Control+z');assert.deepEqual(await chips(),['旅行']);assert.equal(await count('#rating .lit'),4);
+
+   // 13: recycle bin is read-only and hides tag controls.
+   await p.reload({waitUntil:'networkidle'});
+   await choose(0);await key('Delete');
+   await click('[data-view="bin"]');
+   assert.equal(await p.locator('#tagFilterBox').isHidden(),true);
+   assert.equal(await p.locator('#tagCurrent').isHidden(),true);
+   await choose(0);
+   assert.ok((await p.locator('.tile').first().getAttribute('title')).includes('标签：'));
+   await infoOpen();
+   assert.ok(await count('#infoPanel .tagName')>0);
+   assert.equal(await count('#infoPanel .tagName:disabled'),await count('#infoPanel .tagName'));
+   assert.equal(await count('#infoPanel .tagRemove:disabled'),await count('#infoPanel .tagRemove'));
+   assert.equal(await count('#tagAdd'),0);
+   await key('t');assert.equal(await tagDialog().isVisible(),false);
+
+   // 14: 320px multi-select keeps the footer and tag filter inside the viewport.
+   await p.reload({waitUntil:'networkidle'});
+   await p.setViewportSize({width:320,height:700});
+   await key('Control+a');
+   assert.ok(await p.evaluate(()=>{
+     const fits=el=>{const r=el.getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=innerWidth+1&&el.scrollWidth<=el.clientWidth+1};
+     return ['header','#tagFilterBox','#tagFilter','#tagCurrent','#controls','#selectionCount','#cancelSelection','#mark'].every(s=>fits(document.querySelector(s)));
+   }),'320 像素多选与标签工具栏不被裁切');
+   await click('#tagCurrent');
+   await tagDialog().waitFor();
+   assert.equal(await txt('#tagTitleText'),'标签 · 已选 24 张');
+   assert.ok(await tagDialog().evaluate(el=>{
+     const r=el.getBoundingClientRect();
+     return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&el.scrollWidth<=el.clientWidth+1;
+   }),'320 像素标签弹窗不超出窗口');
+   await click('#tagDone');
+   assert.equal(await tagDialog().isVisible(),false);
+   await p.setViewportSize({width:1440,height:930});
+   await p.reload({waitUntil:'networkidle'});
+   console.log('PASS tags, batch tagging, suggestions, filter stacking, undo order, bin read-only and narrow layout');
+ }
  await p.setViewportSize({width:750,height:830});await snap('side');
  await click('#menu');await click('[data-view="good"]');assert.ok(await count('.tile')>0);
  await p.setViewportSize({width:390,height:812});await snap('small');

@@ -33,7 +33,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
 
     object Show(Photo p) => new
     {
-        p.Id, p.Path, p.Version, p.Stars, p.Trashed, p.TrashRoot, p.TrashPath, p.TrashBatch, p.TrashAt,
+        p.Id, p.Path, p.Version, p.Stars, tags = PhotoTags.Split(p.Tags), p.Trashed, p.TrashRoot, p.TrashPath, p.TrashBatch, p.TrashAt,
         binStatus = db.BinStatus(p), offline = db.Offline(p), p.Info, p.Stamp.Bytes,
         file = Path.GetFileName(p.Path), directory = Path.GetDirectoryName(p.Path)
     };
@@ -65,7 +65,9 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         var key = message.Deserialize<Ticket>(Json)!;
         try
         {
-            await db.EditAsync(key, message.GetProperty("stars").GetInt32(), lifetime);
+            int? stars = message.TryGetProperty("stars", out var rating) ? rating.GetInt32() : null;
+            string[]? tags = message.TryGetProperty("tags", out var list) ? list.Deserialize<string[]>(Json) : null;
+            await db.EditAsync(key, stars, tags, lifetime);
         }
         catch (Exception ex)
         {

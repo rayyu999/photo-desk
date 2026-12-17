@@ -39,7 +39,7 @@ internal sealed class Assets
         if (embedded.TryGetValue(name, out var saved)) return saved;
         string mime = name switch
         {
-            "index.html" => "text/html", "desktop.js" or "home.js" or "selection.js" or "gear-art.js" or "gear.js" or "map.js" or "map-data.js" or "thumbnail-size.js" or "frames.js" or "editors.js" or "settings.js" => "text/javascript", "map.css" or "desk.css" or "desktop.css" or "home.css" => "text/css",
+            "index.html" => "text/html", "desktop.js" or "home.js" or "selection.js" or "gear-art.js" or "gear.js" or "map.js" or "map-data.js" or "thumbnail-size.js" or "frames.js" or "editors.js" or "settings.js" or "tags.js" => "text/javascript", "map.css" or "desk.css" or "desktop.css" or "home.css" => "text/css",
             _ => throw new FileNotFoundException()
         };
         using var stream = typeof(Assets).Assembly.GetManifestResourceStream(name)!;

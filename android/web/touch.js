@@ -192,6 +192,9 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
   }
   const header=document.querySelector('.viewTools');
   header.append($('review'));
+  const tagBtn=$('tagCurrent');
+  document.querySelector('.action').insertBefore(tagBtn,$('mark'));
+  tagBtn.insertAdjacentHTML('beforeend','<span>标签</span>');
   header.insertAdjacentHTML('beforeend',
     '<button id="touchFilter" aria-label="筛选与排序"><svg class="ico"><use href="#filter"/></svg>筛选</button>'+
     '<button id="touchMulti" hidden>多选</button><button id="touchAll" hidden>全选</button>');

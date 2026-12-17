@@ -120,8 +120,27 @@ public final class Smoke extends Activity implements Library.Host {
         expect(b.getJSONObject("info").getString("camera").equals("X-SAMPLE"),"RAF header");
         String id=a.getString("id");
         lib.receive("edit",json("editId",1,"id",id,"version",a.getString("version"),"stars",4));
+        lib.receive("edit",json("editId",2,"id",id,"version",a.getString("version"),
+            "tags",new JSONArray().put(" 旅行 ").put("街拍  夜景").put("旅行").put("Street").put("street")));
+        expect(!result.has("error"),"tag edit");
+        JSONArray tags=lib.photos.get(id).getJSONArray("tags");
+        expect(tags.length()==3&&tags.getString(0).equals("旅行")&&tags.getString(1).equals("街拍 夜景")
+            &&tags.getString(2).equals("Street"),"tags normalized and deduplicated");
+        lib.receive("edit",json("editId",3,"id",id,"version",a.getString("version"),"tags",new JSONArray().put(" ")));
+        expect(result.has("error"),"blank tag rejected");
+        lib.receive("edit",json("editId",4,"id",id,"version",a.getString("version"),"tags",new JSONArray().put(new String(new char[33]).replace('\0','长'))));
+        expect(result.has("error"),"long tag rejected");
+        JSONArray many=new JSONArray();
+        for(int i=0;i<31;i++)many.put("tag"+i);
+        lib.receive("edit",json("editId",5,"id",id,"version",a.getString("version"),"tags",many));
+        expect(result.has("error"),"too many tags rejected");
+        expect(lib.photos.get(id).getInt("stars")==4&&lib.photos.get(id).getJSONArray("tags").length()==3,
+            "rejected tag edits keep rating and tags");
         lib.close();start();
-        expect(lib.photos.get(id).getInt("stars")==4&&lib.photos.get(b.getString("id")).getInt("stars")==0,"SQLite rating after restart");
+        expect(lib.photos.get(id).getInt("stars")==4&&lib.photos.get(id).getJSONArray("tags").length()==3,
+            "SQLite rating and tags after restart");
+        expect(lib.photos.get(b.getString("id")).getInt("stars")==0&&Library.tagsOf(lib.photos.get(b.getString("id"))).length()==0,
+            "untagged photo stays empty");
         JSONArray items=new JSONArray().put(a).put(b);
         JSONObject batch=json("items",items);
         Fixtures.readOnly=true;

@@ -46,10 +46,38 @@ internal record GeoPoint(double Lat, double Lon)
 internal record Details(int Width, int Height, int Orientation, string Date, string? Camera, string? Lens, bool FromExif,
                         PreviewRegion? Preview = null, GeoPoint? Location = null, bool LocationChecked = false,
                         int MetaVersion = 0);
+// Tags are stored newline-separated so Photo record equality stays value-based
+// across journal round trips; normalized tags never contain newlines.
+internal static class PhotoTags
+{
+    public const int MaxCount = 30;
+    public const int MaxLength = 32;
+
+    public static string[] Split(string? tags) =>
+        string.IsNullOrEmpty(tags) ? [] : tags.Split('\n');
+
+    public static string Normalize(IEnumerable<string?> raw)
+    {
+        var list = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in raw)
+        {
+            var text = string.Concat((item ?? "").Select(ch => char.IsWhiteSpace(ch) ? ' ' : ch)).Trim();
+            while (text.Contains("  ", StringComparison.Ordinal))
+                text = text.Replace("  ", " ", StringComparison.Ordinal);
+            if (text.Length == 0) throw new InvalidOperationException("标签不能为空");
+            if (text.Length > MaxLength) throw new InvalidOperationException($"标签不能超过 {MaxLength} 个字");
+            if (text.Any(char.IsControl)) throw new InvalidOperationException("标签包含无效字符");
+            if (seen.Add(text)) list.Add(text);
+        }
+        if (list.Count > MaxCount) throw new InvalidOperationException($"每张照片最多 {MaxCount} 个标签");
+        return string.Join('\n', list);
+    }
+}
 internal record Photo(string Id, string Path, Stamp Stamp, Details Info, string Version,
                       int Stars = 0, bool Offline = false,
                       bool Trashed = false, string? TrashRoot = null, string? TrashPath = null,
-                      string? TrashBatch = null, DateTimeOffset? TrashAt = null)
+                      string? TrashBatch = null, DateTimeOffset? TrashAt = null, string Tags = "")
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public string ReadPath => Trashed ? TrashPath ?? throw new IOException("回收路径缺失") : Path;

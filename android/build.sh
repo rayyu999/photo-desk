@@ -24,7 +24,7 @@ cp_libs=$(IFS=:; echo "${jars[*]}")
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 mkdir -p "$out"/{assets,classes,dex} ../dist
-cp ../design/{desk.css,selection.js,gear-art.js,gear.js,map.js,map-data.js,map.css,thumbnail-size.js,frames.js,editors.js,settings.js} ../app/ui/desktop.{css,js} web/* "$out/assets/"
+cp ../design/{desk.css,selection.js,gear-art.js,gear.js,map.js,map-data.js,map.css,thumbnail-size.js,frames.js,editors.js,settings.js,tags.js} ../app/ui/desktop.{css,js} web/* "$out/assets/"
 sed -e 's/选片台设计稿/选片台/' \
     -e '/^<body>$/r home.html' \
     -e 's|</head>|<link rel="stylesheet" href="desktop.css"><link rel="stylesheet" href="touch.css"></head>|' \

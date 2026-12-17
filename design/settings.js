@@ -9,7 +9,7 @@
     ['连续选择','Shift + 单击 / ← →'],['移入回收站','Delete'],
     ['全选当前结果','Ctrl + A'],['撤销','Ctrl + Z'],
     ['上一张 / 下一张','← →'],['照片信息','I'],
-    ['去修图','E'],host?['刷新图库','F5']:['打开快捷键','?'],
+    ['去修图','E'],['添加标签','T'],host?['刷新图库','F5']:['打开快捷键','?'],
     ['关闭 / 返回','Esc']
   ];
   const homeKeys=[['导入目录','Ctrl + I'],['刷新图库','F5'],['打开快捷键','?'],['关闭弹窗','Esc']];
@@ -23,11 +23,11 @@
     $('shortcutNote').textContent=framing?
       '临时添加的图片不会进入图库，移除或清空列表不会删除文件。':
       onHome?'从首页可进入选片、相框导出或回收站。进入工作区后，可点击侧栏左上角「首页」返回，并保留选片进度与相框队列。':
-      '单张按 Delete 直接回收，多选时先确认清单。Esc 取消多选，Ctrl + Z 撤销评分或回收。回收站内评分和 Delete 不生效。';
+      '单张按 Delete 直接回收，多选时先确认清单。Esc 取消多选，Ctrl + Z 撤销评分、标签或回收。回收站内评分、标签和 Delete 不生效。';
     if(host?.android){
       $('shortcutsTitle').textContent=framing?'相框导出':'触屏操作';
       $('shortcutList').hidden=true;
-      if(!framing)$('shortcutNote').textContent='点照片查看大图，左右滑动换片，上滑返回。长按照片可多选，再点同一星级可清空评分。单张回收后可点提示条撤销。卸载应用或清除数据前，请先恢复回收站里的照片。';
+      if(!framing)$('shortcutNote').textContent='点照片查看大图，左右滑动换片，上滑返回。长按照片可多选，再点同一星级可清空评分，或点「标签」批量打标签。单张回收后可点提示条撤销。卸载应用或清除数据前，请先恢复回收站里的照片。';
     }
     $('layout').classList.remove('open');
     dialog.showModal();

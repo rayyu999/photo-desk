@@ -24,7 +24,7 @@ const albums = {all:'全部照片',none:'未评分',good:'四星及以上',gear:
 const icons = {all:'library',none:'unrated',good:'star',gear:'gearTab',map:'mapIcon',bin:'bin'};
 const states = {ok:'回收站',missing:'文件缺失',offline:'离线',changed:'文件已变化',unverified:'无法核实'};
 let folders=[], rows=[], album='all', filter='-1', sort='new', selected, big=false, auto=false;
-let cameraFilter=null, lensFilter=null, mapGroup=null, locationAccess;
+let cameraFilter=null, lensFilter=null, tagFilter=null, mapGroup=null, locationAccess;
 let gearTotals={cameras:new Map(),lenses:new Map()};
 let scanning=false, recycling=false, refreshing=false, importing=false, pinned=false, pending=0, showHint=true, timer, issues=[];
 let sequence=0, detailsKey='', focusedKey='', infoVisible=false, binContext=null, restoreName='';
@@ -65,7 +65,8 @@ $('small').onerror=()=>$('small').removeAttribute('src');
 function message(text, undoable=false, duration=undoable?3200:2600) {
   clearTimeout(timer);
   const toast=$('toast'), home=$('homePage');
-  (home&&!home.hidden?home:big?document.querySelector('.lightbox'):$('work')).append(toast);
+  const host=$('tagDialog')?.open?$('tagDialog'):home&&!home.hidden?home:big?document.querySelector('.lightbox'):$('work');
+  host.append(toast);
   toast.innerHTML='<span>'+esc(text)+'</span>'+(undoable?'<button id="undo">撤销</button>':'');
   toast.hidden=false;
   timer=setTimeout(()=>{toast.hidden=true},duration);
@@ -152,6 +153,24 @@ function header() {
   $('filterBox').hidden=bin;
   $('ratingFilter').value=album==='none'?'0':album==='good'?'4':filter;
   $('sortBox').hidden=bin;
+  const active=galleryPhotos(), tagSummary=PhotoTags.summarize(active);
+  $('tagFilterBox').hidden=bin||!tagSummary.length;
+  if(!$('tagFilterBox').hidden){
+    const tagCounts=new Map(tagSummary.map(x=>[x.key,0]));
+    for(const p of active)if(scopeMatch(p))
+      for(const k of new Set((p.tags||[]).map(PhotoTags.key)))if(tagCounts.has(k))tagCounts.set(k,tagCounts.get(k)+1);
+    const tagOptions=tagSummary.map(x=>({...x,count:tagCounts.get(x.key)||0}))
+      .sort((a,b)=>b.count-a.count||PhotoTags.compare(a.name,b.name));
+    if(tagFilter){
+      const at=tagOptions.findIndex(x=>x.key===tagFilter);
+      if(at>0)tagOptions.unshift(tagOptions.splice(at,1)[0]);
+    }
+    $('tagFilter').innerHTML='<option value="">全部标签</option>'+tagOptions.map(x=>'<option value="'+esc(x.key)+'">'+esc(x.name+' · '+x.count+' 张')+'</option>').join('');
+    $('tagFilter').value=tagFilter||'';
+  }else{
+    $('tagFilter').innerHTML='<option value="">全部标签</option>';
+    $('tagFilter').value='';
+  }
   $('sizeBox').hidden=big||bin;
   $('review').hidden=!bin;
   $('review').disabled=!rows.length||busy();
@@ -166,17 +185,21 @@ function header() {
   if($('startImport'))$('startImport').disabled=busy();
   document.body.dataset.busy=String(busy());
 }
-function results() {
+function scopeMatch(p) {
   const dir=folder();
-  const matches=Array.from(photos.values()).filter(p=>{
-    if(inBin())return p.trashed;
-    if(p.trashed||systemAlbum()&&!p.system)return false;
-    if(album==='none'&&p.stars||album==='good'&&p.stars<4||dir&&!belongs(p,dir))return false;
-    if(album==='map'&&(!mapGroup?.has(p.id)||!PhotoMap.valid(p)))return false;
-    if(inGear()&&cameraFilter&&PhotoGear.cameraKey(p)!==cameraFilter)return false;
-    if(inGear()&&lensFilter&&PhotoGear.lensKey(p)!==lensFilter)return false;
-    return PhotoSelection.matches(p.stars,filter);
-  });
+  if(inBin())return p.trashed;
+  if(p.trashed||systemAlbum()&&!p.system)return false;
+  if(album==='none'&&p.stars||album==='good'&&p.stars<4||dir&&!belongs(p,dir))return false;
+  if(album==='map'&&(!mapGroup?.has(p.id)||!PhotoMap.valid(p)))return false;
+  if(inGear()&&cameraFilter&&PhotoGear.cameraKey(p)!==cameraFilter)return false;
+  if(inGear()&&lensFilter&&PhotoGear.lensKey(p)!==lensFilter)return false;
+  return PhotoSelection.matches(p.stars,filter);
+}
+function syncTagFilter() {
+  if(inBin()||(tagFilter&&!galleryPhotos().some(p=>PhotoTags.has(p.tags,tagFilter))))tagFilter=null;
+}
+function results() {
+  const matches=Array.from(photos.values()).filter(p=>scopeMatch(p)&&(inBin()||!tagFilter||PhotoTags.has(p.tags,tagFilter)));
   if(inBin())return matches.sort((a,b)=>(b.trashAt||'').localeCompare(a.trashAt||'')||byName.compare(a.file,b.file));
   if(pinned){
     const rank=new Map(rows.map((p,i)=>[p.id,i]));
@@ -187,6 +210,7 @@ function results() {
       sort==='rate'?b.stars-a.stars||byDate(a,b):sort==='old'?byDate(b,a):byDate(a,b));
 }
 function draw(reset=false,follow=true) {
+  syncTagFilter();
   const previous=rows.findIndex(p=>p.id===selected);
   rows=results();
   if(importing&&!pinned)selected=rows[0]?.id;
@@ -203,13 +227,19 @@ function draw(reset=false,follow=true) {
     const note=bin?'移入回收站的照片可在这里恢复或彻底删除。':scanning?'发现照片后就可以开始选片。':
       fresh&&touch?'选择一个照片文件夹。支持 JPEG、PNG、WebP、HEIC 和相机 RAW（含富士 RAF），部分格式需要设备支持。':
       fresh?'支持本机与 NAS 目录中的 JPEG、PNG 和相机 RAW（含富士 RAF）。评分只存到本机图库。':
-      !galleryPhotos().length?'可在回收站恢复照片，或导入新的目录。':'试试其他评分条件，或导入新的目录。';
-    $('empty').innerHTML='<span class="glyph">'+icon(bin?'bin':fresh?'addAlbum':'photo')+'</span><strong>'+title+'</strong><p>'+note+'</p>'+
-      (scanning||bin?'':filter!=='-1'?'<button class="secondary" id="clearFilter">清除评分筛选</button>':
-      (cameraFilter||lensFilter)?'<button class="secondary" id="clearGear">清除设备/镜头筛选</button>':
-      fresh||album==='all'?'<button class="primary" id="startImport">'+icon('folder')+'导入目录</button>':'<button class="secondary" id="back">返回全部照片</button>');
+      !galleryPhotos().length?'可在回收站恢复照片，或导入新的目录。':'试试其他筛选条件，或导入新的目录。';
+    const clears=[];
+    if(!scanning&&!bin){
+      if(filter!=='-1')clears.push('<button class="secondary" id="clearFilter">清除评分筛选</button>');
+      if(cameraFilter||lensFilter)clears.push('<button class="secondary" id="clearGear">清除设备/镜头筛选</button>');
+      if(tagFilter)clears.push('<button class="secondary" id="clearTags">清除标签筛选</button>');
+    }
+    const actions=scanning||bin?'':clears.length?'<div class="emptyActions">'+clears.join('')+'</div>':
+      fresh||album==='all'?'<div class="emptyActions"><button class="primary" id="startImport">'+icon('folder')+'导入目录</button></div>':
+      '<div class="emptyActions"><button class="secondary" id="back">返回全部照片</button></div>';
+    $('empty').innerHTML='<span class="glyph">'+icon(bin?'bin':fresh?'addAlbum':'photo')+'</span><strong>'+title+'</strong><p>'+note+'</p>'+actions;
   }
-  if(touch)touchControls.albumPage(albumAccess,systemAlbum(),!rows.length&&filter==='-1'&&!scanning,rows.length);
+  if(touch)touchControls.albumPage(albumAccess,systemAlbum(),!rows.length&&filter==='-1'&&!tagFilter&&!scanning,rows.length);
   navigation();header();
   if(reset)$('gridView').scrollTop=0;
   $('resort').hidden=!pending;
@@ -220,7 +250,7 @@ function go(a) {
   selection.clear();
   gearBar.close();
   if(a!=='gear'){cameraFilter=null;lensFilter=null}
-  album=a;filter='-1';big=false;infoVisible=false;selected=undefined;rows=[];pinned=false;pending=0;
+  album=a;filter='-1';tagFilter=null;big=false;infoVisible=false;selected=undefined;rows=[];pinned=false;pending=0;
   $('layout').classList.remove('open');$('toast').hidden=true;
   draw(true);
   if(a==='bin')refresh(true);
@@ -257,6 +287,8 @@ function stars(n) {
 }
 const dots=n=>'<span class="dots">'+[1,2,3,4,5].map(i=>'<i class="'+(i<=n?'on':'')+'"></i>').join('')+'</span>';
 const ratingLabel=p=>p.file+'，'+(p.stars?p.stars+' 星':'未评分')+(statusText(p)?'，'+statusText(p):'');
+const tagsTitle=p=>(p.tags&&p.tags.length)?' · 标签：'+p.tags.slice(0,3).join('、')+(p.tags.length>3?' 等 '+p.tags.length+' 个':''):'';
+const titleOf=(p,state)=>p.path+(state?' · '+state:'')+tagsTitle(p);
 function build(p,film) {
   const el=document.createElement('button');
   const state=badgeText(p);
@@ -264,7 +296,7 @@ function build(p,film) {
   el.dataset.stamp=stamp(p);
   el.dataset.stars=p.stars;
   el.setAttribute('aria-label',ratingLabel(p));
-  el.title=p.path+(state?' · '+state:'');
+  el.title=titleOf(p,state);
   if(film){
     el.innerHTML=image(p)+dots(p.stars);
   }else{
@@ -345,6 +377,7 @@ function render(follow=false) {
     }
     node.style.left=(big?i*step+4:(i%cols)*(width+gap))+'px';
     if(!big){node.style.top=Math.floor(i/cols)*step+'px';node.style.width=width+'px'}
+    node.title=titleOf(p,badgeText(p));
     selection.paint(node,p.id,selected);
     old.delete(p.id);
   }
@@ -357,6 +390,14 @@ function info(p){
   const state=statusText(p);
   const badge=p.trashed?(state||'回收站'):(p.offline?'离线':p.kind==='smb'?'SMB':p.kind==='webdav'?'WebDAV':p.mediaOnly?'系统相册':touch?'授权目录':isUnc(p.directory)?'NAS':'本机');
   const bin=p.trashed?group('回收站',[['回收时间',fmtTime(p.trashAt)],['回收位置',p.trashPath],['状态',state||'正常']]):'';
+  const tags=p.tags||[];
+  const tagChips=tags.map(t=>{
+    const name=esc(t);
+    return '<span class="tagChip"><button class="tagName" data-tag="'+name+'" aria-pressed="'+String(tagFilter===PhotoTags.key(t))+'" title="'+esc('只看带「'+t+'」的照片')+'"'+(inBin()?' disabled':'')+'>'+name+'</button>'+
+      '<button class="tagRemove" data-tag="'+name+'" aria-label="'+esc('移除标签 '+t)+'" title="'+esc('移除标签 '+t)+'"'+(inBin()?' disabled':'')+'>'+icon('close')+'</button></span>';
+  }).join('');
+  const tagsHtml='<h4>标签</h4><div class="tagList" id="tagList">'+tagChips+(inBin()?'':'<button class="tagAdd" id="tagAdd" aria-haspopup="dialog" aria-controls="tagDialog">添加标签</button>')+'</div>'+
+    (tags.length?'':'<p class="tagEmpty" id="tagEmpty">还没有标签</p>');
   const cSpec=PhotoGear.cameraSpec(meta.camera);
   const lSpec=PhotoGear.lensSpec(meta.lens,meta.camera);
   const cTotal=gearTotals.cameras.get(cSpec.key)?.count||0;
@@ -371,7 +412,7 @@ function info(p){
   return '<h3>照片信息<button id="closeInfo" class="iconbtn" aria-label="关闭信息">'+icon('close')+'</button></h3>'+image(p,'class="preview"')+
     '<div class="infoFile"><b>'+esc(p.file)+'</b><span>'+esc(badge)+'</span></div><p class="path">'+esc(p.path)+'</p>'+bin+
     group('文件',[[meta.fromExif?'拍摄时间':'修改时间',meta.date],[meta.preview?'内嵌预览':'分辨率',meta.width+' × '+meta.height],['文件大小',mb(p.bytes)]])+
-    photoMap.info(p)+gearHtml;
+    tagsHtml+photoMap.info(p)+gearHtml;
 }
 function lightbox(p) {
   const at=rows.findIndex(q=>q.id===p.id);
@@ -415,7 +456,14 @@ function update(follow=true) {
   $('infoPanel').hidden=!infoVisible;$('infoButton').setAttribute('aria-pressed',infoVisible);
   const p=current(), items=selection.items(rows,p);
   const rating=selection.footer(items);
-  if(touch)touchControls.sync({big,bin:inBin(),count:items.length,filtered:$('ratingFilter').value!=='-1'});
+  $('tagCurrent').hidden=inBin()||!items.length;
+  if(!$('tagCurrent').hidden){
+    const allOffline=items.every(q=>q.offline);
+    $('tagCurrent').setAttribute('aria-disabled',String(allOffline||locked()));
+    $('tagCurrent').title=allOffline?'所选照片全部离线，无法添加标签':items.length>1?'标签 · 已选 '+items.length+' 张'+(touch?'':' · T'):'标签'+(touch?'':' · T');
+    $('tagCurrent').setAttribute('aria-label',$('tagCurrent').title);
+  }
+  if(touch)touchControls.sync({big,bin:inBin(),count:items.length,filtered:$('ratingFilter').value!=='-1'||!!tagFilter});
   if(!big||!p){sequence++;focusedKey='';preloaded.clear();$('large').removeAttribute('src')}
   if(!p){$('strip').replaceChildren();$('tiles').replaceChildren();return}
   if($('small').getAttribute('src')!==src(p)){
@@ -445,7 +493,7 @@ function update(follow=true) {
   else $('rating').removeAttribute('title');
   $('purge').hidden=!bin;$('purge').disabled=busy()||!usable(p);
   $('forget').hidden=!(bin&&p.binStatus==='missing');$('forget').disabled=busy();
-  const infoKey=stamp(p)+'|'+locationAccess+'|'+JSON.stringify(p.info.location)+'|'+(p.info.camera||'')+'|'+(p.info.lens||'')+'|'+album+'|'+(cameraFilter||'')+'|'+(lensFilter||'')+'|'+(gearTotals.cameras.get(PhotoGear.cameraKey(p))?.count||0);
+  const infoKey=stamp(p)+'|'+locationAccess+'|'+JSON.stringify(p.info.location)+'|'+(p.info.camera||'')+'|'+(p.info.lens||'')+'|'+album+'|'+(cameraFilter||'')+'|'+(lensFilter||'')+'|'+(gearTotals.cameras.get(PhotoGear.cameraKey(p))?.count||0)+'|'+JSON.stringify(p.tags||[])+'|'+(tagFilter||'');
   if(infoVisible && detailsKey!==infoKey){
     $('infoPanel').innerHTML=info(p);detailsKey=infoKey;$('infoPanel').scrollTop=0;
     wireImages($('infoPanel'));
@@ -472,24 +520,24 @@ function step(n,modifiers) {
   const next=rows[rows.findIndex(p=>p.id===selected)+n];
   if(next)choose(next.id,modifiers);
 }
-function submitRating(items,stars,undoEntry) {
+function submitEdit(items,field,values,undoEntry) {
   const editId=++editSequence;
-  const entry=undoEntry||{album,filter,mapGroup:album==='map'?mapGroup:null,camera:cameraFilter,lens:lensFilter,big,selected,editId,
-    before:new Map(items.map(p=>[p.id,{...key(p),stars:p.stars}]))};
+  const entry=undoEntry||{album,filter,tag:tagFilter,mapGroup:album==='map'?mapGroup:null,camera:cameraFilter,lens:lensFilter,big,selected,editId,field,
+    before:new Map(items.map(p=>[p.id,{...key(p),[field]:p[field]}]))};
   if(!undoEntry)history.push(entry);
-  const changes=items.map(p=>({...key(p),stars:undoEntry?entry.before.get(p.id).stars:stars}));
-  pendingEdits.set(editId,{entry,changes:new Map(changes.map(c=>[c.id,c])),undo:!!undoEntry});
+  const changes=items.map(p=>({...key(p),[field]:undoEntry?entry.before.get(p.id)[field]:values.get(p.id)}));
+  pendingEdits.set(editId,{entry,field,changes:new Map(changes.map(c=>[c.id,c])),undo:!!undoEntry});
   send('edit',changes.length===1?{...changes[0],editId}:{items:changes,editId});
-  for(const change of changes)photos.get(change.id).stars=change.stars;
+  for(const change of changes)photos.get(change.id)[field]=change[field];
 }
 function mergePhoto(p) {
   // Reapply queued edits after a scan or failed write, rebasing each undo
-  // value independently so a mixed selection restores its original ratings.
-  for(const {entry,changes,undo} of pendingEdits.values()) {
+  // value independently so a mixed selection restores its original values.
+  for(const {entry,field,changes,undo} of pendingEdits.values()) {
     const change=changes.get(p.id);
     if(!change||change.version!==p.version)continue;
-    if(!undo)entry.before.get(p.id).stars=p.stars;
-    p.stars=change.stars;
+    if(!undo)entry.before.get(p.id)[field]=p[field];
+    p[field]=change[field];
   }
   photos.set(p.id,p);
 }
@@ -513,6 +561,7 @@ function editResult({editId,error,photo,photos:corrections}) {
   pendingEdits.delete(editId);
   if(!command||!error)return;
   const {entry,undo}=command;
+  if(tagDialog.isOpen())tagDialog.close();
   const restored=corrections||(photo?[photo]:[]);
   for(const id of entry.before.keys())photos.delete(id);
   restored.forEach(mergePhoto);
@@ -544,7 +593,7 @@ function rate(value) {
   lockOrder();
   const next=rows[rows.findIndex(q=>q.id===selected)+1];
   $('toast').hidden=true;
-  submitRating(items,value);
+  submitEdit(items,'stars',new Map(items.map(p=>[p.id,value])));
   if(!many&&auto&&next)selected=next.id;
   if(big)showHint=false;
   draw();
@@ -552,7 +601,7 @@ function rate(value) {
   else if(touch||auto||p.id!==selected)message(p.file+(value?' 已评 '+value+' 星':' 已清空评分'),true);
 }
 function restoreSelection(h,items) {
-  album=h.album;filter=h.filter;mapGroup=h.mapGroup;cameraFilter=h.camera??null;lensFilter=h.lens??null;big=h.big;
+  album=h.album;filter=h.filter;tagFilter=h.tag??null;mapGroup=h.mapGroup;cameraFilter=h.camera??null;lensFilter=h.lens??null;big=h.big;
   selected=items.some(p=>p.id===h.selected)?h.selected:items[0].id;
   selection.clear();selection.replace(items);
   const root=folder();
@@ -574,9 +623,11 @@ function undo() {
   }
   const items=[...h.before.keys()].map(id=>photos.get(id));
   if(!validEntry(h)||!items.every(canEdit))return message('照片已变化或离线，无法撤销');
-  submitRating(items,null,h);
+  submitEdit(items,h.field||'stars',null,h);
   restoreSelection(h,items);
-  draw();message('已撤销 · '+(items.length>1?items.length+' 张照片':items[0].file));
+  draw();
+  if(tagDialog.isOpen())tagDialog.refresh();
+  message('已撤销 · '+(items.length>1?items.length+' 张照片':items[0].file));
 }
 function sidebar(open) {
   $('layout').classList.toggle('open',narrow()&&open);
@@ -614,7 +665,7 @@ function recycle(){
   if(target.every(p=>p.offline))return message('照片离线，请重新连接后刷新图库');
   const items=target.map(key);
   const move=()=>{
-    binContext={album,filter,mapGroup:album==='map'?mapGroup:null,camera:cameraFilter,lens:lensFilter,big,selected,items};
+    binContext={album,filter,tag:tagFilter,mapGroup:album==='map'?mapGroup:null,camera:cameraFilter,lens:lensFilter,big,selected,items};
     lock('正在移入回收站…');
     send('recycle',{items});
   };
@@ -812,12 +863,64 @@ $('infoButton').onclick=()=>{infoVisible=!infoVisible;update()};
 $('infoPanel').onclick=e=>{
   if(e.target.closest('#closeInfo')){$('infoButton').click();return}
   if(e.target.closest('#showLocation')){openMap(current());return}
+  if(e.target.closest('#tagAdd')){const p=current();if(p)openTagDialog([p.id]);return}
+  const tagName=e.target.closest('.tagName[data-tag]');
+  if(tagName&&!tagName.disabled){const k=PhotoTags.key(tagName.dataset.tag);setTagFilter(tagFilter===k?null:k,true);return}
+  const tagRemove=e.target.closest('.tagRemove[data-tag]');
+  if(tagRemove&&!tagRemove.disabled){
+    const p=current();
+    if(p){
+      const name=tagRemove.dataset.tag;
+      applyTagChanges([{id:p.id,tags:PhotoTags.withoutTag(p.tags,name)}],'已移除标签「'+name+'」');
+    }
+    return;
+  }
   const card=e.target.closest('.gearCard[data-gear]');
   if(card&&!card.disabled)toggleGear(card.dataset.gear,card.dataset.key,true);
 };
 function filterByRating(value){
   if(album==='none'||album==='good')album='all';
   selection.clear();filter=value;selected=undefined;reorder();
+}
+function setTagFilter(value,hideInfo=false){
+  selection.clear();tagFilter=value||null;selected=undefined;pinned=false;pending=0;
+  if(hideInfo&&(narrow()||touch))infoVisible=false;
+  $('toast').hidden=true;
+  reorder();
+}
+function sameTags(a,b){
+  return (a||[]).length===(b||[]).length&&(a||[]).every((t,i)=>t===b[i]);
+}
+function applyTagChanges(changes,text){
+  const all=[];
+  for(const c of changes){
+    const p=photos.get(c.id);
+    if(p&&!p.trashed)all.push({p,c});
+  }
+  if(!all.length)return true;
+  if(locked()){message('正在核对回收站，请稍后');return false}
+  if(!all.every(({p})=>canEdit(p))){
+    message(all.length>1?'选区中有离线照片，请先取消选中或重新连接':'文件离线，请刷新图库');
+    return false;
+  }
+  const changed=all.filter(({p,c})=>!sameTags(p.tags,c.tags));
+  if(!changed.length)return true;
+  const items=changed.map(({p})=>p),values=new Map(changed.map(({p,c})=>[p.id,(c.tags||[]).slice()]));
+  lockOrder();
+  $('toast').hidden=true;
+  submitEdit(items,'tags',values);
+  if(big)showHint=false;
+  draw();
+  message(text,true);
+  return true;
+}
+function openTagDialog(ids){
+  if(inBin())return;
+  const list=(ids||selection.items(rows,current()).map(p=>p.id)).map(id=>photos.get(id)).filter(p=>p&&!p.trashed);
+  if(!list.length)return;
+  if(locked())return message('正在核对回收站，请稍后');
+  if(!list.some(p=>!p.offline))return message('所选 '+list.length+' 张照片全部离线，请重新连接目录后刷新。');
+  tagDialog.open(list.map(p=>p.id));
 }
 // A styled select returns focus from the option after change. Release it for photo shortcuts.
 $('tools').onchange=({target})=>{
@@ -827,6 +930,7 @@ $('tools').onchange=({target})=>{
   else target.blur();
 };
 $('ratingFilter').onchange=e=>filterByRating(e.target.value);
+$('tagFilter').onchange=e=>setTagFilter(e.target.value);
 $('cancelSelection').onclick=cancelSelection;
 $('gridView').onclick=e=>{if(selection.many&&!e.target.closest('[data-id]'))cancelSelection()};
 $('sortBy').onchange=e=>{sort=e.target.value;reorder()};
@@ -851,8 +955,19 @@ $('empty').onclick=e=>{
   if(e.target.closest('#startImport'))addFolder();
   else if(e.target.closest('#clearFilter'))filterByRating('-1');
   else if(e.target.closest('#clearGear')){cameraFilter=null;lensFilter=null;draw(true)}
+  else if(e.target.closest('#clearTags')){tagFilter=null;draw(true)}
   else if(e.target.closest('#back'))go('all');
 };
+$('tagCurrent').onclick=()=>openTagDialog();
+const tagDialog=PhotoTags.mountDialog($('tagDialog'),{
+  resolve:ids=>ids.map(id=>photos.get(id)).filter(Boolean),
+  library:()=>galleryPhotos(),
+  apply:applyTagChanges,
+  onClose:()=>{
+    const toast=$('toast'),home=$('homePage');
+    if(toast.parentNode===$('tagDialog'))(home&&!home.hidden?home:big?document.querySelector('.lightbox'):$('work')).append(toast);
+  }
+});
 $('toast').onclick=e=>{if(e.target.id==='undo')undo()};
 $('stop').onclick=()=>send('stop');
 $('resort').onclick=reorder;
@@ -866,6 +981,7 @@ const syncFrameShortcut=setupFrames({library:()=>galleryPhotos().sort(byDate),so
 const syncEditorShortcut=setupEditors({getItems:()=>selection.items(rows,current()),inBin,locked,source:src,send,message,icon,touch});
 window.addEventListener('keydown',e=>{
   if(!$('framePage').hidden)return;
+  if($('tagDialog').open)return;
   if($('modal').open){if(e.key==='Escape'){e.preventDefault();$('modal').close()}return}
   if($('editorDialog')?.open){if(e.key==='Escape'){e.preventDefault();window.photoDeskEditorBack?.()}return}
   if(!touch&&homeControls?.isOpen()){
@@ -896,6 +1012,7 @@ window.addEventListener('keydown',e=>{
   if(e.key===' '){e.preventDefault();view(!big)}
   else if(e.key.toLowerCase()==='i')$('infoButton').click();
   else if(!inBin()&&e.key.toLowerCase()==='e')$('editorCurrent')?.click();
+  else if(!inBin()&&e.key.toLowerCase()==='t'){e.preventDefault();openTagDialog()}
   else if(!inBin()&&e.key==='Delete'&&!e.shiftKey){e.preventDefault();recycle()}
   else if(!inBin()&&/^[0-5]$/.test(e.key))rate(+e.key);
 });
