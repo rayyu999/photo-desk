@@ -37,31 +37,31 @@ internal static class TagTests
             await scan.Run(root, db.Snapshot(), batch => { db.Merge(batch); return Task.CompletedTask; }, default);
             Check(scan.Issues.Count == 0, "tag fixture scanned");
             photo = db.Snapshot()[path];
-            var edited = db.Edit(Key(photo), Tags: [" 旅行 ", "街拍  夜景", "旅行", "Street", "street"]);
+            var edited = db.Edit(Key(photo), tags: [" 旅行 ", "街拍  夜景", "旅行", "Street", "street"]);
             Check(string.Join("|", PhotoTags.Split(edited.Tags)) == "旅行|街拍 夜景|Street",
                   "tags trimmed, whitespace collapsed and deduplicated case-insensitively");
             Check(edited.Stars == 0 && Hash(path) == expected, "tagging never touches the original file or rating");
             photo = edited;
 
-            Reject(() => db.Edit(Key(photo), Tags: [" "]), "blank tag");
-            Reject(() => db.Edit(Key(photo), Tags: [new string('长', 33)]), "tag over 32 characters");
-            Reject(() => db.Edit(Key(photo), Tags: ["bad\u0001tag"]), "control character in tag");
-            Reject(() => db.Edit(Key(photo), Tags: Enumerable.Range(0, 31).Select(i => "标签" + i).ToArray()), "over 30 tags");
-            Reject(() => db.Edit(Key(photo), Stars: null, Tags: null), "empty edit");
-            Reject(() => db.Edit(Key(photo), Stars: 6, Tags: ["旅行"]), "invalid rating alongside tags");
-            Reject(() => db.Edit(new Ticket(photo.Id, "stale"), Tags: ["旅行"]), "stale ticket");
+            Reject(() => db.Edit(Key(photo), tags: [" "]), "blank tag");
+            Reject(() => db.Edit(Key(photo), tags: [new string('长', 33)]), "tag over 32 characters");
+            Reject(() => db.Edit(Key(photo), tags: ["bad\u0001tag"]), "control character in tag");
+            Reject(() => db.Edit(Key(photo), tags: Enumerable.Range(0, 31).Select(i => "标签" + i).ToArray()), "over 30 tags");
+            Reject(() => db.Edit(Key(photo), stars: null, tags: null), "empty edit");
+            Reject(() => db.Edit(Key(photo), stars: 6, tags: ["旅行"]), "invalid rating alongside tags");
+            Reject(() => db.Edit(new Ticket(photo.Id, "stale"), tags: ["旅行"]), "stale ticket");
             Check(string.Join("|", PhotoTags.Split(db.Require(Key(photo)).Tags)) == "旅行|街拍 夜景|Street",
                   "rejected tag edits leave stored tags intact");
 
             var rated = db.Edit(Key(photo), 4);
             Check(rated.Stars == 4 && PhotoTags.Split(rated.Tags).Length == 3, "rating and tags coexist");
 
-            db.Edit(Key(photo), Tags: [" 旅行 ", "人像"]);
+            db.Edit(Key(photo), tags: [" 旅行 ", "人像"]);
             photo = db.Require(Key(photo));
             Check(string.Join("|", PhotoTags.Split(photo.Tags)) == "旅行|人像", "replacing a tag list keeps order");
-            var single = db.Edit(Key(photo), Tags: []);
+            var single = db.Edit(Key(photo), tags: []);
             Check(single.Tags.Length == 0 && single.Stars == 4, "clearing tags preserves rating");
-            db.Edit(Key(photo), Tags: ["旅行", "人像"]);
+            db.Edit(Key(photo), tags: ["旅行", "人像"]);
             photo = db.Require(Key(photo));
         }
 

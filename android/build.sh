@@ -37,7 +37,7 @@ if [[ "${1:-}" == --test ]]; then
 fi
 aapt2 compile --dir res -o "$out/res.zip"
 aapt2 link -I "$platform" --manifest "$manifest" -A "$out/assets" -o "$out/app.apk" "$out/res.zip"
-javac -encoding UTF-8 --release 8 -classpath "$platform:$cp_libs" -d "$out/classes" src/org/bouncycastle/util/*.java src/io/github/rayyu999/photodesk/*.java "${extra[@]}"
+javac -encoding UTF-8 --release 8 -classpath "$platform:$cp_libs" -d "$out/classes" src/org/bouncycastle/util/*.java src/io/github/rayyu999/photodesk/*.java ${extra[@]+"${extra[@]}"}
 jar cf "$out/code.jar" -C "$out/classes" .
 d8 --min-api 26 --lib "$platform" --output "$out/dex" "$out/code.jar" "${jars[@]}"
 jar uf "$out/app.apk" -C "$out/dex" classes.dex

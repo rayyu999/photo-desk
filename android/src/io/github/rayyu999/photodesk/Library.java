@@ -166,7 +166,9 @@ final class Library {
 
     static JSONArray tagsOf(JSONObject p) {
         JSONArray tags = p == null ? null : p.optJSONArray("tags");
-        return tags == null ? new JSONArray() : new JSONArray(tags.toString());
+        JSONArray out = new JSONArray();
+        if (tags != null) for (int i = 0; i < tags.length(); i++) out.put(tags.opt(i));
+        return out;
     }
     // Normalized like the Windows catalog: trim, collapse whitespace, dedupe, bounded.
     static JSONArray cleanTags(JSONArray raw) throws IOException {
