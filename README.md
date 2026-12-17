@@ -4,9 +4,9 @@ Photo Desk 是一款支持 Windows、macOS 和 Android 的本地选片工具。�
 
 **[下载 Windows x64 版](https://github.com/rayyu999/photo-desk/releases/latest)**　·　[直接下载免安装版](https://github.com/rayyu999/photo-desk/releases/latest/download/PhotoDesk-Windows-x64.exe)　·　[安装与更新](#安装与更新)　·　[相框导出](#相框导出)　·　[评分筛选与多选](#评分筛选与多选)　·　[RAW 选片](#raw-选片)　·　[照片定位与地图](#照片定位与地图)　·　[构建与验证](#构建与验证)
 
-**[下载 Android v0.13.1 安装包 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.13.1/PhotoDesk-Android.apk)**　·　[安卓安装与使用说明](android/README.md)　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/v0.13.1)
+**[下载 Android v0.14.0 安装包 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.14.0/PhotoDesk-Android.apk)**　·　[安卓安装与使用说明](android/README.md)　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/v0.14.0)
 
-**[下载 macOS arm64 测试版](https://github.com/rayyu999/photo-desk/releases/download/v0.14.0-rc4/PhotoDesk-macOS-arm64.zip)**（预发布，未公证）　·　[macOS 构建与验证](#macos)
+**[下载 macOS arm64 版](https://github.com/rayyu999/photo-desk/releases/download/v0.14.0/PhotoDesk-macOS-arm64.zip)**（v0.14.0，未公证）　·　[macOS 构建与验证](#macos)
 
 ![Photo Desk 网格视图，左侧按文件夹和评分分类，右侧四列缩略图显示文件名和星级](docs/screenshots/grid.webp)
 
@@ -21,7 +21,7 @@ Photo Desk 是一款支持 Windows、macOS 和 Android 的本地选片工具。�
 
 安装版升级时会显示上次的安装目录。更换位置后，程序会更新开始菜单快捷方式，核对旧版程序和卸载器，保留其他文件。请使用当前用户能写入的目录。如果新目录里已有同名程序或卸载器，请另选文件夹。更换安装位置不改变图库和缓存的存放位置。
 
-打开侧栏底部的 **[设置](docs/screenshots/settings.png) → 检查更新**。发现新版后点 **前往 GitHub 下载**，默认浏览器会打开对应版本的发布页。检查失败可重试，或点 **打开 GitHub 发布页** 自行查看。程序仅在手动检查时请求公开发布页的响应头，不上传照片、路径或图库信息，也不会自动下载或安装。
+打开侧栏底部的 **[设置](docs/screenshots/settings.png) → 检查更新**。发现新版后可直接点击 **立即下载** 在应用内下载安装包并校验 `SHA256SUMS.txt`（安装版可一键启动安装程序，免安装版保存在「下载」目录并在资源管理器中定位）。仅当检查更新网络不通或直接下载失败时，才提示 **打开 GitHub 发布页 / 前往 GitHub 下载**。程序仅在手动检查或下载更新时连接 GitHub，不上传照片、路径或图库信息。
 
 升级前先退出旧版，建议备份图库。安装版直接运行新版安装包，免安装版替换原程序。旧版只标为「待删除」的照片会重新显示在图库中，文件位置和评分不变。已移入软件回收站的照片仍可在那里恢复。旧版移入 Windows 回收站的文件仍需在那里找回。
 

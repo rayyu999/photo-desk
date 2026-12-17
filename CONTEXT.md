@@ -1,6 +1,6 @@
 # Photo Desk 工作区交接
 
-**2026-12-17 · Windows、macOS 与 Android v0.14.0-rc4（预发布）**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
+**2026-12-17 · Windows、macOS 与 Android v0.14.0**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
 
 桌面版支持真实目录导入、评分持久化、软件回收站和独立的相框导出。**单张按 Delete 会直接移动原文件，多选时只确认一次。彻底删除或清空需在回收站内另行确认，永久删除不经过 Windows 回收站。** 测试继续使用独立临时图库和一次性副本。浏览器设计稿只操作离线样片，刷新后重置。v0.1.0 发布版保持不变，新版本另行发布。
 
@@ -14,6 +14,7 @@
 
 ## 桌面版进度
 
+- 2026-12-17 v0.14.0 正式发布（Windows、macOS 与 Android）：汇总 rc1–rc4 全部变更——照片标签与标签筛选、macOS 原生版、Android EXIF 镜头元数据解析与旧图库自动补读、以及三端应用内直接下载更新（校验 `SHA256SUMS.txt`，仅在网络不通或下载失败时回退 GitHub）。Android APK（`versionCode 19`）使用正式签名证书（`CN=Photo Desk Android, O=Photo Desk`，SHA-256 `b94b957d571204560cc55315bd62dbc9f655dbdf7433d3d4f96f4cce6f329baa`）签名，与 `v0.13.1` 完全一致，旧正式版可直接覆盖升级。
 - 2026-12-17 v0.14.0-rc4 预发布：Windows、macOS 与 Android 三端均支持应用内直接下载新版本安装包并校验 `SHA256SUMS.txt`，仅在检查更新失败或直接下载失败（网络不通/连接中断）时才提示跳转 GitHub（[settings.js](design/settings.js)、[Updates.cs](app/Updates.cs)、[Updates.swift](mac/Sources/Updates.swift)、[Updates.java](android/src/io/github/rayyu999/photodesk/Updates.java)）。下载与重定向均限制为 HTTPS 下的 `github.com` / `*.githubusercontent.com` 且单文件上限 256 MB；Android 通过 `ShareProvider` 唤起系统安装器并支持「允许安装未知应用」权限引导（`versionCode` 升至 18，沿用预发布测试证书签名）；Windows 自动区分安装版（直接启动安装程序）与免安装版（保存至下载目录并在资源管理器中定位）；macOS 下载至「下载」文件夹并在访达中显示。已通过 macOS `--self-test` / 隔离 `--smoke-test` / 本地 HTTP 端到端下载校验测试、Android 包内触控回归与 JVM 端到端下载校验测试，以及 Windows 主工程与测试工程交叉编译；尚未在真机/Windows 实机验证安装流程。
 - 2026-12-17 v0.14.0-rc3 预发布：修复 Android 端镜头始终显示「未知」的问题。因系统 `android.media.ExifInterface` 不支持 `LensMake` / `LensModel`（0xA433 / 0xA434），在 [Images.java](android/src/io/github/rayyu999/photodesk/Images.java) 新增 JPEG / RAF 内嵌 JPEG EXIF IFD 镜头解析（兼容大小端字节序、NUL 填充、前置其他 APP1 段与截断数据，流式路径预缓冲前 256KB），并通过 `metaVersion = 2` 让旧图库和系统相册缓存自动补读镜头，保留评分、标签、版本与原图（[Library.java](android/src/io/github/rayyu999/photodesk/Library.java)、[SystemAlbum.java](android/src/io/github/rayyu999/photodesk/SystemAlbum.java)）。Android `versionCode` 升至 17，沿用预发布测试证书签名（可覆盖 rc1/rc2）；Windows 与 macOS 资产沿用 rc2。宿主 JVM EXIF 单元测试与包内资源触控回归通过，尚未在真机/模拟器复跑。
 - 2026-12-17 v0.14.0-rc2 预发布：新增 macOS 原生版（[mac/](mac/)，Swift + AppKit + WKWebView，共享前端资源），实现选片、标签筛选、相框导出、回收站与恢复、外部编辑器、检查更新和本机图库，快捷键与文案按 macOS 适配；共享前端改动以 `window.photoDeskMac` 隔离，不影响 Windows 与 Android。本机通过 `--self-test` 与 `--smoke-test`（真实 WKWebView 界面）。预发布包包含 macOS arm64 应用（临时签名、未公证）、重新交叉编译的 Windows 免安装版/安装包（资产命名为 `PhotoDesk-Windows-x64.exe` 与 `PhotoDesk-Windows-x64-Setup.exe`，安装后程序仍为 `PhotoDesk.exe`），以及沿用预发布测试证书签名的 Android APK。
