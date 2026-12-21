@@ -610,10 +610,18 @@ final class Library {
                     && e.size == before.optLong("bytes")
                     && e.modifiedMs == before.optLong("modified")
                     && e.etag.equals(before.optString("etag"));
+                boolean infoFresh = same && before.getJSONObject("info").optInt("metaVersion", 0) >= Images.META_VERSION;
+                if (infoFresh && !before.optBoolean("offline")
+                        && fullDisplay.equals(before.optString("path"))
+                        && folder.getString("root").equals(before.optString("root"))) {
+                    seen.add(id);
+                    s.count++;
+                    continue;
+                }
                 Images.ImageSource src = "smb".equals(kind)
                     ? smb.source(server, share, e.relPath)
                     : webdav.source(server, e.relPath);
-                JSONObject info = same && before.getJSONObject("info").optInt("metaVersion", 0) >= Images.META_VERSION
+                JSONObject info = infoFresh
                     ? before.getJSONObject("info") : Images.info(src, e.name, e.modifiedMs);
                 JSONObject p = json(
                     "id", id,
@@ -666,7 +674,15 @@ final class Library {
                 // silently dropping ratings or reusing a stale thumbnail on each scan.
                 String hash = f.date > 0 && f.size > 0 ? null : docs.hash(f.uri);
                 boolean same = before != null && !before.optBoolean("mediaOnly") && f.matches(before) && (hash == null || hash.equals(before.optString("identity")));
-                JSONObject info = same && before.getJSONObject("info").optInt("metaVersion", 0) >= Images.META_VERSION
+                boolean infoFresh = same && before.getJSONObject("info").optInt("metaVersion", 0) >= Images.META_VERSION;
+                if (infoFresh && !before.optBoolean("offline")
+                        && full.equals(before.optString("path"))
+                        && folder.getString("root").equals(before.optString("root"))) {
+                    seen.add(id);
+                    s.count++;
+                    continue;
+                }
+                JSONObject info = infoFresh
                     ? before.getJSONObject("info") : Images.info(docs.resolver,f.uri,f.name,f.date);
                 JSONObject p = json("id",id,"uri",f.uri.toString(),"parent",parent.toString(),"root",folder.getString("root"),
                     "path",full,"directory",path,"file",f.name,"bytes",f.size,"modified",f.date,"identity",hash,"info",info,

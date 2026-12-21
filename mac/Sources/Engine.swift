@@ -306,12 +306,14 @@ final class Engine {
             }
             for (index, root) in roots.enumerated() {
                 if job.cancelled { break }
+                var known: [String: Photo] = [:]
                 DispatchQueue.main.sync {
                     guard !self.closed, self.scanJob === job else { return }
+                    known = self.catalog.activePathSnapshot()
                     self.post("scanning", ["path": root.path, "imported": imported && index == 0,
                                            "folders": self.foldersPayload()])
                 }
-                let summary = FolderScanner.scan(root: root, cacheDir: cacheDir, job: job) { progress in
+                let summary = FolderScanner.scan(root: root, cacheDir: cacheDir, known: known, job: job) { progress in
                     DispatchQueue.main.sync {
                         guard !self.closed else { return }
                         self.mergeScanChunk(progress, job: job)
@@ -333,7 +335,7 @@ final class Engine {
     private func mergeScanChunk(_ progress: ScanProgress, job: ScanJob) {
         guard scanJob === job, !closed else { return }
         do {
-            let changed = try catalog.mergeFound(progress.files)
+            let changed = progress.files.isEmpty ? [] : try catalog.mergeFound(progress.files)
             if !changed.isEmpty { syncPreviewHub() }
             post("batch", [
                 "photos": changed.map(show),

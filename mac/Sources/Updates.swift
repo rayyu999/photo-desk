@@ -21,7 +21,7 @@ final class Updates {
     static let maxRedirects = 5
 
     static var current: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.14.0"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.14.1"
     }
 
     private let urlPolicy: (URL?) -> Bool

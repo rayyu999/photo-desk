@@ -124,7 +124,7 @@ internal sealed partial class Catalog : IDisposable
         byId[photo.Id] = photo;
     }
 
-    public Scan CreateScan() => new(cacheDirectory: cacheDirectory);
+    public Scan CreateScan(bool fastUnchanged = false) => new(cacheDirectory: cacheDirectory, fastUnchanged: fastUnchanged);
     public Dictionary<string, Photo> Snapshot() => new(byPath, StringComparer.OrdinalIgnoreCase);
     // Keep legacy rows intact, but never expose protected locations for preview or editing.
     public bool Active(Photo p) => !p.Trashed && !LocalFile.Excluded(p.Path, cacheDirectory) && Folders.Any(f => f.Contains(p.Path));

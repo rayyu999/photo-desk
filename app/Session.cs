@@ -83,7 +83,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         Post("editResult", new { editId });
     }
 
-    async Task ScanFolders(Folder[] folders, bool imported)
+    async Task ScanFolders(Folder[] folders, bool imported, bool fast = false)
     {
         if (folders.Length == 0) return;
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
@@ -104,7 +104,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             foreach (var root in folders)
             {
                 var known = db.Snapshot();
-                var scan = db.CreateScan();
+                var scan = db.CreateScan(fastUnchanged: fast);
                 Post("scanning", new { root.Path, imported, folders = db.Folders });
                 await Task.Run(() => scan.Run(root, known, batch => dispatcher.InvokeAsync(() =>
                 {
@@ -138,9 +138,9 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         // soon as a scan starts so the user can keep working during discovery.
         var previous = lastCommand;
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        async Task StartScan(Folder[] folders, bool imported)
+        async Task StartScan(Folder[] folders, bool imported, bool fast = false)
         {
-            var task = ScanFolders(folders, imported);
+            var task = ScanFolders(folders, imported, fast);
             finished.TrySetResult();
             await task;
         }
@@ -226,7 +226,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
                     Post("frameFolders", db.FrameFolders);
                     await RefreshBin(inspectAll: false);
                     if (db.Interrupted != 0) Post("message", "上次回收中断，已停止操作，请重新核对文件。");
-                    await StartScan(db.Folders.ToArray(), false);
+                    await StartScan(db.Folders.ToArray(), false, fast: true);
                     break;
                 case "choose":
                     if (choosing) return;

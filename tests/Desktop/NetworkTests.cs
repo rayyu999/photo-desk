@@ -238,6 +238,15 @@ internal static partial class NetworkTests
         Check(replaced.Stars == 0 && replaced.Version != old.Version,
             "same size and time at legacy path cannot inherit an unrelated file's rating");
 
+        // Fast startup scan reuses only verified, up-to-date, online records with matching size and timestamp.
+        var fresh = db.Photos[old.Id];
+        Check(Scan.CanReuseUnchanged(fresh.Stamp.Bytes, fresh.Stamp.Written, fresh.Path, fresh), "fast startup reuses unchanged photo");
+        Check(!Scan.CanReuseUnchanged(fresh.Stamp.Bytes + 1, fresh.Stamp.Written, fresh.Path, fresh), "fast startup reopens changed size");
+        Check(!Scan.CanReuseUnchanged(fresh.Stamp.Bytes, fresh.Stamp.Written + 1, fresh.Path, fresh), "fast startup reopens changed mtime");
+        Check(!Scan.CanReuseUnchanged(fresh.Stamp.Bytes, fresh.Stamp.Written, fresh.Path, fresh with { Offline = true }), "fast startup reopens offline photo");
+        Check(!Scan.CanReuseUnchanged(fresh.Stamp.Bytes, fresh.Stamp.Written, fresh.Path, fresh with { Info = fresh.Info with { MetaVersion = 1 } }), "fast startup reopens stale metaVersion");
+        Check(!Scan.CanReuseUnchanged(fresh.Stamp.Bytes, fresh.Stamp.Written, fresh.Path, fresh with { Stamp = fresh.Stamp with { Identity = old.Stamp.Identity } }), "fast startup reopens legacy identity");
+
         var bytes = new byte[150000];
         using var stream = File.Create(Path.Combine(folder.Path, "fingerprint.bin"));
         stream.Write(bytes);

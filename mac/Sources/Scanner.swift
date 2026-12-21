@@ -16,7 +16,9 @@ struct ScanSummary {
 }
 
 enum FolderScanner {
-    static func scan(root: Folder, cacheDir: String, job: ScanJob, deliver: (ScanProgress) -> Void) -> ScanSummary {
+    static func scan(root: Folder, cacheDir: String, known: [String: Photo] = [:], job: ScanJob,
+                     readInfo: (String, Stamp) throws -> Details = { try Media.readInfo(path: $0, stamp: $1) },
+                     deliver: (ScanProgress) -> Void) -> ScanSummary {
         let fm = FileManager.default
         var seen = Set<String>()
         var skipped = 0
@@ -88,13 +90,23 @@ enum FolderScanner {
                         let nsec = Int64(st.st_mtimespec.tv_nsec)
                         let stamp = Stamp(identity: "i:\(st.st_dev)-\(st.st_ino)", bytes: Int64(st.st_size),
                                           written: sec * 1_000_000_000 + nsec)
-                        do {
-                            let info = try Media.readInfo(path: path, stamp: stamp)
+                        if let old = known[path],
+                           old.stamp == stamp,
+                           old.info.locationChecked,
+                           old.info.metaVersion == metaVersion {
                             seen.insert(path)
-                            pending.append(ScannedFile(path: path, stamp: stamp, info: info))
-                        } catch {
-                            skipped += 1
-                            addIssue(path, errorText(of: error))
+                            if old.offline {
+                                pending.append(ScannedFile(path: path, stamp: stamp, info: old.info))
+                            }
+                        } else {
+                            do {
+                                let info = try readInfo(path, stamp)
+                                seen.insert(path)
+                                pending.append(ScannedFile(path: path, stamp: stamp, info: info))
+                            } catch {
+                                skipped += 1
+                                addIssue(path, errorText(of: error))
+                            }
                         }
                         processed += 1
                     }

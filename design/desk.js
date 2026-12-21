@@ -386,8 +386,10 @@ function dialog(title,body,ok,execute,alert=false){
   $('dismiss').onclick=() => box.close();
   if(ok)$('cancel').onclick=() => box.close();
   $('accept').onclick=()=>{box.close();execute?.()};
+  window.getSelection?.()?.removeAllRanges();
   box.showModal();
   if(ok)$('cancel').focus();
+  window.getSelection?.()?.removeAllRanges();
 }
 function importDemo(){
   dialog('导入目录','<p>设计稿使用预设目录演示，只建立索引，保留原图位置。</p>'+
@@ -620,7 +622,10 @@ const syncEditorShortcut=setupEditors({
 });
 window.addEventListener('keydown',e=>{
   if(!$('framePage').hidden)return;
-  if($('modal').open||$('editorDialog')?.open||$('tagDialog').open||e.target.closest(':is(option,select:open)'))return;
+  if($('modal').open||$('editorDialog')?.open||$('tagDialog').open||e.target.closest(':is(option,select:open)')){
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'&&!e.shiftKey&&!e.target.closest('input,textarea,[contenteditable]'))e.preventDefault();
+    return;
+  }
   if(e.ctrlKey&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='i'){
     e.preventDefault();
     if(!e.repeat)importDemo();
@@ -636,8 +641,10 @@ window.addEventListener('keydown',e=>{
   }
   if(slim()&&$('layout').classList.contains('open'))return;
   if(['SELECT','INPUT','SUMMARY'].includes(e.target.tagName)||e.altKey)return;
-  if(e.ctrlKey&&e.key.toLowerCase()==='a'&&!e.shiftKey&&!failed()&&!inBin()){
-    e.preventDefault();selection.all(rows,current.i);update();return;
+  if(e.ctrlKey&&e.key.toLowerCase()==='a'&&!e.shiftKey){
+    e.preventDefault();
+    if(!failed()&&!inBin()){selection.all(rows,current.i);update()}
+    return;
   }
   if(e.ctrlKey||e.metaKey){if(e.key.toLowerCase()==='z'&&!e.shiftKey){e.preventDefault();undo()}return}
   if(failed()||e.target.closest('button')&&[' ','Enter'].includes(e.key))return;

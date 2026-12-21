@@ -92,6 +92,15 @@ final class Catalog {
         return photo
     }
 
+    func activePathSnapshot() -> [String: Photo] {
+        var out: [String: Photo] = [:]
+        out.reserveCapacity(idsByPath.count)
+        for (path, id) in idsByPath {
+            if let photo = photos[id], !photo.trashed { out[path] = photo }
+        }
+        return out
+    }
+
     func require(_ ticket: Ticket) throws -> Photo {
         guard let photo = photos[ticket.id], photo.version == ticket.version, active(photo) else {
             throw fail("照片已变化，请刷新图库后重试")

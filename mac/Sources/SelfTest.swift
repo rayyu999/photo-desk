@@ -178,6 +178,19 @@ private func testCore() {
         let unchanged = try reloaded.mergeFound(files)
         check(unchanged.isEmpty, "unchanged rescan does not rewrite", "\(unchanged.count)")
 
+        // Fast rescan skips Media.readInfo for unchanged photos
+        var fastReads = 0
+        var fastPending = 0
+        let fastSummary = FolderScanner.scan(
+            root: folder,
+            cacheDir: reloaded.cacheDir,
+            known: reloaded.activePathSnapshot(),
+            job: ScanJob(),
+            readInfo: { p, s in fastReads += 1; return try Media.readInfo(path: p, stamp: s) }
+        ) { chunk in fastPending += chunk.files.count }
+        check(fastReads == 0 && fastPending == 0 && fastSummary.seen.count == 4,
+              "fast rescan skips unchanged files", "reads=\(fastReads) pending=\(fastPending) seen=\(fastSummary.seen.count)")
+
         // Missing file handling
         try fm.removeItem(atPath: dPath)
         let secondScan = FolderScanner.scan(root: folder, cacheDir: reloaded.cacheDir, job: ScanJob()) { _ in }

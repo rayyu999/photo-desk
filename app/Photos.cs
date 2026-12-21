@@ -257,7 +257,7 @@ internal static class Imaging
 
 // A bounded queue keeps slow SQLite or UI batches from letting readers run far ahead.
 // Only the consumer touches the scan counters, Seen and the current batch.
-internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? read = null, string? cacheDirectory = null)
+internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? read = null, string? cacheDirectory = null, bool fastUnchanged = false)
 {
     const int NetworkLimit = 4;
     // A synchronous SMB call can outlive the scan that issued it. Its slot
@@ -270,7 +270,7 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
     public List<Issue> Issues { get; } = [];
     public HashSet<string> Seen { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    sealed record Entry(string Path, bool Photo = false, Exception? Error = null, Found? Result = null);
+    sealed record Entry(string Path, bool Photo = false, Exception? Error = null, Found? Result = null, long Bytes = -1, long Written = 0);
 
     IEnumerable<Entry> Walk(Folder root, CancellationToken cancel)
     {
@@ -309,6 +309,8 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
                     catch (Exception ex) { rejected = ex; }
                     if (rejected != null) yield return new(file.FullName, Error: rejected);
                     else if (file is DirectoryInfo) pending.Push(file.FullName);
+                    else if (file is FileInfo fi)
+                        yield return new(fi.FullName, LocalFile.Supported(fi.Name), Bytes: fi.Length, Written: fi.LastWriteTimeUtc.ToFileTimeUtc());
                     else yield return new(file.FullName, LocalFile.Supported(file.Name));
                 }
             }
@@ -340,6 +342,13 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
         }
     }
 
+    internal static bool CanReuseUnchanged(long bytes, long written, string path, Photo? old) =>
+        old != null && !old.Offline &&
+        old.Info.LocationChecked && old.Info.MetaVersion == Imaging.MetaVersion &&
+        (old.Stamp.Identity.StartsWith("i:", StringComparison.Ordinal) || old.Stamp.Identity.StartsWith("h:", StringComparison.Ordinal)) &&
+        bytes >= 0 && old.Stamp.Bytes == bytes && old.Stamp.Written == written &&
+        string.Equals(old.Path, path, StringComparison.Ordinal);
+
     async Task Produce(Folder root, IReadOnlyDictionary<string, Photo> known, ChannelWriter<Entry> writer,
                        CancellationToken cancel)
     {
@@ -348,17 +357,25 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
             bool remote = network ?? LocalFile.IsNetwork(root.Path);
             var options = new ParallelOptions
             {
-                MaxDegreeOfParallelism = remote ? NetworkLimit : 1,
+                MaxDegreeOfParallelism = remote ? NetworkLimit : Math.Clamp(Environment.ProcessorCount, 2, 4),
                 CancellationToken = cancel
             };
             await Parallel.ForEachAsync(Entries(root, remote, cancel), options, async (entry, token) =>
             {
                 if (entry.Photo)
                 {
-                    if (remote) await NetworkReads.WaitAsync(token);
-                    try { entry = entry with { Result = (read ?? Read)(entry.Path, known.GetValueOrDefault(entry.Path)) }; }
-                    catch (Exception ex) { entry = entry with { Error = ex }; }
-                    finally { if (remote) NetworkReads.Release(); }
+                    var old = known.GetValueOrDefault(entry.Path);
+                    if (fastUnchanged && read == null && CanReuseUnchanged(entry.Bytes, entry.Written, entry.Path, old))
+                    {
+                        entry = entry with { Result = new Found(old!.Path, old.Stamp, old.Info) };
+                    }
+                    else
+                    {
+                        if (remote) await NetworkReads.WaitAsync(token);
+                        try { entry = entry with { Result = (read ?? Read)(entry.Path, old) }; }
+                        catch (Exception ex) { entry = entry with { Error = ex }; }
+                        finally { if (remote) NetworkReads.Release(); }
+                    }
                 }
                 await writer.WriteAsync(entry, token);
             });
@@ -379,7 +396,7 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
             return;
         }
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        var channel = Channel.CreateBounded<Entry>(new BoundedChannelOptions(8) { SingleReader = true });
+        var channel = Channel.CreateBounded<Entry>(new BoundedChannelOptions(64) { SingleReader = true });
         // A stalled remote syscall may outlive Stop. It can only finish into this
         // private channel, never access the catalog or report late results.
         var producerToken = stop.Token;
