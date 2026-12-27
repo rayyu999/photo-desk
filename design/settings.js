@@ -33,7 +33,7 @@
     ['连续选择','Shift + 单击 / ← →'],['移入回收站','Delete'],
     ['全选当前结果',mod+' + A'],['撤销',mod+' + Z'],
     ['上一张 / 下一张','← →'],['照片信息','I'],
-    ['去修图','E'],['添加标签','T'],host?(mac?['刷新图库','⌘ + R']:['刷新图库','F5']):['打开快捷键','?'],
+    ['去修图','E'],['添加标签','T'],['设备与镜头','G'],host?(mac?['刷新图库','⌘ + R']:['刷新图库','F5']):['打开快捷键','?'],
     ['关闭 / 返回','Esc']
   ];
   const homeKeys=[['导入目录',mod+' + I'],['刷新图库',mac?'⌘ + R':'F5'],['打开快捷键','?'],['关闭弹窗','Esc']];
@@ -158,6 +158,16 @@
         progressBar.removeAttribute('value');
         progressText.textContent='正在校验安装包完整性…';
         setActions({showCancel:true});
+      }else if(s==='installing'){
+        downloading=true;
+        check.disabled=true;
+        status.classList.add('available');
+        status.classList.remove('note');
+        status.textContent=data.message||('正在安装新版本'+(latestVersion?' v'+latestVersion:'')+'…');
+        progressBox.hidden=false;
+        progressBar.removeAttribute('value');
+        progressText.textContent='正在启动安装，请稍候…';
+        setActions();
       }else if(s==='ready'){
         downloading=false;
         check.disabled=false;
@@ -204,7 +214,7 @@
     status.classList.toggle('note',!ok);
     const direct=newer&&canDownload!==false;
     status.textContent={
-      available:direct?'发现新版本 v'+latest+'，可直接下载安装包。':'发现新版本 v'+latest+'，当前平台暂无直链安装包，可前往 GitHub 查看。',
+      available:direct?'发现新版本 v'+latest+'，可直接下载并安装。':'发现新版本 v'+latest+'，当前平台暂无直链安装包，可前往 GitHub 查看。',
       current:'当前已是最新版本。',
       ahead:'当前版本高于已发布的 v'+latest+'，无需更新。',
       noAndroid:'暂无可下载的 Android 正式版本，可前往 GitHub 查看。',

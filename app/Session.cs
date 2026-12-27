@@ -8,7 +8,8 @@ namespace PhotoDesk;
 // known library records, never to arbitrary filesystem paths from HTML.
 internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<string?> picker,
                               Action<string> send, CancellationToken lifetime, Assets? assets = null,
-                              FramePickers? framePickers = null, Updates? updates = null, EditorHooks? editorHooks = null)
+                              FramePickers? framePickers = null, Updates? updates = null, EditorHooks? editorHooks = null,
+                              Action? requestClose = null)
 {
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     CancellationTokenSource? scanning;
@@ -33,12 +34,24 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         return Task.WhenAll(lastWrite, PendingRemovals);
     }
 
-    object Show(Photo p) => new
+    object Show(Photo p)
     {
-        p.Id, p.Path, p.Version, p.Stars, tags = PhotoTags.Split(p.Tags), p.Trashed, p.TrashRoot, p.TrashPath, p.TrashBatch, p.TrashAt,
-        binStatus = db.BinStatus(p), offline = db.Offline(p), p.Info, p.Stamp.Bytes,
-        file = Path.GetFileName(p.Path), directory = Path.GetDirectoryName(p.Path)
-    };
+        var info = p.CameraOverride != null || p.LensOverride != null
+            ? p.Info with
+            {
+                Camera = p.CameraOverride != null ? (p.CameraOverride.Length == 0 ? null : p.CameraOverride) : p.Info.Camera,
+                Lens = p.LensOverride != null ? (p.LensOverride.Length == 0 ? null : p.LensOverride) : p.Info.Lens
+            }
+            : p.Info;
+        return new
+        {
+            p.Id, p.Path, p.Version, p.Stars, tags = PhotoTags.Split(p.Tags), p.Trashed, p.TrashRoot, p.TrashPath, p.TrashBatch, p.TrashAt,
+            binStatus = db.BinStatus(p), offline = db.Offline(p), info,
+            exifCamera = p.Info.Camera, exifLens = p.Info.Lens,
+            cameraOverride = p.CameraOverride, lensOverride = p.LensOverride,
+            p.Stamp.Bytes, file = Path.GetFileName(p.Path), directory = Path.GetDirectoryName(p.Path)
+        };
+    }
 
     void Post(string type, object data)
     {
@@ -47,12 +60,24 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
 
     void Library() => Post("library", new { folders = db.Folders, photos = db.Photos.Values.Where(p => p.Trashed || db.Active(p)).Select(Show) });
 
+    static PhotoEdit ParseEdit(JsonElement item)
+    {
+        var key = item.Deserialize<Ticket>(Json)!;
+        int? stars = item.TryGetProperty("stars", out var rating) && rating.ValueKind != JsonValueKind.Null ? rating.GetInt32() : null;
+        string[]? tags = item.TryGetProperty("tags", out var list) && list.ValueKind != JsonValueKind.Null ? list.Deserialize<string[]>(Json) : null;
+        bool hasCamera = item.TryGetProperty("camera", out var cam);
+        string? camera = hasCamera ? (cam.ValueKind == JsonValueKind.Null ? null : cam.GetString()) : null;
+        bool hasLens = item.TryGetProperty("lens", out var len);
+        string? lens = hasLens ? (len.ValueKind == JsonValueKind.Null ? null : len.GetString()) : null;
+        return new PhotoEdit(key.Id, key.Version, stars, tags, hasCamera, camera, hasLens, lens);
+    }
+
     async Task Edit(JsonElement message)
     {
         long editId = message.TryGetProperty("editId", out var id) ? id.GetInt64() : 0;
         if (message.TryGetProperty("items", out var items))
         {
-            var edits = items.Deserialize<PhotoEdit[]>(Json)!;
+            var edits = items.EnumerateArray().Select(ParseEdit).ToArray();
             try { await db.EditBatchAsync(edits, lifetime); }
             catch (Exception ex)
             {
@@ -64,18 +89,17 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             Post("editResult", new { editId });
             return;
         }
-        var key = message.Deserialize<Ticket>(Json)!;
+        var edit = ParseEdit(message);
         try
         {
-            int? stars = message.TryGetProperty("stars", out var rating) ? rating.GetInt32() : null;
-            string[]? tags = message.TryGetProperty("tags", out var list) ? list.Deserialize<string[]>(Json) : null;
-            await db.EditAsync(key, stars, tags, lifetime);
+            await db.EditAsync(new Ticket(edit.Id, edit.Version), edit.Stars, edit.Tags,
+                edit.HasCamera, edit.Camera, edit.HasLens, edit.Lens, lifetime);
         }
         catch (Exception ex)
         {
             // Only roll back this command. Other edits may already be visible
             // in WebView2 while they are still waiting for verification.
-            var current = db.Photos.GetValueOrDefault(key.Id);
+            var current = db.Photos.GetValueOrDefault(edit.Id);
             var photo = current != null && db.Active(current) ? Show(current) : null;
             Post("editResult", new { editId, error = ex.Message, photo });
             return;
@@ -166,6 +190,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
                 {
                     var result = await releases.DownloadAsync(ev => Post("updateDownload", ev), cts.Token);
                     Post("updateDownload", result);
+                    if (result.State == "ready") LaunchDownloadedUpdate();
                 }
                 finally
                 {
@@ -181,10 +206,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             }
             if (action == "installUpdate")
             {
-                var (ok, launchedInstaller, err) = releases.InstallDownloaded();
-                if (!ok) Post("releaseError", err ?? "无法打开安装包。");
-                else if (launchedInstaller) Post("updateDownload", new UpdateDownloadEvent("ready",
-                    Message: "已启动安装程序，请先关闭当前 Photo Desk 窗口后继续安装。", ActionLabel: "重新启动安装程序"));
+                LaunchDownloadedUpdate();
                 return;
             }
             if (action == "mapLicense")
@@ -268,5 +290,29 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             Post("error", ex.Message);
         }
         finally { finished.TrySetResult(); }
+    }
+
+    void LaunchDownloadedUpdate()
+    {
+        var (ok, launchedInstaller, err) = releases.InstallDownloaded();
+        if (!ok)
+        {
+            Post("releaseError", err ?? "无法打开安装包。");
+            return;
+        }
+        if (launchedInstaller)
+        {
+            if (!Recycling && requestClose != null)
+            {
+                Post("updateDownload", new UpdateDownloadEvent("installing",
+                    Message: "已启动安装程序，当前窗口将自动关闭以便直接升级…"));
+                requestClose();
+            }
+            else
+            {
+                Post("updateDownload", new UpdateDownloadEvent("ready",
+                    Message: "已启动安装程序，请先关闭当前 Photo Desk 窗口后继续安装。", ActionLabel: "重新启动安装程序"));
+            }
+        }
     }
 }

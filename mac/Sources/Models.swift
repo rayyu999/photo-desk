@@ -107,6 +107,8 @@ struct Photo: Codable, Equatable {
     var trashBatch: String?
     var trashAt: String?
     var tags: [String] = []
+    var cameraOverride: String? = nil
+    var lensOverride: String? = nil
 
     var readPath: String { trashed ? (trashPath ?? "") : path }
 }
@@ -160,6 +162,24 @@ struct PhotoEdit {
     var version: String
     var stars: Int?
     var tags: [String]?
+    var hasCamera: Bool = false
+    var camera: String? = nil
+    var hasLens: Bool = false
+    var lens: String? = nil
+}
+
+enum GearRules {
+    static let maxLength = 80
+
+    static func normalize(_ raw: String?) throws -> String? {
+        guard let raw else { return nil }
+        let text = raw.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+        if text.utf16.count > maxLength { throw fail("设备或镜头名称不能超过 \(maxLength) 个字") }
+        if text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
+            throw fail("设备或镜头名称包含无效字符")
+        }
+        return text
+    }
 }
 
 enum TagRules {

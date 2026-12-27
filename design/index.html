@@ -101,6 +101,7 @@
       <button id="infoButton" class="iconbtn" title="照片信息 · I" aria-label="照片信息"><svg class="ico"><use href="#info"/></svg></button>
       <button id="frameCurrent" class="iconbtn" hidden title="加入相框导出" aria-label="加入相框导出"><svg class="ico"><use href="#frameIcon"/></svg></button>
       <button id="tagCurrent" class="iconbtn" hidden title="标签 · T" aria-label="标签" aria-keyshortcuts="T" aria-haspopup="dialog" aria-controls="tagDialog"><svg class="ico"><use href="#tag"/></svg></button>
+      <button id="gearCurrent" class="iconbtn" hidden title="设备与镜头 · G" aria-label="设备与镜头" aria-keyshortcuts="G" aria-haspopup="dialog" aria-controls="gearDialog"><svg class="ico"><use href="#gearTab"/></svg></button>
       <button id="editorCurrent" class="iconbtn" hidden title="去修图 · E" aria-label="去修图" aria-keyshortcuts="E" aria-haspopup="dialog" aria-controls="editorDialog"><svg class="ico"><use href="#externalEdit"/></svg></button>
     </div>
     <div class="tools" id="tools">
@@ -354,6 +355,21 @@
   <p id="tagHint" role="status"></p>
   <div id="tagSuggest" class="tagSuggest" role="listbox" aria-multiselectable="true" aria-label="已有标签"></div>
   <div class="dialogActions"><button id="tagDone" class="primary">完成</button></div>
+</dialog>
+<dialog id="gearDialog" aria-labelledby="gearTitle">
+  <h3 id="gearTitle"><span id="gearTitleText">设备与镜头</span><button class="iconbtn" id="gearClose" aria-label="关闭"><svg class="ico"><use href="#close"/></svg></button></h3>
+  <div id="gearSummary" class="gearSummary"></div>
+  <div id="gearTabs" class="gearTabs" role="tablist" aria-label="切换编辑机身或镜头">
+    <button type="button" role="tab" data-tab="camera" aria-selected="true" class="active">选择机身</button>
+    <button type="button" role="tab" data-tab="lens" aria-selected="false">选择镜头</button>
+  </div>
+  <input id="gearSearch" type="search" autocomplete="off" spellcheck="false" enterkeyhint="done" placeholder="筛选机身型号，或输入自定义机身后回车" aria-describedby="gearHint" aria-controls="gearChoices">
+  <p id="gearHint" role="status"></p>
+  <div id="gearChoices" class="gearChoices" role="listbox" aria-label="可选设备与镜头"></div>
+  <div class="dialogActions">
+    <button type="button" class="secondary" id="gearRestore" hidden>恢复原始机身</button>
+    <button type="button" class="primary" id="gearDone">完成</button>
+  </div>
 </dialog>
 <dialog id="photoMap" aria-labelledby="mapTitle">
   <div class="mapHead">

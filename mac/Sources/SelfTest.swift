@@ -170,10 +170,31 @@ private func testCore() {
         check(manyTags, "tag count limit")
         let controlTag = (try? TagRules.normalize(["a\u{0001}b"])) == nil
         check(controlTag, "control tag rejected")
+        let longGear = (try? GearRules.normalize(String(repeating: "A", count: 81))) == nil
+        check(longGear, "long gear name rejected")
+        let controlGear = (try? GearRules.normalize("Lens\u{0001}X")) == nil
+        check(controlGear, "control char gear name rejected")
+        let gearedA = try catalog.prepareEdit(ticket: Ticket(id: photoA.id, version: photoA.version),
+                                              stars: nil, tags: nil, hasStars: false, hasTags: false,
+                                              hasCamera: true, camera: "  Rolleiflex   3.5E2 ",
+                                              hasLens: true, lens: " Planar 75mm f/3.5 ")
+        check(gearedA.cameraOverride == "Rolleiflex 3.5E2" && gearedA.lensOverride == "Planar 75mm f/3.5",
+              "gear override normalized")
+        try catalog.commitEdits([gearedA])
 
         let reloaded = try Catalog(home: home)
-        check(reloaded.photos[photoA.id]?.stars == 4 && reloaded.photos[photoA.id]?.tags == ["旅行", "胶片"],
-              "edit survives reload")
+        check(reloaded.photos[photoA.id]?.stars == 4 && reloaded.photos[photoA.id]?.tags == ["旅行", "胶片"] &&
+              reloaded.photos[photoA.id]?.cameraOverride == "Rolleiflex 3.5E2" &&
+              reloaded.photos[photoA.id]?.lensOverride == "Planar 75mm f/3.5",
+              "edit and gear override survive reload")
+        let clearedGear = try reloaded.prepareEdit(ticket: Ticket(id: photoA.id, version: photoA.version),
+                                                   stars: nil, tags: nil, hasStars: false, hasTags: false,
+                                                   hasLens: true, lens: "  ")
+        check(clearedGear.lensOverride == "", "blank gear override clears to empty string")
+        let restoredGear = try reloaded.prepareEdit(ticket: Ticket(id: photoA.id, version: photoA.version),
+                                                    stars: nil, tags: nil, hasStars: false, hasTags: false,
+                                                    hasCamera: true, camera: nil, hasLens: true, lens: nil)
+        check(restoredGear.cameraOverride == nil && restoredGear.lensOverride == nil, "nil gear override restores EXIF")
         check(reloaded.folders == catalog.folders, "folders survive reload")
         let unchanged = try reloaded.mergeFound(files)
         check(unchanged.isEmpty, "unchanged rescan does not rewrite", "\(unchanged.count)")
@@ -365,6 +386,20 @@ private func testCore() {
         """
         check(Updates.parseSha256(sumsText, asset: "PhotoDesk-macOS-arm64.dmg") == "f058027c7d88df1c3e30d8a0efb13b816d9e103a196b994110ff2ed83c706830", "parse sha256 match")
         check(Updates.parseSha256(sumsText, asset: "Missing.dmg") == nil, "parse sha256 missing")
+        let fakeApp = URL(fileURLWithPath: root + "/FakeApp.app")
+        try fm.createDirectory(at: fakeApp, withIntermediateDirectories: true)
+        check(Updates.canInstallInPlace(bundleURL: fakeApp), "writable .app allows in-place update")
+        check(!Updates.canInstallInPlace(bundleURL: URL(fileURLWithPath: "/Volumes/Photo Desk/PhotoDesk.app")), "rejects /Volumes in-place update")
+        check(!Updates.canInstallInPlace(bundleURL: URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/abc/d/PhotoDesk.app")), "rejects AppTranslocation in-place update")
+        let samplePlist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict><key>system-entities</key><array>
+          <dict><key>content-hint</key><string>GUID_partition_scheme</string></dict>
+          <dict><key>mount-point</key><string>/Volumes/Photo Desk 1</string></dict>
+        </array></dict></plist>
+        """.data(using: .utf8)!
+        check(Updates.findMountPoint(inPlistData: samplePlist) == "/Volumes/Photo Desk 1", "parse hdiutil mount-point plist")
     } catch {
         check(false, "self-test threw", errorText(of: error))
     }
@@ -475,6 +510,30 @@ private func testEngine() {
         check(waitType("editResult", from: mark) != nil, "engine batch edit result")
         check(engine.catalog.photos[a.id]?.stars == 3 && engine.catalog.photos[a.id]?.tags == [], "engine batch edit a")
         check(engine.catalog.photos[b.id]?.stars == 2, "engine batch edit b")
+
+        // Gear edits via Engine
+        mark = sent.count
+        engine.receive(["action": "edit", "id": a.id, "version": a.version,
+                        "camera": "Konica Hexar AF", "lens": "Hexar 35mm F2", "editId": 4])
+        check(waitType("editResult", from: mark) != nil, "engine gear edit result")
+        let shownA = engine.show(engine.catalog.photos[a.id]!)
+        let shownInfo = shownA["info"] as? [String: Any]
+        check((shownInfo?["camera"] as? String) == "Konica Hexar AF" &&
+              (shownInfo?["lens"] as? String) == "Hexar 35mm F2" &&
+              (shownA["cameraOverride"] as? String) == "Konica Hexar AF",
+              "engine show applies gear override", "\(shownA)")
+        mark = sent.count
+        engine.receive(["action": "edit", "items": [
+            ["id": a.id, "version": a.version, "camera": NSNull(), "lens": ""],
+            ["id": b.id, "version": b.version, "camera": "Minolta TC-1"]
+        ], "editId": 5])
+        check(waitType("editResult", from: mark) != nil, "engine batch gear edit result")
+        let shownAfter = engine.show(engine.catalog.photos[a.id]!)
+        check(engine.catalog.photos[a.id]?.cameraOverride == nil &&
+              engine.catalog.photos[a.id]?.lensOverride == "" &&
+              (shownAfter["info"] as? [String: Any])?["lens"] is NSNull &&
+              engine.catalog.photos[b.id]?.cameraOverride == "Minolta TC-1",
+              "engine batch gear clear and restore")
 
         // Frames
         let framePhoto = try FrameExport.open(path: cPath, home: home)

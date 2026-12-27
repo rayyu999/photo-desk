@@ -167,9 +167,13 @@ final class SystemAlbum {
         JSONArray tags = tagsOf(changed);
         if (!sameFile(row,changed) || row.optInt("stars")==changed.optInt("stars")
                 && row.optString("version").equals(changed.optString("version"))
-                && tagsOf(row).toString().equals(tags.toString())) return;
+                && tagsOf(row).toString().equals(tags.toString())
+                && Objects.equals(gearOverrideOf(row, "cameraOverride"), gearOverrideOf(changed, "cameraOverride"))
+                && Objects.equals(gearOverrideOf(row, "lensOverride"), gearOverrideOf(changed, "lensOverride"))) return;
         try {
-            rows.put(id,copy(row).put("stars",changed.optInt("stars")).put("version",changed.getString("version")).put("tags",tags));
+            JSONObject updated = copy(row).put("stars",changed.optInt("stars")).put("version",changed.getString("version")).put("tags",tags);
+            copyGearOverrides(changed, updated);
+            rows.put(id, updated);
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
 
@@ -258,6 +262,7 @@ final class SystemAlbum {
                 boolean same = sameFile(prior,row);
                 row.put("version",same?prior.getString("version"):token()).put("stars",same?prior.optInt("stars"):0)
                    .put("tags",same?tagsOf(prior):new JSONArray());
+                if (same) copyGearOverrides(prior, row);
                 next.put(id,row);
             }
         }

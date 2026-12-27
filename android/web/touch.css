@@ -395,3 +395,19 @@ nav summary{min-height:44px}
 .tagOpt{min-height:48px;font-size:14px}
 .tagSuggest{max-height:min(300px,42vh)}
 #tagDialog #toast{bottom:92px}
+/* 设备与镜头编辑（触屏适配） */
+#gearCurrent{width:44px;height:44px;flex:none;padding:0}
+#gearCurrent span{display:none}
+@media(min-width:540px){
+  #gearCurrent:not([hidden]){width:auto;min-width:44px;padding:0 10px}
+  #gearCurrent span{display:inline;font-size:13px}
+}
+.gearEditBtn{min-height:44px;padding:0 12px;font-size:13.5px}
+#gearDialog{margin:auto auto 0;width:min(100vw,510px);max-width:none;max-height:calc(100vh - 24px);border-radius:20px 20px 0 0;padding:16px 20px 20px}
+#gearDialog #gearClose{width:44px;height:44px;color:var(--text);margin-right:-10px}
+#gearSearch{height:46px;font-size:16px}
+#gearDialog #gearDone,#gearDialog #gearRestore{min-height:44px;padding:0 16px}
+.gearTabs button{height:38px;font-size:13.5px}
+.gearChoice{min-height:52px}
+.gearChoices{max-height:min(320px,42vh)}
+#gearDialog #toast{bottom:92px}

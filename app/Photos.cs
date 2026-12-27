@@ -74,10 +74,26 @@ internal static class PhotoTags
         return string.Join('\n', list);
     }
 }
+internal static class PhotoGearText
+{
+    public const int MaxLength = 80;
+
+    public static string? Normalize(string? raw)
+    {
+        if (raw is null) return null;
+        var text = string.Concat(raw.Select(ch => char.IsWhiteSpace(ch) ? ' ' : ch)).Trim();
+        while (text.Contains("  ", StringComparison.Ordinal))
+            text = text.Replace("  ", " ", StringComparison.Ordinal);
+        if (text.Length > MaxLength) throw new InvalidOperationException($"设备或镜头名称不能超过 {MaxLength} 个字");
+        if (text.Any(char.IsControl)) throw new InvalidOperationException("设备或镜头名称包含无效字符");
+        return text;
+    }
+}
 internal record Photo(string Id, string Path, Stamp Stamp, Details Info, string Version,
                       int Stars = 0, bool Offline = false,
                       bool Trashed = false, string? TrashRoot = null, string? TrashPath = null,
-                      string? TrashBatch = null, DateTimeOffset? TrashAt = null, string Tags = "")
+                      string? TrashBatch = null, DateTimeOffset? TrashAt = null, string Tags = "",
+                      string? CameraOverride = null, string? LensOverride = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public string ReadPath => Trashed ? TrashPath ?? throw new IOException("回收路径缺失") : Path;

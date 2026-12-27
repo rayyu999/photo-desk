@@ -132,6 +132,13 @@ window.PhotoGear=(()=>{
         parametric:{type:'xf-1655-ii'}
       };
     }
+    // Zhongyi Optics Mitakon Speedmaster 65mm F1.4 (GFX) dedicated studio icon
+    if(/(?:(?:MITAKON|ZHONGYI|ZY\s*OPTICS|SPEEDMASTER|中一(?:光学)?).*65\s*(?:mm)?\b|65\s*mm.*(?:MITAKON|ZHONGYI|SPEEDMASTER|中一))/i.test(full)){
+      return {
+        key,fullName:full,shortName:display,symbol:'lens-mitakon-65',category:'中画幅手动定焦',metrics:m,unknown:false,
+        parametric:{type:'mitakon-65'}
+      };
+    }
     // Iconic pro white/silver telephoto barrels (Sony GM/G & Canon L 70-200/100-400/200-600/etc.)
     const whiteBarrel=/\b(?:GM|G|RF|EF)\b/i.test(full)&&/(?:70-200|100-400|100-500|200-600|200-800|300\s*mm|400\s*mm|500\s*mm|600\s*mm)/i.test(full);
     const hasRing=/\b(?:R|WR|LM|GM|APO|L|S|ART)\b/i.test(full);
@@ -215,6 +222,7 @@ window.PhotoGear=(()=>{
     if(spec.unknown)return 'lens-unknown';
     if(spec.symbol==='lens-phone')return 'lens-phone';
     if(spec.symbol==='lens-xf-1655-ii')return 'lens-xf-1655-ii';
+    if(spec.symbol==='lens-mitakon-65')return 'lens-mitakon-65';
     const p=spec.parametric;
     if(!p)return 'lens-compact-prime';
     if(p.type==='super-tele')return p.white?'lens-super-tele-white':'lens-super-tele';
@@ -378,8 +386,373 @@ window.PhotoGear=(()=>{
     return {sync,close,isOpen:()=>!!openKind};
   }
 
+  const MAX_LENGTH=80;
+  function normalizeInput(raw){
+    if(raw==null)return '';
+    const s=String(raw).normalize('NFKC').replace(/[\u0000-\u001f\u007f-\u009f]/g,ch=>/\s/.test(ch)?' ':'').replace(/\s+/g,' ').trim();
+    return s;
+  }
+
+  // Curated popular camera bodies (including classic film & digital models with studio icons)
+  // so users can pick directly without typing. Fixed-lens bodies include their built-in lens.
+  const CAMERA_PRESETS=[
+    {name:'Rolleiflex 3.5E2',kw:'禄来 双反 胶片 rollei tlr 120',fixedLens:'Planar 75mm F3.5'},
+    {name:'Konica Hexar AF',kw:'柯尼卡 巧思 胶片 旁轴 konica hexar',fixedLens:'Konica 35mm F2'},
+    {name:'Minolta TC-1',kw:'美能达 胶片 钛金属 minolta tc1',fixedLens:'G-Rokkor 28mm F3.5'},
+    {name:'FUJIFILM X-T50',kw:'富士 微单 fuji xt50'},
+    {name:'FUJIFILM X-T5',kw:'富士 微单 fuji xt5'},
+    {name:'FUJIFILM X100VI',kw:'富士 旁轴 定焦 fuji x100vi x100',fixedLens:'Fujinon 23mm F2'},
+    {name:'FUJIFILM X-Pro3',kw:'富士 旁轴 fuji xpro3'},
+    {name:'FUJIFILM X-E4',kw:'富士 旁轴 fuji xe4'},
+    {name:'FUJIFILM GFX 50R',kw:'富士 中画幅 fuji gfx50r'},
+    {name:'FUJIFILM GFX100 II',kw:'富士 中画幅 fuji gfx100'},
+    {name:'Leica M6',kw:'徕卡 胶片 旁轴 leica m6'},
+    {name:'Leica M3',kw:'徕卡 胶片 旁轴 leica m3'},
+    {name:'LEICA M11',kw:'徕卡 旁轴 数码 leica m11'},
+    {name:'LEICA Q3',kw:'徕卡 定焦 leica q3',fixedLens:'Summilux 28mm F1.7'},
+    {name:'RICOH GR III',kw:'理光 卡片 扫街 ricoh gr3',fixedLens:'GR Lens 18.3mm F2.8'},
+    {name:'RICOH GR IIIx',kw:'理光 卡片 扫街 ricoh gr3x',fixedLens:'GR Lens 26.1mm F2.8'},
+    {name:'Contax T2',kw:'康泰时 胶片 便携 contax t2',fixedLens:'Sonnar 38mm F2.8'},
+    {name:'Contax G2',kw:'康泰时 胶片 旁轴 contax g2'},
+    {name:'Nikon FM2',kw:'尼康 胶片 单反 nikon fm2'},
+    {name:'Olympus OM-1',kw:'奥林巴斯 胶片 单反 olympus om1'},
+    {name:'Hasselblad 500C/M',kw:'哈苏 中画幅 胶片 120 hasselblad'},
+    {name:'Pentax 67',kw:'宾得 中画幅 胶片 120 pentax'},
+    {name:'Mamiya 7',kw:'玛米亚 中画幅 胶片 旁轴 120 mamiya'},
+    {name:'SONY ILCE-7M4',kw:'索尼 a7m4 a74 α7 IV 微单 sony'},
+    {name:'SONY ILCE-7RM5',kw:'索尼 a7r5 α7R V 微单 sony'},
+    {name:'SONY ILCE-7CM2',kw:'索尼 a7c2 α7C II 微单 sony'},
+    {name:'SONY ILCE-6700',kw:'索尼 a6700 α6700 微单 sony'},
+    {name:'Canon EOS R5',kw:'佳能 微单 canon r5'},
+    {name:'Canon EOS R6 Mark II',kw:'佳能 微单 canon r62'},
+    {name:'Canon EOS R8',kw:'佳能 微单 canon r8'},
+    {name:'NIKON Z f',kw:'尼康 复古 微单 nikon zf'},
+    {name:'NIKON Z 8',kw:'尼康 微单 nikon z8'},
+    {name:'NIKON Z 6III',kw:'尼康 微单 nikon z63'},
+    {name:'Hasselblad X2D 100C',kw:'哈苏 中画幅 hasselblad x2d'},
+    {name:'iPhone 16 Pro',kw:'苹果 手机 iphone 16 pro'},
+    {name:'iPhone 15 Pro',kw:'苹果 手机 iphone 15 pro'}
+  ];
+
+  const LENS_PRESETS=[
+    {name:'XF16-55mmF2.8 R LM WR II',kw:'富士 1655 二代 变焦 fuji xf'},
+    {name:'Mitakon Speedmaster 65mm F1.4',kw:'中一光学 中一 65 65mm 1.4 中画幅 手动 gfx zhongyi mitakon speedmaster'},
+    {name:'XF23mmF1.4 R LM WR',kw:'富士 23 1.4 定焦 fuji xf'},
+    {name:'XF23mmF2 R WR',kw:'富士 23 2 定焦 fuji xf'},
+    {name:'XF35mmF1.4 R',kw:'富士 35 1.4 定焦 fuji xf'},
+    {name:'XF35mmF2 R WR',kw:'富士 35 2 定焦 fuji xf'},
+    {name:'XF50mmF1.0 R WR',kw:'富士 50 1.0 大光圈 fuji xf'},
+    {name:'XF56mmF1.2 R WR',kw:'富士 56 1.2 人像 fuji xf'},
+    {name:'XF18-55mmF2.8-4 R LM OIS',kw:'富士 1855 套头 变焦 fuji xf'},
+    {name:'XF70-300mmF4-5.6 R LM OIS WR',kw:'富士 70300 长焦 fuji xf'},
+    {name:'GF50mmF3.5 R LM WR',kw:'富士 中画幅 饼干 fuji gf'},
+    {name:'GF45mmF2.8 R WR',kw:'富士 中画幅 定焦 fuji gf'},
+    {name:'GF80mmF1.7 R WR',kw:'富士 中画幅 大光圈 fuji gf'},
+    {name:'GF35-70mmF4.5-5.6 WR',kw:'富士 中画幅 变焦 fuji gf'},
+    {name:'Planar 75mm F3.5',kw:'蔡司 禄来 双反 胶片 zeiss rollei'},
+    {name:'Planar 80mm F2.8',kw:'蔡司 哈苏 禄来 中画幅 胶片 zeiss'},
+    {name:'Konica 35mm F2',kw:'柯尼卡 巧思 胶片 konica hexar'},
+    {name:'G-Rokkor 28mm F3.5',kw:'美能达 胶片 minolta tc1'},
+    {name:'Sonnar 38mm F2.8',kw:'蔡司 康泰时 胶片 contax t2'},
+    {name:'Planar 45mm F2',kw:'蔡司 康泰时 胶片 contax g'},
+    {name:'Summilux-M 35mm F1.4 ASPH.',kw:'徕卡 35 1.4 旁轴 leica m'},
+    {name:'Summicron-M 35mm F2 ASPH.',kw:'徕卡 35 2 旁轴 leica m'},
+    {name:'Summilux-M 50mm F1.4 ASPH.',kw:'徕卡 50 1.4 旁轴 leica m'},
+    {name:'Summicron-M 50mm F2',kw:'徕卡 50 2 旁轴 leica m'},
+    {name:'FE 24-70mm F2.8 GM II',kw:'索尼 大三元 变焦 sony gm'},
+    {name:'FE 35mm F1.4 GM',kw:'索尼 35 1.4 定焦 sony gm'},
+    {name:'FE 50mm F1.2 GM',kw:'索尼 50 1.2 定焦 sony gm'},
+    {name:'FE 50mm F1.4 GM',kw:'索尼 50 1.4 定焦 sony gm'},
+    {name:'FE 85mm F1.4 GM II',kw:'索尼 85 1.4 人像 sony gm'},
+    {name:'FE 70-200mm F2.8 GM OSS II',kw:'索尼 70200 长焦 白炮 sony gm'},
+    {name:'FE 40mm F2.5 G',kw:'索尼 40 2.5 饼干 sony g'},
+    {name:'RF24-70mm F2.8 L IS USM',kw:'佳能 大三元 变焦 canon rf'},
+    {name:'RF50mm F1.2 L USM',kw:'佳能 50 1.2 大光圈 canon rf'},
+    {name:'RF35mm F1.8 MACRO IS STM',kw:'佳能 35 1.8 微距 canon rf'},
+    {name:'RF70-200mm F2.8 L IS USM',kw:'佳能 70200 长焦 白炮 canon rf'},
+    {name:'NIKKOR Z 24-70mm f/2.8 S',kw:'尼康 大三元 变焦 nikon z'},
+    {name:'NIKKOR Z 40mm f/2',kw:'尼康 40 2 饼干 nikon z'},
+    {name:'NIKKOR Z 50mm f/1.8 S',kw:'尼康 50 1.8 定焦 nikon z'},
+    {name:'NIKKOR Z 35mm f/1.8 S',kw:'尼康 35 1.8 定焦 nikon z'},
+    {name:'SIGMA 35mm F1.4 DG DN | Art',kw:'适马 35 1.4 定焦 sigma art'},
+    {name:'TAMRON 28-75mm F/2.8 Di III VXD G2',kw:'腾龙 2875 变焦 tamron'},
+    {name:'VILTROX AF 27mm F1.2 Pro',kw:'唯卓仕 27 1.2 大光圈 viltrox'}
+  ];
+
+  // Shared single & batch camera/lens override dialog.
+  function mountEditDialog(host,handlers){
+    if(!host)return {open(){},close(){},refresh(){},isOpen:()=>false};
+    const titleText=host.querySelector('#gearTitleText');
+    const summary=host.querySelector('#gearSummary');
+    const tabs=host.querySelector('#gearTabs');
+    const search=host.querySelector('#gearSearch');
+    const hint=host.querySelector('#gearHint');
+    const list=host.querySelector('#gearChoices');
+    const restoreBtn=host.querySelector('#gearRestore');
+    const closeBtn=host.querySelector('#gearClose');
+    const doneBtn=host.querySelector('#gearDone');
+    const idOf=handlers.idOf||(p=>p.id);
+    const checkIco='<svg class="ico tick" aria-hidden="true"><use href="#check"/></svg>';
+    let ids=[], tab='camera';
+
+    const targets=()=>handlers.resolve(ids).filter(p=>p&&!p.trashed);
+    function setError(text,invalid=false){
+      hint.textContent=text||'';
+      hint.classList.toggle('error',!!text);
+      if(invalid)search.setAttribute('aria-invalid','true');
+      else search.removeAttribute('aria-invalid');
+    }
+
+    function currentFieldState(ts,kind){
+      const keys=new Set(), vals=[];
+      let overridden=false;
+      for(const p of ts){
+        const raw=kind==='camera'?p.info?.camera:p.info?.lens;
+        const k=kind==='camera'?cameraKey(p):lensKey(p);
+        keys.add(k);
+        vals.push(clean(raw));
+        const ov=kind==='camera'?p.cameraOverride:p.lensOverride;
+        if(ov!==undefined&&ov!==null)overridden=true;
+      }
+      if(!ts.length)return {mixed:false,key:NONE,value:'',overridden:false};
+      if(keys.size>1)return {mixed:true,key:null,value:'',overridden};
+      const val=vals[0]||'';
+      return {mixed:false,key:keys.values().next().value,value:val,overridden};
+    }
+
+    function renderSummary(ts){
+      const cam=currentFieldState(ts,'camera');
+      const len=currentFieldState(ts,'lens');
+      const cSpec=cam.mixed?null:cameraSpec(cam.value);
+      const lSpec=len.mixed?null:lensSpec(len.value,cam.mixed?'':cam.value);
+      const camArt=cSpec?renderCameraSvg(cSpec):renderCameraSvg(cameraSpec(''));
+      const lenArt=lSpec?renderLensSvg(lSpec):renderLensSvg(lensSpec(''));
+      const camTitle=cam.mixed?'多个机身型号':cSpec.shortName;
+      const lenTitle=len.mixed?'多个镜头型号':lSpec.shortName;
+      summary.innerHTML=
+        '<button type="button" class="gearSumCard'+(tab==='camera'?' active':'')+'" data-tab="camera">'+
+          camArt+
+          '<span><small>机身'+(cam.overridden?' · 手动':'')+'</small><b>'+esc(camTitle)+'</b></span>'+
+        '</button>'+
+        '<button type="button" class="gearSumCard'+(tab==='lens'?' active':'')+'" data-tab="lens">'+
+          lenArt+
+          '<span><small>镜头'+(len.overridden?' · 手动':'')+'</small><b>'+esc(lenTitle)+'</b></span>'+
+        '</button>';
+    }
+
+    function render(){
+      const ts=targets(), n=ts.length;
+      titleText.textContent=n>1?'设备与镜头 · 已选 '+n+' 张':'设备与镜头';
+      for(const btn of tabs.querySelectorAll('[data-tab]')){
+        const on=btn.dataset.tab===tab;
+        btn.setAttribute('aria-selected',String(on));
+        btn.classList.toggle('active',on);
+      }
+      renderSummary(ts);
+      const isCam=tab==='camera';
+      search.placeholder=isCam?'筛选机身型号，或输入自定义机身后回车':'筛选镜头型号，或输入自定义镜头后回车';
+
+      const fieldState=currentFieldState(ts,tab);
+      const anyOverridden=ts.some(p=>(isCam?p.cameraOverride:p.lensOverride)!=null);
+      restoreBtn.hidden=!anyOverridden;
+      restoreBtn.textContent=isCam?'恢复原始机身':'恢复原始镜头';
+
+      const q=normalizeInput(search.value).toLowerCase();
+      const libSummary=summarize(handlers.library(),null,null);
+      const libRaw=(isCam?libSummary.cameras:libSummary.lenses).filter(x=>!x.unknown);
+      const libKeys=new Set(libRaw.map(x=>x.key));
+
+      const matchQuery=(spec,kw='')=>{
+        if(!q)return true;
+        const hay=(spec.fullName+' '+spec.shortName+' '+spec.category+' '+kw).toLowerCase();
+        return q.split(' ').every(part=>hay.includes(part));
+      };
+
+      const libItems=libRaw.filter(spec=>matchQuery(spec));
+      const presets=(isCam?CAMERA_PRESETS:LENS_PRESETS).map(p=>{
+        const spec=isCam?cameraSpec(p.name):lensSpec(p.name);
+        return {...p,spec};
+      }).filter(p=>!libKeys.has(p.spec.key)&&matchQuery(p.spec,p.kw));
+
+      let html='';
+      const renderRow=(spec,count,fixedLens)=>{
+        const active=!fieldState.mixed&&fieldState.key===spec.key;
+        const art=isCam?renderCameraSvg(spec):renderLensSvg(spec);
+        const sub=fixedLens?spec.category+' · 配套 '+fixedLens:spec.category;
+        return '<button type="button" class="gearChoice'+(active?' active':'')+'" role="option" data-value="'+esc(spec.fullName)+'"'+(fixedLens?' data-fixed-lens="'+esc(fixedLens)+'"':'')+' aria-selected="'+active+'" title="'+esc(spec.fullName)+'">'+
+          '<span class="optArt">'+art+'</span>'+
+          '<span class="optMeta"><b>'+esc(spec.shortName)+'</b><small>'+esc(sub)+'</small></span>'+
+          (count?'<span class="optQty">'+formatQty(count)+'</span>':'')+
+          (active?checkIco:'')+
+          '</button>';
+      };
+
+      if(libItems.length){
+        html+='<div class="gearGroupTitle">图库已有</div>'+libItems.map(s=>renderRow(s,s.count)).join('');
+      }
+      if(presets.length){
+        html+='<div class="gearGroupTitle">'+(isCam?'常用机身型号':'常用镜头型号')+'</div>'+
+          presets.map(p=>renderRow(p.spec,0,p.fixedLens)).join('');
+      }
+      // If the user typed something not matching an exact known name, offer direct custom apply
+      const typed=normalizeInput(search.value);
+      if(typed){
+        const typedKey=isCam?typed.toUpperCase():typed.toUpperCase().replace(/\s+/g,' ');
+        const exists=libRaw.some(x=>x.key===typedKey)||presets.some(p=>p.spec.key===typedKey);
+        if(!exists){
+          const spec=isCam?cameraSpec(typed):lensSpec(typed);
+          const art=isCam?renderCameraSvg(spec):renderLensSvg(spec);
+          html+='<div class="gearGroupTitle">自定义输入</div>'+
+            '<button type="button" class="gearChoice" role="option" data-value="'+esc(typed)+'" aria-selected="false">'+
+              '<span class="optArt">'+art+'</span>'+
+              '<span class="optMeta"><b>使用「'+esc(typed)+'」</b><small>'+esc(spec.category)+' · 按回车或点击应用</small></span>'+
+            '</button>';
+        }
+      }
+      if(!q){
+        const noneActive=!fieldState.mixed&&fieldState.key===NONE;
+        const noneSpec=isCam?cameraSpec(''):lensSpec('');
+        const noneArt=isCam?renderCameraSvg(noneSpec):renderLensSvg(noneSpec);
+        html+='<div class="gearGroupTitle">其他</div>'+
+          '<button type="button" class="gearChoice'+(noneActive?' active':'')+'" role="option" data-value="" aria-selected="'+noneActive+'">'+
+            '<span class="optArt">'+noneArt+'</span>'+
+            '<span class="optMeta"><b>'+(isCam?'设为未记录设备':'设为未记录镜头')+'</b><small>清空当前显示，保留原图 EXIF</small></span>'+
+            (noneActive?checkIco:'')+
+          '</button>';
+      }
+      list.innerHTML=html;
+    }
+
+    function applyChoice(value,fixedLens){
+      const ts=targets();
+      if(!ts.length)return;
+      const isCam=tab==='camera';
+      const cleaned=value===null?null:normalizeInput(value);
+      if(cleaned!==null&&cleaned.length>MAX_LENGTH){
+        setError((isCam?'机身':'镜头')+'名称不能超过 '+MAX_LENGTH+' 个字',true);
+        return;
+      }
+      const autoPairLens=!!(isCam&&fixedLens&&cleaned&&ts.every(p=>!clean(p.info?.lens)));
+      const changes=ts.map(p=>{
+        const entry={id:idOf(p)};
+        if(isCam){
+          entry.camera=cleaned;
+          if(autoPairLens)entry.lens=fixedLens;
+        }else{
+          entry.lens=cleaned;
+        }
+        return entry;
+      });
+      let text;
+      if(cleaned===null){
+        text=ts.length>1
+          ?'已恢复 '+ts.length+' 张照片的原始'+(isCam?'机身':'镜头')+'信息'
+          :'已恢复原始'+(isCam?'机身':'镜头')+'信息';
+      }else if(cleaned===''){
+        text=ts.length>1
+          ?'已清空 '+ts.length+' 张照片的'+(isCam?'机身':'镜头')+'信息'
+          :'已清空'+(isCam?'机身':'镜头')+'信息';
+      }else{
+        const label=isCam?cameraSpec(cleaned).shortName:lensSpec(cleaned).shortName;
+        text=autoPairLens
+          ?(ts.length>1?'已为 '+ts.length+' 张照片设为 '+label+' + '+fixedLens:'已设为 '+label+' + '+fixedLens)
+          :(ts.length>1?'已为 '+ts.length+' 张照片设置'+(isCam?'机身':'镜头')+'「'+label+'」':'已设置'+(isCam?'机身':'镜头')+'「'+label+'」');
+      }
+      setError('');
+      if(handlers.apply(changes,text)){
+        search.value='';
+        render();
+      }else{
+        render();
+      }
+    }
+
+    function switchTab(next){
+      if(next!=='camera'&&next!=='lens')return;
+      tab=next;
+      search.value='';
+      setError('');
+      render();
+      list.scrollTop=0;
+    }
+
+    tabs.addEventListener('click',e=>{
+      const btn=e.target.closest('[data-tab]');
+      if(btn)switchTab(btn.dataset.tab);
+    });
+    summary.addEventListener('click',e=>{
+      const btn=e.target.closest('[data-tab]');
+      if(btn)switchTab(btn.dataset.tab);
+    });
+    search.addEventListener('input',()=>{setError('');render()});
+    search.addEventListener('keydown',e=>{
+      if(e.isComposing||e.keyCode===229)return;
+      if(e.key==='Enter'){
+        e.preventDefault();
+        const first=list.querySelector('.gearChoice');
+        if(first){
+          applyChoice(first.dataset.value,first.dataset.fixedLens||null);
+        }else if(search.value.trim()){
+          applyChoice(search.value.trim(),null);
+        }
+      }else if(e.key==='ArrowDown'){
+        const first=list.querySelector('.gearChoice');
+        if(first){e.preventDefault();first.focus()}
+      }
+    });
+    list.addEventListener('keydown',e=>{
+      const opts=[...list.querySelectorAll('.gearChoice')];
+      const at=opts.indexOf(document.activeElement);
+      if(at<0)return;
+      if(e.key==='ArrowDown'){e.preventDefault();if(opts[at+1])opts[at+1].focus()}
+      else if(e.key==='ArrowUp'){e.preventDefault();if(at>0)opts[at-1].focus();else search.focus()}
+      else if(e.key==='Home'){e.preventDefault();if(opts[0])opts[0].focus()}
+      else if(e.key==='End'){e.preventDefault();if(opts.at(-1))opts.at(-1).focus()}
+    });
+    list.addEventListener('click',e=>{
+      const opt=e.target.closest('.gearChoice');
+      if(!opt)return;
+      applyChoice(opt.dataset.value,opt.dataset.fixedLens||null);
+    });
+    restoreBtn.onclick=()=>applyChoice(null,null);
+
+    function open(nextIds,initialTab='camera'){
+      ids=Array.from(nextIds||[]);
+      tab=initialTab==='lens'?'lens':'camera';
+      search.value='';setError('');
+      render();
+      window.getSelection?.()?.removeAllRanges();
+      if(!host.open)host.showModal();
+      window.getSelection?.()?.removeAllRanges();
+      list.scrollTop=0;
+      (list.querySelector('.gearChoice.active')||list.querySelector('.gearChoice')||doneBtn)?.focus?.({preventScroll:true});
+    }
+    function close(){if(host.open)host.close()}
+    closeBtn.onclick=close;
+    doneBtn.onclick=close;
+    host.addEventListener('cancel',e=>{e.preventDefault();close()});
+    let pressedOutside=false;
+    function outside(e){
+      if(e.target!==host)return false;
+      const r=host.getBoundingClientRect();
+      return e.clientX<r.left||e.clientX>=r.right||e.clientY<r.top||e.clientY>=r.bottom;
+    }
+    host.addEventListener('pointerdown',e=>{pressedOutside=outside(e)});
+    host.addEventListener('pointercancel',()=>{pressedOutside=false});
+    host.addEventListener('click',e=>{
+      if(e.target===host&&pressedOutside&&outside(e))close();
+      pressedOutside=false;
+    });
+    host.addEventListener('close',()=>{
+      ids=[];search.value='';setError('');list.innerHTML='';
+      handlers.onClose?.();
+    });
+    return {open,close,refresh:render,isOpen:()=>host.open};
+  }
+
   return {
-    NONE,clean,cameraKey,lensKey,cameraSpec,lensSpec,
-    renderCameraSvg,renderLensSvg,formatQty,summarize,mountBar,esc
+    NONE,MAX_LENGTH,clean,normalizeInput,cameraKey,lensKey,cameraSpec,lensSpec,
+    CAMERA_PRESETS,LENS_PRESETS,
+    renderCameraSvg,renderLensSvg,formatQty,summarize,mountBar,mountEditDialog,esc
   };
 })();

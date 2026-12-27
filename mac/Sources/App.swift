@@ -143,6 +143,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         engine.pickApp = { [weak self] completion in
             self?.pickApp(completion: completion)
         }
+        engine.requestQuit = {
+            NSApp.terminate(nil)
+        }
 
         buildMenu()
         window.makeKeyAndOrderFront(nil)

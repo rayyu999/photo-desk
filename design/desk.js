@@ -109,11 +109,13 @@ function info(p){
   const lSpec=PhotoGear.lensSpec(p.info?.lens,p.info?.camera);
   const cTotal=gearTotals.cameras.get(cSpec.key)?.count||0;
   const lTotal=gearTotals.lenses.get(lSpec.key)?.count||0;
-  const gearHtml='<h4>相机与镜头</h4><div class="gearCards">'+
+  const cSub=cSpec.category+(cTotal?' · 图库 '+cTotal+' 张':'')+(p.cameraOverride!=null?' · 手动':'');
+  const lSub=lSpec.category+(lTotal?' · 图库 '+lTotal+' 张':'')+(p.lensOverride!=null?' · 手动':'');
+  const gearHtml='<div class="gearHeading"><h4>相机与镜头</h4>'+(inBin()?'':'<button class="gearEditBtn" id="gearEdit" aria-haspopup="dialog" aria-controls="gearDialog">'+icon('edit')+'修改</button>')+'</div><div class="gearCards">'+
     '<button class="gearCard" data-gear="camera" data-key="'+PhotoGear.esc(cSpec.key)+'" aria-pressed="'+String(inGear()&&cameraFilter===cSpec.key)+'"'+(cSpec.unknown||inBin()?' disabled':'')+'>'+
-      PhotoGear.renderCameraSvg(cSpec)+'<span><b>'+PhotoGear.esc(cSpec.fullName)+'</b><small>'+PhotoGear.esc(cSpec.category+(cTotal?' · 图库 '+cTotal+' 张':''))+'</small></span></button>'+
+      PhotoGear.renderCameraSvg(cSpec)+'<span><b>'+PhotoGear.esc(cSpec.fullName)+'</b><small>'+PhotoGear.esc(cSub)+'</small></span></button>'+
     '<button class="gearCard" data-gear="lens" data-key="'+PhotoGear.esc(lSpec.key)+'" aria-pressed="'+String(inGear()&&lensFilter===lSpec.key)+'"'+(lSpec.unknown||inBin()?' disabled':'')+'>'+
-      PhotoGear.renderLensSvg(lSpec)+'<span><b>'+PhotoGear.esc(lSpec.shortName)+'</b><small>'+PhotoGear.esc(lSpec.category+(lTotal?' · 图库 '+lTotal+' 张':''))+'</small></span></button></div>';
+      PhotoGear.renderLensSvg(lSpec)+'<span><b>'+PhotoGear.esc(lSpec.shortName)+'</b><small>'+PhotoGear.esc(lSub)+'</small></span></button></div>';
   return '<h3>照片信息<button id="closeInfo" aria-label="关闭信息" class="iconbtn">'+icon('close')+'</button></h3>'+
     '<img class="preview" src="'+p.src+'" alt="">'+
     '<div class="infoFile"><b>'+p.file+'</b><span>样片</span></div><p class="path">'+pathOf(p)+'</p>'+
@@ -273,6 +275,11 @@ function update(){
     $('tagCurrent').title=tagItems.length>1?'标签 · 已选 '+tagItems.length+' 张 · T':'标签 · T';
     $('tagCurrent').setAttribute('aria-label',$('tagCurrent').title);
   }
+  $('gearCurrent').hidden=inBin()||!tagItems.length;
+  if(!$('gearCurrent').hidden){
+    $('gearCurrent').title=tagItems.length>1?'设备与镜头 · 已选 '+tagItems.length+' 张 · G':'设备与镜头 · G';
+    $('gearCurrent').setAttribute('aria-label',$('gearCurrent').title);
+  }
   if(failed())return;
   const p=current, at=rows.indexOf(p);
   if(shown.small!==p.i){$('small').src=p.src;shown.small=p.i}
@@ -305,7 +312,7 @@ function update(){
     const strip=$('strip'), sel=strip.querySelector('.current');
     if(sel)strip.scrollLeft=sel.offsetLeft+sel.offsetWidth/2-strip.clientWidth/2;
   }
-  const infoKey=p.i+'|'+album+'|'+(cameraFilter||'')+'|'+(lensFilter||'')+'|'+(p.tags||[]).join('\n')+'|'+(tagFilter||'');
+  const infoKey=p.i+'|'+album+'|'+(cameraFilter||'')+'|'+(lensFilter||'')+'|'+(p.info?.camera||'')+'|'+(p.info?.lens||'')+'|'+(p.cameraOverride==null?'~':p.cameraOverride)+'|'+(p.lensOverride==null?'~':p.lensOverride)+'|'+(p.tags||[]).join('\n')+'|'+(tagFilter||'');
   if(!$('infoPanel').hidden&&shown.info!==infoKey){
     shown.info=infoKey;
     $('infoPanel').innerHTML=info(p);
@@ -360,19 +367,36 @@ function change(kind,value){
   else if(many)message(items.length+' 张照片'+(value?'已评 '+value+' 星':'已清空评分'),true);
   else if(auto||current!==before)message(before.file+(value?' 已评 '+value+' 星':' 已清空评分'),true);
 }
+function applyDemoGear(p,gear){
+  if(p.exifCamera===undefined)p.exifCamera=p.info?.camera??null;
+  if(p.exifLens===undefined)p.exifLens=p.info?.lens??null;
+  p.info={...(p.info||{})};
+  if('camera' in gear){
+    p.cameraOverride=gear.camera;
+    p.info.camera=gear.camera==null?p.exifCamera:(gear.camera||null);
+  }
+  if('lens' in gear){
+    p.lensOverride=gear.lens;
+    p.info.lens=gear.lens==null?p.exifLens:(gear.lens||null);
+  }
+}
 function undo(){
   const h=history.pop();
   if(!h){message('没有可撤销的操作');return}
-  for(const {p,value} of h.saved)p[h.kind]=value;
+  for(const {p,value} of h.saved){
+    if(h.kind==='gear')applyDemoGear(p,value);
+    else p[h.kind]=value;
+  }
   current=h.before;album=h.album;filter=h.filter;tagFilter=h.tag??null;mapGroup=h.mapGroup;cameraFilter=h.camera??null;lensFilter=h.lens??null;mode=h.mode;
   selection.clear();selection.replace(h.saved.map(s=>s.p));
   draw();
   if(tagDialog.isOpen())tagDialog.refresh();
+  if(gearDialog.isOpen())gearDialog.refresh();
   message('已撤销 · '+(h.saved.length>1?h.saved.length+' 张照片':current.file));
 }
 function message(value,revert=false){
   clearTimeout(timer);
-  const host=$('tagDialog').open?$('tagDialog'):mode==='big'?document.querySelector('.lightbox'):$('work');
+  const host=$('tagDialog').open?$('tagDialog'):$('gearDialog').open?$('gearDialog'):mode==='big'?document.querySelector('.lightbox'):$('work');
   if($('toast').parentNode!==host)host.append($('toast'));
   $('toast').innerHTML='<span>'+value+'</span>'+(revert?'<button id="undo">撤销</button>':'');
   $('toast').hidden=false;
@@ -421,7 +445,7 @@ function recycle(){
 // 手动恢复或彻底删除后，撤销只处理仍在回收站的同批照片。
 function pruneHistory(){
   history=history.filter(h=>{
-    if(h.kind==='stars'||h.kind==='tags')return h.saved.every(({p})=>list.includes(p));
+    if(h.kind==='stars'||h.kind==='tags'||h.kind==='gear')return h.saved.every(({p})=>list.includes(p));
     h.saved=h.saved.filter(({p})=>list.includes(p)&&p.trashed);
     if(!h.saved.length)return false;
     if(!h.saved.some(({p})=>p===h.before))h.before=h.saved[0].p;
@@ -525,6 +549,7 @@ $('infoPanel').onclick=e=>{
   if(e.target.closest('#closeInfo')){$('infoButton').click();return}
   if(e.target.closest('#showLocation')){openMap(current);return}
   if(e.target.closest('#tagAdd')){if(current)openTagDialog([current.i]);return}
+  if(e.target.closest('#gearEdit')){if(current)openGearDialog([current.i]);return}
   const tagName=e.target.closest('.tagName[data-tag]');
   if(tagName&&!tagName.disabled){setTagFilter(tagFilter===PhotoTags.key(tagName.dataset.tag)?null:PhotoTags.key(tagName.dataset.tag),true);return}
   const tagRemove=e.target.closest('.tagRemove[data-tag]');
@@ -581,6 +606,44 @@ const tagDialog=PhotoTags.mountDialog($('tagDialog'),{
   }
 });
 $('tagCurrent').onclick=()=>openTagDialog();
+function applyGearChanges(changes,text){
+  if(failed()||inBin())return false;
+  const byId=new Map(changes.map(c=>[c.id,c]));
+  const changed=changes.map(c=>list.find(p=>p.i===c.id)).filter(p=>{
+    if(!p||p.trashed)return false;
+    const c=byId.get(p.i);
+    return ('camera' in c && (p.cameraOverride??null)!==c.camera)||('lens' in c && (p.lensOverride??null)!==c.lens);
+  });
+  if(!changed.length)return true;
+  const before=current;
+  history.push({before,kind:'gear',saved:changed.map(p=>{
+    const c=byId.get(p.i), prev={};
+    if('camera' in c)prev.camera=p.cameraOverride??null;
+    if('lens' in c)prev.lens=p.lensOverride??null;
+    return {p,value:prev};
+  }),album,filter,tag:tagFilter,mapGroup:album==='map'?mapGroup:null,camera:cameraFilter,lens:lensFilter,mode});
+  for(const p of changed)applyDemoGear(p,byId.get(p.i));
+  if(mode==='big')hinted=true;
+  draw();message(text,true);
+  return true;
+}
+function openGearDialog(ids,initialTab='camera'){
+  if(inBin())return;
+  const targets=(ids||selection.items(rows,current).map(p=>p.i)).map(i=>list.find(p=>p.i===i)).filter(p=>p&&!p.trashed);
+  if(!targets.length)return;
+  gearDialog.open(targets.map(p=>p.i),initialTab);
+}
+const gearDialog=PhotoGear.mountEditDialog($('gearDialog'),{
+  idOf:p=>p.i,
+  resolve:ids=>ids.map(i=>list.find(p=>p.i===i)).filter(Boolean),
+  library:()=>list.filter(p=>!p.trashed),
+  apply:applyGearChanges,
+  onClose:()=>{
+    const toast=$('toast');
+    if(toast.parentNode===$('gearDialog'))(mode==='big'?document.querySelector('.lightbox'):$('work')).append(toast);
+  }
+});
+$('gearCurrent').onclick=()=>openGearDialog();
 $('empty').onclick=e=>{
   if(e.target.id==='back')go('all');
   else if(e.target.id==='clearFilter')filterByRating('-1');
@@ -622,7 +685,7 @@ const syncEditorShortcut=setupEditors({
 });
 window.addEventListener('keydown',e=>{
   if(!$('framePage').hidden)return;
-  if($('modal').open||$('editorDialog')?.open||$('tagDialog').open||e.target.closest(':is(option,select:open)')){
+  if($('modal').open||$('editorDialog')?.open||$('tagDialog').open||$('gearDialog').open||e.target.closest(':is(option,select:open)')){
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'&&!e.shiftKey&&!e.target.closest('input,textarea,[contenteditable]'))e.preventDefault();
     return;
   }
@@ -657,6 +720,7 @@ window.addEventListener('keydown',e=>{
   else if(e.key.toLowerCase()==='i')$('infoButton').click();
   else if(!inBin()&&e.key.toLowerCase()==='e')$('editorCurrent')?.click();
   else if(!inBin()&&e.key.toLowerCase()==='t'){e.preventDefault();openTagDialog()}
+  else if(!inBin()&&e.key.toLowerCase()==='g'){e.preventDefault();openGearDialog()}
   else if(!inBin()&&e.key==='Delete'&&!e.shiftKey){e.preventDefault();recycle()}
   else if(!inBin()&&/^[0-5]$/.test(e.key))change('stars',Number(e.key));
 });

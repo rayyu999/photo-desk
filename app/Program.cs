@@ -201,7 +201,8 @@ internal sealed class DeskWindow : Window
                     @"^https://tile\.openstreetmap\.org/[0-9]{1,2}/[0-9]{1,6}/[0-9]{1,6}\.png$")) return;
             assets.Handle(env, e, lifetime.Token);
         };
-        session = new Session(catalog, Dispatcher, picker, core.PostWebMessageAsJson, lifetime.Token, assets, framePickers, updates, editorHooks);
+        session = new Session(catalog, Dispatcher, picker, core.PostWebMessageAsJson, lifetime.Token, assets, framePickers, updates, editorHooks,
+            requestClose: () => Dispatcher.BeginInvoke(Close));
         core.WebMessageReceived += async (_, e) =>
         {
             if (e.Source == Assets.Origin) await session.Receive(e.WebMessageAsJson);

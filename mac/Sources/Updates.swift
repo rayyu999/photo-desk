@@ -21,7 +21,7 @@ final class Updates {
     static let maxRedirects = 5
 
     static var current: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.14.1"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.15.0"
     }
 
     private let urlPolicy: (URL?) -> Bool
@@ -659,6 +659,46 @@ final class Updates {
         return activeCancelled
     }
 
+    static func canInstallInPlace(bundleURL: URL) -> Bool {
+        let path = bundleURL.standardizedFileURL.path
+        guard bundleURL.pathExtension.lowercased() == "app" else { return false }
+        if path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/") { return false }
+        let fm = FileManager.default
+        let parent = bundleURL.deletingLastPathComponent().path
+        return fm.isWritableFile(atPath: path) && fm.isWritableFile(atPath: parent)
+    }
+
+    static func findMountPoint(inPlistData data: Data) -> String? {
+        guard let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+              let entities = plist["system-entities"] as? [[String: Any]] else {
+            return nil
+        }
+        for entity in entities {
+            if let mp = entity["mount-point"] as? String, !mp.isEmpty {
+                return mp
+            }
+        }
+        return nil
+    }
+
+    private static func runProcess(_ executable: String, _ args: [String]) -> (status: Int32, stdout: Data) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: executable)
+        task.arguments = args
+        let out = Pipe()
+        task.standardOutput = out
+        task.standardError = FileHandle.nullDevice
+        task.standardInput = FileHandle.nullDevice
+        do {
+            try task.run()
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            return (task.terminationStatus, data)
+        } catch {
+            return (-1, Data())
+        }
+    }
+
     func installDownloaded() -> Bool {
         guard let url = downloadedFile, FileManager.default.fileExists(atPath: url.path) else {
             return false
@@ -669,6 +709,120 @@ final class Updates {
         }
         NSWorkspace.shared.activateFileViewerSelecting([url])
         return true
+    }
+
+    func installDownloadedInPlace(
+        bundleURL: URL = Bundle.main.bundleURL,
+        completion: @escaping (_ willRelaunch: Bool, _ openedFallback: Bool, _ message: String?, _ error: String?) -> Void
+    ) {
+        guard let url = downloadedFile, FileManager.default.fileExists(atPath: url.path) else {
+            DispatchQueue.main.async { completion(false, false, nil, "安装包不可用，请重新下载。") }
+            return
+        }
+        if let revealHandler {
+            let ok = revealHandler(url)
+            DispatchQueue.main.async {
+                completion(false, ok, ok ? "安装包已打开。" : nil, ok ? nil : "安装包不可用，请重新下载。")
+            }
+            return
+        }
+        let isDmg = url.pathExtension.lowercased() == "dmg"
+        guard isDmg && Updates.canInstallInPlace(bundleURL: bundleURL) else {
+            DispatchQueue.main.async {
+                let opened = isDmg ? NSWorkspace.shared.open(url) : false
+                if !opened { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                let msg = isDmg
+                    ? "新版本安装镜像已打开，请将 Photo Desk 拖入「应用程序」完成更新。"
+                    : "新版本已在访达中显示。"
+                completion(false, true, msg, nil)
+            }
+            return
+        }
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let attach = Updates.runProcess("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-plist", url.path])
+            guard attach.status == 0, let mountPoint = Updates.findMountPoint(inPlistData: attach.stdout) else {
+                self.fallbackOpen(url: url, isDmg: true, reason: "无法自动挂载安装镜像，已为你打开安装包，请手动拖入「应用程序」。", completion: completion)
+                return
+            }
+            defer {
+                _ = Updates.runProcess("/usr/bin/hdiutil", ["detach", mountPoint, "-force"])
+            }
+            let sourceApp = URL(fileURLWithPath: mountPoint).appendingPathComponent("PhotoDesk.app")
+            let infoPath = sourceApp.appendingPathComponent("Contents/Info.plist").path
+            let execPath = sourceApp.appendingPathComponent("Contents/MacOS/PhotoDesk").path
+            let fm = FileManager.default
+            guard fm.fileExists(atPath: execPath),
+                  let info = NSDictionary(contentsOfFile: infoPath) as? [String: Any],
+                  (info["CFBundleIdentifier"] as? String) == "io.github.rayyu999.photodesk" else {
+                self.fallbackOpen(url: url, isDmg: true, reason: "安装包内容校验未通过，已打开安装镜像供手动核对。", completion: completion)
+                return
+            }
+
+            let targetPath = bundleURL.standardizedFileURL.path
+            let parentDir = bundleURL.deletingLastPathComponent()
+            let token = uuidHex().prefix(8)
+            let stagedPath = parentDir.appendingPathComponent(".PhotoDesk-update-\(token).app").path
+            let backupPath = parentDir.appendingPathComponent(".PhotoDesk-prev-\(token).app").path
+            try? fm.removeItem(atPath: stagedPath)
+            let copyRes = Updates.runProcess("/usr/bin/ditto", [sourceApp.path, stagedPath])
+            guard copyRes.status == 0 else {
+                try? fm.removeItem(atPath: stagedPath)
+                self.fallbackOpen(url: url, isDmg: true, reason: "无法写入当前应用目录，已为你打开安装镜像，请手动拖入「应用程序」。", completion: completion)
+                return
+            }
+            _ = Updates.runProcess("/usr/bin/xattr", ["-dr", "com.apple.quarantine", stagedPath])
+
+            let script = """
+            pid="$1"; target="$2"; staged="$3"; backup="$4"
+            i=0
+            while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 150 ]; do
+              /bin/sleep 0.1
+              i=$((i + 1))
+            done
+            /bin/rm -rf "$backup"
+            if /bin/mv "$target" "$backup"; then
+              if /bin/mv "$staged" "$target"; then
+                /bin/rm -rf "$backup"
+                /usr/bin/open -n "$target" >/dev/null 2>&1 || /usr/bin/open "$target" >/dev/null 2>&1
+                exit 0
+              else
+                /bin/mv "$backup" "$target" 2>/dev/null || true
+              fi
+            fi
+            /bin/rm -rf "$staged"
+            """
+            let helper = Process()
+            helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+            helper.arguments = ["-c", script, "photodesk-updater",
+                                String(ProcessInfo.processInfo.processIdentifier),
+                                targetPath, stagedPath, backupPath]
+            helper.standardInput = FileHandle.nullDevice
+            helper.standardOutput = FileHandle.nullDevice
+            helper.standardError = FileHandle.nullDevice
+            do {
+                try helper.run()
+                DispatchQueue.main.async {
+                    completion(true, false, "新版本已就绪，正在自动更新并重启…", nil)
+                }
+            } catch {
+                try? fm.removeItem(atPath: stagedPath)
+                self.fallbackOpen(url: url, isDmg: true, reason: "无法启动更新替换流程，已为你打开安装镜像。", completion: completion)
+            }
+        }
+    }
+
+    private func fallbackOpen(
+        url: URL,
+        isDmg: Bool,
+        reason: String,
+        completion: @escaping (_ willRelaunch: Bool, _ openedFallback: Bool, _ message: String?, _ error: String?) -> Void
+    ) {
+        DispatchQueue.main.async {
+            let opened = isDmg ? NSWorkspace.shared.open(url) : false
+            if !opened { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            completion(false, true, reason, nil)
+        }
     }
 
     func openRelease() -> Bool {

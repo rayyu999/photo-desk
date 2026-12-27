@@ -39,6 +39,7 @@ final class Engine {
     var pickFolder: ((String?, @escaping (String?) -> Void) -> Void)?
     var pickFiles: ((@escaping ([String]) -> Void) -> Void)?
     var pickApp: ((@escaping (String?) -> Void) -> Void)?
+    var requestQuit: (() -> Void)?
 
     private(set) var closed = false
     private var scanJob: ScanJob?
@@ -91,9 +92,7 @@ final class Engine {
         if action == "downloadUpdate" { startUpdateDownload(); return }
         if action == "cancelDownload" { updates.cancelDownload(); return }
         if action == "installUpdate" {
-            if !updates.installDownloaded() {
-                post("releaseError", "安装包不可用，请重新下载。")
-            }
+            triggerInstallDownloaded()
             return
         }
         if action == "openRelease" {
@@ -215,12 +214,19 @@ final class Engine {
     func show(_ p: Photo) -> [String: Any] {
         let status = p.trashed ? binStatusNow(p) : nil
         let offline = p.trashed ? status != "ok" : p.offline
+        var info = infoDict(p.info)
+        if let cam = p.cameraOverride { info["camera"] = cam.isEmpty ? NSNull() : cam }
+        if let lens = p.lensOverride { info["lens"] = lens.isEmpty ? NSNull() : lens }
         return [
             "id": p.id,
             "path": p.path,
             "version": p.version,
             "stars": p.stars,
             "tags": p.tags,
+            "exifCamera": p.info.camera ?? NSNull(),
+            "exifLens": p.info.lens ?? NSNull(),
+            "cameraOverride": p.cameraOverride ?? NSNull(),
+            "lensOverride": p.lensOverride ?? NSNull(),
             "trashed": p.trashed,
             "trashRoot": p.trashRoot ?? NSNull(),
             "trashPath": p.trashPath ?? NSNull(),
@@ -228,7 +234,7 @@ final class Engine {
             "trashAt": p.trashAt ?? NSNull(),
             "binStatus": status ?? NSNull(),
             "offline": offline,
-            "info": infoDict(p.info),
+            "info": info,
             "bytes": p.stamp.bytes,
             "file": fileName(p.path),
             "directory": dirName(p.path)
@@ -397,7 +403,7 @@ final class Engine {
         return 0
     }
 
-    private func parseEditFields(_ dict: [String: Any]) throws -> (stars: Int?, tags: [String]?) {
+    private func parseEditFields(_ dict: [String: Any]) throws -> (stars: Int?, tags: [String]?, hasCamera: Bool, camera: String?, hasLens: Bool, lens: String?) {
         var stars: Int?
         if dict["stars"] != nil && !(dict["stars"] is NSNull) {
             guard let n = intValue(dict["stars"]) else { throw fail("无效的评分") }
@@ -408,7 +414,25 @@ final class Engine {
             guard let arr = dict["tags"] as? [Any], arr.allSatisfy({ $0 is String }) else { throw fail("无效的标签") }
             tags = arr.compactMap { $0 as? String }
         }
-        return (stars, tags)
+        var hasCamera = false
+        var camera: String? = nil
+        if let rawCam = dict["camera"] {
+            hasCamera = true
+            if !(rawCam is NSNull) {
+                guard let text = rawCam as? String else { throw fail("无效的设备名称") }
+                camera = text
+            }
+        }
+        var hasLens = false
+        var lens: String? = nil
+        if let rawLens = dict["lens"] {
+            hasLens = true
+            if !(rawLens is NSNull) {
+                guard let text = rawLens as? String else { throw fail("无效的镜头名称") }
+                lens = text
+            }
+        }
+        return (stars, tags, hasCamera, camera, hasLens, lens)
     }
 
     private func handleEdit(_ message: [String: Any]) {
@@ -429,7 +453,9 @@ final class Engine {
                     guard let dict = raw as? [String: Any], let id = dict["id"] as? String,
                           let version = dict["version"] as? String else { throw fail("无效的批量操作") }
                     let fields = try parseEditFields(dict)
-                    edits.append(PhotoEdit(id: id, version: version, stars: fields.stars, tags: fields.tags))
+                    edits.append(PhotoEdit(id: id, version: version, stars: fields.stars, tags: fields.tags,
+                                           hasCamera: fields.hasCamera, camera: fields.camera,
+                                           hasLens: fields.hasLens, lens: fields.lens))
                 }
                 var changes: [Photo] = []
                 for e in edits {
@@ -437,7 +463,9 @@ final class Engine {
                     let hasTags = e.tags != nil
                     let photo = try catalog.prepareEdit(ticket: Ticket(id: e.id, version: e.version),
                                                         stars: e.stars, tags: e.tags,
-                                                        hasStars: hasStars, hasTags: hasTags)
+                                                        hasStars: hasStars, hasTags: hasTags,
+                                                        hasCamera: e.hasCamera, camera: e.camera,
+                                                        hasLens: e.hasLens, lens: e.lens)
                     changes.append(photo)
                 }
                 try catalog.commitEdits(changes)
@@ -458,7 +486,9 @@ final class Engine {
                 let hasTags = message["tags"] != nil && !(message["tags"] is NSNull)
                 let changed = try catalog.prepareEdit(ticket: Ticket(id: id, version: version),
                                                       stars: fields.stars, tags: fields.tags,
-                                                      hasStars: hasStars, hasTags: hasTags)
+                                                      hasStars: hasStars, hasTags: hasTags,
+                                                      hasCamera: fields.hasCamera, camera: fields.camera,
+                                                      hasLens: fields.hasLens, lens: fields.lens)
                 try catalog.commitEdits([changed])
                 post("editResult", ["editId": editId])
             } catch {
@@ -1288,7 +1318,49 @@ final class Engine {
                 self.downloadingUpdate = false
                 guard !self.closed else { return }
                 self.post("updateDownload", result)
+                if (result["state"] as? String) == "ready" {
+                    self.triggerInstallDownloaded()
+                }
             }
         )
+    }
+
+    private func triggerInstallDownloaded() {
+        if recycling {
+            post("updateDownload", [
+                "state": "ready",
+                "message": "新版本已下载并校验完成，请等待回收站操作结束后点击立即安装。",
+                "actionLabel": "立即安装"
+            ])
+            return
+        }
+        if let file = updates.downloadedFile,
+           file.pathExtension.lowercased() == "dmg",
+           Updates.canInstallInPlace(bundleURL: Bundle.main.bundleURL) {
+            post("updateDownload", [
+                "state": "installing",
+                "message": "正在安装新版本，完成后将自动重启 Photo Desk…"
+            ])
+        }
+        updates.installDownloadedInPlace { [weak self] willRelaunch, openedFallback, msg, err in
+            guard let self, !self.closed else { return }
+            if willRelaunch {
+                self.post("updateDownload", [
+                    "state": "installing",
+                    "message": msg ?? "新版本已就绪，正在自动更新并重启…"
+                ])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    self?.requestQuit?()
+                }
+            } else if openedFallback {
+                self.post("updateDownload", [
+                    "state": "ready",
+                    "message": msg ?? "安装镜像已打开，请将 Photo Desk 拖入「应用程序」完成更新。",
+                    "actionLabel": "再次打开安装包"
+                ])
+            } else {
+                self.post("releaseError", err ?? "安装包不可用，请重新下载。")
+            }
+        }
     }
 }

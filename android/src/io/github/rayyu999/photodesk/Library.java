@@ -186,6 +186,27 @@ final class Library {
         if (out.length() > 30) throw new IOException("每张照片最多 30 个标签");
         return out;
     }
+    static String cleanGearValue(Object raw) throws IOException {
+        if (raw == null || raw == JSONObject.NULL) return null;
+        if (!(raw instanceof String)) throw new IOException("设备或镜头名称格式无效");
+        String text = ((String) raw).replaceAll("[\\s\\p{Z}]+", " ").trim();
+        if (text.length() > 80) throw new IOException("设备或镜头名称不能超过 80 个字");
+        if (text.matches(".*\\p{Cc}.*")) throw new IOException("设备或镜头名称包含无效字符");
+        return text;
+    }
+    static String gearOverrideOf(JSONObject p, String key) {
+        if (p == null || !p.has(key) || p.isNull(key)) return null;
+        return p.optString(key, null);
+    }
+    static void copyGearOverrides(JSONObject src, JSONObject dst) throws JSONException {
+        if (src == null) return;
+        String cam = gearOverrideOf(src, "cameraOverride");
+        if (cam != null) dst.put("cameraOverride", cam);
+        else dst.remove("cameraOverride");
+        String lens = gearOverrideOf(src, "lensOverride");
+        if (lens != null) dst.put("lensOverride", lens);
+        else dst.remove("lensOverride");
+    }
     static JSONObject show(JSONObject p) throws Exception {
         JSONObject row = new JSONObject();
         for (String key : new String[]{"id","version","file","path","directory","bytes","info","stars","offline",
@@ -193,6 +214,21 @@ final class Library {
         if (p.optBoolean("mediaOnly")) row.put("mediaOnly",true);
         row.put("offline",p.optBoolean("offline") || p.has("pending")).put("trashed",p.optBoolean("trashed"));
         row.put("tags", tagsOf(p));
+        JSONObject rawInfo = p.optJSONObject("info");
+        Object exifCamera = rawInfo != null && !rawInfo.isNull("camera") ? rawInfo.opt("camera") : JSONObject.NULL;
+        Object exifLens = rawInfo != null && !rawInfo.isNull("lens") ? rawInfo.opt("lens") : JSONObject.NULL;
+        String camOv = gearOverrideOf(p, "cameraOverride");
+        String lensOv = gearOverrideOf(p, "lensOverride");
+        if (rawInfo != null && (camOv != null || lensOv != null)) {
+            JSONObject info = copy(rawInfo);
+            if (camOv != null) info.put("camera", camOv.isEmpty() ? JSONObject.NULL : camOv);
+            if (lensOv != null) info.put("lens", lensOv.isEmpty() ? JSONObject.NULL : lensOv);
+            row.put("info", info);
+        }
+        row.put("exifCamera", exifCamera);
+        row.put("exifLens", exifLens);
+        row.put("cameraOverride", camOv == null ? JSONObject.NULL : camOv);
+        row.put("lensOverride", lensOv == null ? JSONObject.NULL : lensOv);
         return row;
     }
     private JSONArray roots() {
@@ -220,7 +256,7 @@ final class Library {
         // directory ticket and permissions, overlay MediaStore GPS only for display.
         if (media!=null && !p.optBoolean("mediaOnly") && SystemAlbum.sameFile(media,p) &&
                 p.getJSONObject("info").isNull("location") && !media.getJSONObject("info").isNull("location"))
-            row.put("info",copy(p.getJSONObject("info")).put("location",media.getJSONObject("info").get("location")));
+            row.put("info",copy(row.getJSONObject("info")).put("location",media.getJSONObject("info").get("location")));
         return row;
     }
     void publish() throws Exception {
@@ -372,7 +408,8 @@ final class Library {
                 JSONObject input = items.getJSONObject(i);
                 JSONObject p = ticket(input,false);
                 boolean hasStars = input.has("stars"), hasTags = input.has("tags");
-                if (!hasStars && !hasTags) throw new IOException("没有要保存的更改");
+                boolean hasCamera = input.has("camera"), hasLens = input.has("lens");
+                if (!hasStars && !hasTags && !hasCamera && !hasLens) throw new IOException("没有要保存的更改");
                 JSONObject next = copy(p);
                 if (hasStars) {
                     Object raw = input.opt("stars");
@@ -385,6 +422,16 @@ final class Library {
                     Object raw = input.opt("tags");
                     if (!(raw instanceof JSONArray)) throw new IOException("标签格式无效");
                     next.put("tags",cleanTags((JSONArray) raw));
+                }
+                if (hasCamera) {
+                    String cam = cleanGearValue(input.opt("camera"));
+                    if (cam == null) next.remove("cameraOverride");
+                    else next.put("cameraOverride", cam);
+                }
+                if (hasLens) {
+                    String lens = cleanGearValue(input.opt("lens"));
+                    if (lens == null) next.remove("lensOverride");
+                    else next.put("lensOverride", lens);
                 }
                 verifySource(p);
                 changes.add(next);
@@ -642,6 +689,7 @@ final class Library {
                     "stars", same ? before.optInt("stars") : 0,
                     "tags", same ? tagsOf(before) : new JSONArray()
                 );
+                if (same) copyGearOverrides(before, p);
                 seen.add(id);
                 s.batch.add(p);
                 if (s.batch.size() >= 24 || (s.count == 0 && s.batch.size() >= 8)) flush(s);
@@ -688,9 +736,12 @@ final class Library {
                     "path",full,"directory",path,"file",f.name,"bytes",f.size,"modified",f.date,"identity",hash,"info",info,
                     "version",same ? before.getString("version") : token(),"stars",same ? before.optInt("stars") : 0,
                     "tags",same ? tagsOf(before) : new JSONArray());
+                if (same) copyGearOverrides(before, p);
                 // MediaStore timestamps are in seconds, document timestamps are in ms.
-                if (before != null && before.optBoolean("mediaOnly") && SystemAlbum.sameFile(before,p))
+                if (before != null && before.optBoolean("mediaOnly") && SystemAlbum.sameFile(before,p)) {
                     p.put("stars",before.optInt("stars")).put("version",before.getString("version")).put("tags",tagsOf(before));
+                    copyGearOverrides(before, p);
+                }
                 seen.add(id);
                 s.batch.add(p);
                 if (s.batch.size() >= 48 || s.count == 0 && s.batch.size() >= 8) flush(s);

@@ -719,3 +719,46 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
 .tagPart{flex:none;padding:1px 5px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--sub);font-size:11.5px;line-height:1.35}
 .tagOpt .tick{flex:none;width:15px;height:15px;color:var(--pressed);stroke-width:2}
 #tagDialog #toast{position:fixed;bottom:24px;z-index:10}
+/* 设备与镜头编辑弹窗 */
+#gearCurrent{width:36px;height:36px}
+#gearCurrent svg{width:21px;height:21px}
+#gearCurrent[aria-disabled=true]{opacity:.38;cursor:default}
+.gearHeading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:16px}
+.gearHeading h4{margin:0}
+.gearEditBtn{min-height:26px;padding:0 9px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface);font-size:12px;color:var(--sub);display:inline-flex;align-items:center;gap:4px}
+.gearEditBtn:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.gearEditBtn:disabled{opacity:.45;cursor:default}
+.gearEditBtn svg{width:13px;height:13px}
+#gearDialog{width:min(500px,calc(100vw - 32px))}
+#gearDialog h3{gap:10px;margin-bottom:12px}
+#gearDialog #gearClose{width:32px;height:32px;color:var(--faint);flex:none;margin-right:-6px}
+.gearSummary{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.gearSumCard{display:grid;grid-template-columns:46px minmax(0,1fr);gap:8px;align-items:center;padding:6px 10px 6px 6px;border:1px solid var(--line);border-radius:10px;background:var(--bg);text-align:left}
+.gearSumCard.active{background:var(--surface);border-color:var(--text)}
+.gearSumCard .gearImg{width:44px;height:34px;border-radius:6px;background:var(--surface);padding:2px;justify-self:center}
+.gearSumCard small{display:block;font-size:11px;color:var(--faint);line-height:1.3}
+.gearSumCard b{display:block;font-size:13px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.35}
+.gearTabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border-radius:10px;background:var(--hover);margin-bottom:10px}
+.gearTabs button{height:32px;border-radius:8px;font-size:13px;color:var(--sub);font-weight:500}
+.gearTabs button.active{background:var(--surface);color:var(--text);font-weight:600;box-shadow:0 1px 2px #00000012}
+#gearSearch{display:block;width:100%;height:38px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:13.5px;cursor:text;user-select:text;-webkit-user-select:text}
+#gearSearch:focus-visible{outline:1px solid var(--faint);outline-offset:-1px;border-color:var(--muted-icon)}
+#gearSearch[aria-invalid=true]{border-color:var(--text);box-shadow:0 0 0 1px var(--text)}
+#gearHint{min-height:16px;margin:5px 2px 0!important;font-size:12px!important;line-height:1.4;color:var(--faint)}
+#gearHint.error{color:var(--text);font-weight:600}
+.gearChoices{display:flex;flex-direction:column;gap:2px;margin-top:6px;max-height:min(320px,44vh);overflow:auto;overscroll-behavior:contain;min-height:0}
+.gearGroupTitle{font-size:11.5px;font-weight:600;color:var(--faint);padding:8px 6px 4px;letter-spacing:.02em}
+.gearGroupTitle:first-child{padding-top:2px}
+.gearChoice{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:5px 10px 5px 6px;border-radius:10px;text-align:left;color:var(--text);flex:none}
+.gearChoice:hover{background:var(--hover)}
+.gearChoice.active{background:var(--active-bg)}
+.gearChoice .optArt{width:46px;height:36px;border-radius:7px;background:#f4f4f4;display:grid;place-items:center;flex:none}
+.gearChoice.active .optArt{background:#fff}
+.gearChoice .gearImg{width:42px;height:32px}
+.gearChoice .optMeta{flex:1;min-width:0}
+.gearChoice .optMeta b{display:block;font-size:13.5px;font-weight:600;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gearChoice .optMeta small{display:block;font-size:11.5px;color:var(--faint);line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gearChoice .optQty{flex:none;font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+.gearChoice .tick{flex:none;width:15px;height:15px;color:var(--pressed);stroke-width:2}
+#gearDialog #toast{position:fixed;bottom:24px;z-index:10}
+@media(max-width:460px){.gearSummary{grid-template-columns:1fr}}

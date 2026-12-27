@@ -5,7 +5,8 @@ using Microsoft.Data.Sqlite;
 namespace PhotoDesk;
 
 internal sealed record Ticket(string Id, string Version);
-internal sealed record PhotoEdit(string Id, string Version, int? Stars = null, string[]? Tags = null);
+internal sealed record PhotoEdit(string Id, string Version, int? Stars = null, string[]? Tags = null,
+                                 bool HasCamera = false, string? Camera = null, bool HasLens = false, string? Lens = null);
 internal sealed record FrameFolders(string? Pinned=null, string? Last=null, bool PreferLast=false)
 {
     public string? Current => PreferLast ? Last : Pinned ?? Last;
@@ -185,7 +186,9 @@ internal sealed partial class Catalog : IDisposable
             var unchanged = item.Stamp.Matches(old?.Stamp, item.Legacy);
             changes.Add(new Photo(old?.Id ?? Guid.NewGuid().ToString("N"), item.Path, item.Stamp, item.Info,
                 unchanged ? old!.Version : Guid.NewGuid().ToString("N"), same ? old!.Stars : 0,
-                Tags: same ? old!.Tags : ""));
+                Tags: same ? old!.Tags : "",
+                CameraOverride: same ? old!.CameraOverride : null,
+                LensOverride: same ? old!.LensOverride : null));
         }
         Save(changes);
         return changes;
@@ -227,17 +230,19 @@ internal sealed partial class Catalog : IDisposable
 
     public bool Offline(Photo p) => p.Trashed ? BinStatus(p) != "ok" : p.Offline;
 
-    Photo WithEdit(Ticket ticket, int? stars, string[]? tags)
+    Photo WithEdit(Ticket ticket, int? stars, string[]? tags, bool hasCamera = false, string? camera = null, bool hasLens = false, string? lens = null)
     {
         var photo = Require(ticket);
         if (reserved.Contains(photo.Path)) throw new InvalidOperationException("上次操作尚未核实，请刷新图库");
-        if (stars is null && tags is null) throw new InvalidOperationException("没有要保存的更改");
+        if (stars is null && tags is null && !hasCamera && !hasLens) throw new InvalidOperationException("没有要保存的更改");
         if (stars is < 0 or > 5) throw new InvalidOperationException("无效的评分");
         if (photo.Offline) throw new IOException("文件离线，请刷新图库");
         return photo with
         {
             Stars = stars ?? photo.Stars,
-            Tags = tags is null ? photo.Tags : PhotoTags.Normalize(tags)
+            Tags = tags is null ? photo.Tags : PhotoTags.Normalize(tags),
+            CameraOverride = hasCamera ? PhotoGearText.Normalize(camera) : photo.CameraOverride,
+            LensOverride = hasLens ? PhotoGearText.Normalize(lens) : photo.LensOverride
         };
     }
 
@@ -247,9 +252,9 @@ internal sealed partial class Catalog : IDisposable
         catch (Exception ex) { throw new IOException(LocalFile.Reason(photo.Path, ex), ex); }
     }
 
-    public Photo Edit(Ticket ticket, int? stars = null, string[]? tags = null)
+    public Photo Edit(Ticket ticket, int? stars = null, string[]? tags = null, bool hasCamera = false, string? camera = null, bool hasLens = false, string? lens = null)
     {
-        var changed = WithEdit(ticket, stars, tags);
+        var changed = WithEdit(ticket, stars, tags, hasCamera, camera, hasLens, lens);
         VerifyEdit(changed);
         Save([changed]);
         return changed;
@@ -257,13 +262,16 @@ internal sealed partial class Catalog : IDisposable
 
     public Task EditAsync(Ticket ticket, int? stars, CancellationToken cancel) => EditAsync(ticket, stars, null, cancel);
 
-    public async Task EditAsync(Ticket ticket, int? stars, string[]? tags, CancellationToken cancel)
+    public Task EditAsync(Ticket ticket, int? stars, string[]? tags, CancellationToken cancel) =>
+        EditAsync(ticket, stars, tags, false, null, false, null, cancel);
+
+    public async Task EditAsync(Ticket ticket, int? stars, string[]? tags, bool hasCamera, string? camera, bool hasLens, string? lens, CancellationToken cancel)
     {
-        var changed = WithEdit(ticket, stars, tags);
+        var changed = WithEdit(ticket, stars, tags, hasCamera, camera, hasLens, lens);
         await Task.Run(() => VerifyEdit(changed), cancel);
         cancel.ThrowIfCancellationRequested();
         // A scan may have merged a new version while the file was being verified.
-        Save([WithEdit(ticket, stars, tags)]);
+        Save([WithEdit(ticket, stars, tags, hasCamera, camera, hasLens, lens)]);
     }
 
     public async Task EditBatchAsync(PhotoEdit[] edits, CancellationToken cancel)
@@ -271,7 +279,7 @@ internal sealed partial class Catalog : IDisposable
         if (edits.Length == 0 || edits.Select(e => e.Id).Distinct().Count() != edits.Length)
             throw new InvalidOperationException("无效的批量操作");
 
-        Photo Check(PhotoEdit e) => WithEdit(new Ticket(e.Id, e.Version), e.Stars, e.Tags);
+        Photo Check(PhotoEdit e) => WithEdit(new Ticket(e.Id, e.Version), e.Stars, e.Tags, e.HasCamera, e.Camera, e.HasLens, e.Lens);
         var changes = edits.Select(Check).ToArray();
         // Only file verification runs off the dispatcher. Recheck every ticket
         // before committing the ratings together on the catalog owner thread.
