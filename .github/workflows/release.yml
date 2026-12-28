@@ -1,0 +1,238 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag name to publish (leave empty for dry-run build of current ref)'
+        required: false
+        default: ''
+      publish:
+        description: 'Create GitHub Release after building (false = dry-run artifacts only)'
+        type: boolean
+        required: false
+        default: false
+      run_tests:
+        description: 'Run platform test suites before packaging'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Verify Versions & Assets
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      should_publish: ${{ steps.meta.outputs.should_publish }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - id: meta
+        name: Check version consistency across platforms
+        run: |
+          WIN_VER="$(sed -n 's/.*<Version>\([^<]*\)<\/Version>.*/\1/p' app/PhotoDesk.csproj | head -n 1)"
+          MAC_VER="$(awk '/CFBundleShortVersionString/{getline; gsub(/.*<string>|<\/string>.*/, ""); print; exit}' mac/Info.plist)"
+          AND_VER="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' android/AndroidManifest.xml | head -n 1)"
+          echo "Detected versions: Windows=${WIN_VER} macOS=${MAC_VER} Android=${AND_VER}"
+          if [[ -z "$WIN_VER" || "$WIN_VER" != "$MAC_VER" || "$WIN_VER" != "$AND_VER" ]]; then
+            echo "::error::Version mismatch across platforms!"
+            exit 1
+          fi
+
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            SHOULD_PUBLISH="true"
+            EXPECTED_TAG="v${WIN_VER}"
+            if [[ "$TAG" != "$EXPECTED_TAG" ]]; then
+              echo "::error::Tag ${TAG} does not match project version ${EXPECTED_TAG}!"
+              exit 1
+            fi
+          else
+            TAG="${{ inputs.tag }}"
+            SHOULD_PUBLISH="${{ inputs.publish }}"
+            if [[ "$SHOULD_PUBLISH" == "true" && -z "$TAG" ]]; then
+              TAG="v${WIN_VER}"
+            fi
+          fi
+
+          IS_PRE="false"
+          if [[ "$TAG" == *-* ]]; then
+            IS_PRE="true"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${WIN_VER}" >> "$GITHUB_OUTPUT"
+          echo "should_publish=${SHOULD_PUBLISH}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRE}" >> "$GITHUB_OUTPUT"
+      - name: Check JS syntax
+        run: |
+          for f in design/*.js app/ui/*.js android/web/*.js; do
+            node --check "$f"
+          done
+
+  build-windows:
+    name: Build Windows x64
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Ensure NSIS is available
+        shell: pwsh
+        run: |
+          $nsis = (Get-Command makensis.exe -ErrorAction SilentlyContinue)?.Source
+          if (-not $nsis -and (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
+            $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if (-not $nsis) {
+            choco install nsis -y --no-progress
+            $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if (-not (Test-Path $nsis)) { throw "makensis.exe not found" }
+          "MAKENSIS=$nsis" >> $env:GITHUB_ENV
+      - name: Build Windows portable & setup installer
+        shell: pwsh
+        run: |
+          $runTests = '${{ github.event_name }}' -eq 'push' -or '${{ inputs.run_tests }}' -eq 'true'
+          .\build.ps1 -Installer -Test:$runTests -MakeNSIS $env:MAKENSIS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: |
+            dist/PhotoDesk-Windows-x64.exe
+            dist/PhotoDesk-Windows-x64-Setup.exe
+
+  build-macos:
+    name: Build macOS arm64
+    needs: verify
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build macOS DMG
+        run: ./mac/build.sh --dmg
+      - name: Run self-test & smoke-test
+        if: github.event_name == 'push' || inputs.run_tests
+        run: |
+          TMPHOME="$(mktemp -d "${RUNNER_TEMP}/pd-mac-test.XXXXXX")"
+          ./dist/PhotoDesk.app/Contents/MacOS/PhotoDesk --self-test --home "$TMPHOME"
+          ./dist/PhotoDesk.app/Contents/MacOS/PhotoDesk --smoke-test --home "$TMPHOME"
+          rm -rf "$TMPHOME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: dist/PhotoDesk-macOS-arm64.dmg
+
+  build-android:
+    name: Build Android Release APK
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/photodesk-android/libs
+          key: android-libs-v1-${{ hashFiles('android/build.sh') }}
+      - name: Ensure Android SDK 35 & Build Tools 35.0.1
+        run: |
+          SDKMGR="$(command -v sdkmanager || find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [[ ! -f "${ANDROID_HOME}/platforms/android-35/android.jar" ]] || [[ ! -d "${ANDROID_HOME}/build-tools/35.0.1" ]]; then
+            yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+            "$SDKMGR" "platforms;android-35" "build-tools;35.0.1"
+          fi
+      - name: Build & sign Android APK with release certificate
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          EXPECTED_CERT_SHA256: b94b957d571204560cc55315bd62dbc9f655dbdf7433d3d4f96f4cce6f329baa
+        run: |
+          if [[ -z "$ANDROID_KEYSTORE_B64" || -z "$ANDROID_KEYSTORE_PASS" ]]; then
+            echo "::error::Missing ANDROID_KEYSTORE_B64 or ANDROID_KEYSTORE_PASS repository secret!"
+            exit 1
+          fi
+          KS="${RUNNER_TEMP}/photodesk-release.p12"
+          (umask 077; printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$KS")
+          PHOTO_DESK_KEYSTORE="$KS" PHOTO_DESK_KEY_PASS="$ANDROID_KEYSTORE_PASS" ./android/build.sh
+          CERT_SHA="$("${ANDROID_HOME}/build-tools/35.0.1/apksigner" verify --print-certs dist/PhotoDesk-Android.apk | sed -n 's/.*SHA-256 digest: //p' | head -n 1)"
+          echo "Verified signer cert SHA-256: ${CERT_SHA}"
+          if [[ "$CERT_SHA" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::APK signing certificate mismatch! Expected ${EXPECTED_CERT_SHA256}, got ${CERT_SHA}"
+            exit 1
+          fi
+      - name: Remove temporary release keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/photodesk-release.p12"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-android
+          path: dist/PhotoDesk-Android.apk
+
+  publish:
+    name: Assemble SHA256SUMS & Publish Release
+    needs: [verify, build-windows, build-macos, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-stage
+          merge-multiple: true
+      - name: Verify all 4 release artifacts and compute SHA256SUMS.txt
+        run: |
+          cd release-stage
+          for f in PhotoDesk-Android.apk PhotoDesk-macOS-arm64.dmg PhotoDesk-Windows-x64-Setup.exe PhotoDesk-Windows-x64.exe; do
+            test -s "$f"
+          done
+          sha256sum PhotoDesk-Android.apk PhotoDesk-macOS-arm64.dmg PhotoDesk-Windows-x64-Setup.exe PhotoDesk-Windows-x64.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-${{ needs.verify.outputs.version }}
+          path: release-stage/*
+      - name: Create GitHub Release
+        if: needs.verify.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          IS_PRE: ${{ needs.verify.outputs.is_prerelease }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release ${TAG} already exists! Refusing to overwrite an existing release."
+            exit 1
+          fi
+          FLAGS=(--generate-notes --title "Photo Desk ${TAG}")
+          if [[ "$IS_PRE" == "true" ]]; then
+            FLAGS+=(--prerelease)
+          else
+            FLAGS+=(--latest)
+          fi
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+          {
+            echo "## 校验值（SHA-256）"
+            echo '```'
+            cat release-stage/SHA256SUMS.txt
+            echo '```'
+          } > "$NOTES_FILE"
+          gh release create "$TAG" \
+            release-stage/PhotoDesk-Android.apk \
+            release-stage/PhotoDesk-macOS-arm64.dmg \
+            release-stage/PhotoDesk-Windows-x64-Setup.exe \
+            release-stage/PhotoDesk-Windows-x64.exe \
+            release-stage/SHA256SUMS.txt \
+            "${FLAGS[@]}" \
+            --notes-file "$NOTES_FILE"

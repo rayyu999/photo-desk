@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  web-check:
+    name: Web & Gear Assets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check JS syntax & gear/film catalogs
+        run: |
+          for f in design/*.js app/ui/*.js android/web/*.js; do
+            node --check "$f"
+          done
+          node -e '
+            const fs = require("fs"), vm = require("vm");
+            const ctx = { window: {} }; ctx.globalThis = ctx;
+            for (const f of ["design/gear-art.js", "design/film-art.js", "design/film.js", "design/gear.js"]) {
+              vm.runInNewContext(fs.readFileSync(f, "utf8"), ctx);
+            }
+            const art = ctx.window.PhotoGearArt;
+            for (const [k, uri] of Object.entries(art)) {
+              if (!uri.startsWith("data:image/webp;base64,")) throw new Error("Bad gear art URI: " + k);
+              const buf = Buffer.from(uri.split(",")[1], "base64");
+              if (buf.slice(0,4).toString() !== "RIFF" || buf.slice(8,12).toString() !== "WEBP") {
+                throw new Error("Invalid WebP header: " + k);
+              }
+            }
+            const samples = [
+              ["PLP110", "phone-oppo-find-n6"],
+              ["FUJIFILM GFX100S", "cam-fuji-gfx100s"],
+              ["FUJIFILM GFX 50R", "cam-fuji-gfx50r"],
+              ["Minolta TC-1", "cam-minolta-tc1"],
+              ["Canon Autoboy Tele 6", "cam-canon-autoboy-tele6"]
+            ];
+            for (const [cam, sym] of samples) {
+              const sp = ctx.window.PhotoGear.cameraSpec(cam);
+              if (sp.symbol !== sym) throw new Error(`${cam}: expected ${sym}, got ${sp.symbol}`);
+            }
+            if (!ctx.window.PhotoFilm.isMediumFormatCamera("FUJIFILM GFX100S")) {
+              throw new Error("GFX100S should be recognized as medium format");
+            }
+            console.log("Web checks passed:", Object.keys(art).length, "gear icons");
+          '
+
+  windows:
+    name: Windows x64 (Build + Test + Setup)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Ensure NSIS is available
+        shell: pwsh
+        run: |
+          $nsis = (Get-Command makensis.exe -ErrorAction SilentlyContinue)?.Source
+          if (-not $nsis -and (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
+            $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if (-not $nsis) {
+            choco install nsis -y --no-progress
+            $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if (-not (Test-Path $nsis)) { throw "makensis.exe not found" }
+          "MAKENSIS=$nsis" >> $env:GITHUB_ENV
+          & $nsis /VERSION
+      - name: Build, test, and package Windows portable & setup
+        shell: pwsh
+        run: |
+          .\build.ps1 -Installer -Test -MakeNSIS $env:MAKENSIS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-ci
+          retention-days: 3
+          path: |
+            dist/PhotoDesk-Windows-x64.exe
+            dist/PhotoDesk-Windows-x64-Setup.exe
+
+  macos:
+    name: macOS arm64 (Build + SelfTest + DMG)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build macOS app & DMG
+        run: ./mac/build.sh --dmg
+      - name: Run self-test & smoke-test
+        run: |
+          TMPHOME="$(mktemp -d "${RUNNER_TEMP}/pd-mac-test.XXXXXX")"
+          ./dist/PhotoDesk.app/Contents/MacOS/PhotoDesk --self-test --home "$TMPHOME"
+          ./dist/PhotoDesk.app/Contents/MacOS/PhotoDesk --smoke-test --home "$TMPHOME"
+          rm -rf "$TMPHOME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-ci
+          retention-days: 3
+          path: dist/PhotoDesk-macOS-arm64.dmg
+
+  android:
+    name: Android APK (Build + Test APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/photodesk-android/libs
+          key: android-libs-v1-${{ hashFiles('android/build.sh') }}
+      - name: Ensure Android SDK 35 & Build Tools 35.0.1
+        run: |
+          SDKMGR="$(command -v sdkmanager || find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [[ ! -f "${ANDROID_HOME}/platforms/android-35/android.jar" ]] || [[ ! -d "${ANDROID_HOME}/build-tools/35.0.1" ]]; then
+            yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
+            "$SDKMGR" "platforms;android-35" "build-tools;35.0.1"
+          fi
+      - name: Build Android APK and test APK
+        run: |
+          ./android/build.sh
+          ./android/build.sh --test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-ci
+          retention-days: 3
+          path: dist/PhotoDesk-Android.apk
