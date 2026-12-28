@@ -117,7 +117,7 @@ final class PhotoMetadata {
                 u.startsWith("X-E") || u.startsWith("X-H") || u.startsWith("X-S") || u.startsWith("X-M") ||
                 u.startsWith("X100") || u.startsWith("GFX")) return "FUJIFILM";
         if (u.startsWith("SONY") || u.startsWith("ILCE-") || u.startsWith("ILME-") || u.startsWith("DSC-")) return "SONY";
-        if (u.startsWith("CANON") || u.startsWith("EOS ")) return "Canon";
+        if (u.startsWith("CANON") || u.startsWith("EOS ") || u.startsWith("AUTOBOY") || u.startsWith("SURE SHOT") || u.startsWith("PRIMA ")) return "Canon";
         if (u.startsWith("NIKON")) return "NIKON CORPORATION";
         if (u.startsWith("LEICA")) return "LEICA CAMERA AG";
         if (u.startsWith("RICOH") || u.startsWith("GR III") || u.startsWith("GR II") || u.equals("GR")) return "RICOH IMAGING COMPANY, LTD.";
@@ -131,6 +131,8 @@ final class PhotoMetadata {
         if (u.startsWith("MAMIYA")) return "Mamiya";
         if (u.startsWith("IPHONE") || u.startsWith("IPAD")) return "Apple";
         if (u.startsWith("PIXEL")) return "Google";
+        if (u.startsWith("OPPO") || u.startsWith("PLP1") || u.startsWith("PKH1") || u.startsWith("PHN1") ||
+                u.startsWith("PKU1") || u.startsWith("PKC1") || u.startsWith("PKB1") || u.startsWith("PHY1")) return "OPPO";
         if (u.startsWith("LUMIX") || u.startsWith("DC-") || u.startsWith("DMC-") || u.startsWith("PANASONIC")) return "Panasonic";
         if (u.startsWith("SIGMA")) return "SIGMA";
         return null;

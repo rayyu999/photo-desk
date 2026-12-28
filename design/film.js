@@ -117,7 +117,7 @@ window.PhotoFilm=(()=>{
   function isMediumFormatCamera(camera){
     const s=clean(camera);
     if(!s)return false;
-    return /\b(rollei|rolleiflex|hasselblad|pentax\s*6[47]|mamiya\s*[67rzb]|bronica|makina|yashica-?mat|gfx|gw6|gsw6|ga645|gx680)\b/i.test(s);
+    return /\b(rollei|rolleiflex|hasselblad|pentax\s*6[47]|mamiya\s*[67rzb]|bronica|makina|yashica-?mat|gfx(?:\s*\d+[a-z]*)?|gw6|gsw6|ga645|gx680)\b/i.test(s);
   }
 
   function normKey(s){return clean(s).toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g,'')}

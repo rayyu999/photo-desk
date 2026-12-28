@@ -59,7 +59,7 @@ internal static class PhotoMetadata
             u.StartsWith("X-E") || u.StartsWith("X-H") || u.StartsWith("X-S") || u.StartsWith("X-M") ||
             u.StartsWith("X100") || u.StartsWith("GFX")) return "FUJIFILM";
         if (u.StartsWith("SONY") || u.StartsWith("ILCE-") || u.StartsWith("ILME-") || u.StartsWith("DSC-")) return "SONY";
-        if (u.StartsWith("CANON") || u.StartsWith("EOS ")) return "Canon";
+        if (u.StartsWith("CANON") || u.StartsWith("EOS ") || u.StartsWith("AUTOBOY") || u.StartsWith("SURE SHOT") || u.StartsWith("PRIMA ")) return "Canon";
         if (u.StartsWith("NIKON")) return "NIKON CORPORATION";
         if (u.StartsWith("LEICA")) return "LEICA CAMERA AG";
         if (u.StartsWith("RICOH") || u.StartsWith("GR III") || u.StartsWith("GR II") || u == "GR") return "RICOH IMAGING COMPANY, LTD.";
@@ -73,6 +73,8 @@ internal static class PhotoMetadata
         if (u.StartsWith("MAMIYA")) return "Mamiya";
         if (u.StartsWith("IPHONE") || u.StartsWith("IPAD")) return "Apple";
         if (u.StartsWith("PIXEL")) return "Google";
+        if (u.StartsWith("OPPO") || u.StartsWith("PLP1") || u.StartsWith("PKH1") || u.StartsWith("PHN1") ||
+            u.StartsWith("PKU1") || u.StartsWith("PKC1") || u.StartsWith("PKB1") || u.StartsWith("PHY1")) return "OPPO";
         if (u.StartsWith("LUMIX") || u.StartsWith("DC-") || u.StartsWith("DMC-") || u.StartsWith("PANASONIC")) return "Panasonic";
         if (u.StartsWith("SIGMA")) return "SIGMA";
         return null;

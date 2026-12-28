@@ -15,28 +15,52 @@ window.PhotoGear=(()=>{
     return s;
   }
 
+  // Map opaque internal manufacturer model codes (e.g. OPPO EXIF Model codes) to friendly commercial names
+  // so both filter grouping and photo info display the recognizable model name.
+  const MODEL_CODES=[
+    [/^(?:OPPO\s+)?PLP1[12]0$/i,'OPPO Find N6'],
+    [/^(?:OPPO\s+)?PKH1[12]0$/i,'OPPO Find N5'],
+    [/^(?:OPPO\s+)?PHN110$/i,'OPPO Find N3'],
+    [/^(?:OPPO\s+)?PKU110$/i,'OPPO Find X8 Ultra'],
+    [/^(?:OPPO\s+)?PKC1[13]0$/i,'OPPO Find X8 Pro'],
+    [/^(?:OPPO\s+)?PKB110$/i,'OPPO Find X8'],
+    [/^(?:OPPO\s+)?PHY110$/i,'OPPO Find X7 Ultra']
+  ];
+
+  function resolveModelCode(raw){
+    const s=clean(raw);
+    if(!s)return '';
+    for(const [re,name] of MODEL_CODES){
+      if(re.test(s))return name;
+    }
+    return s;
+  }
+
   const ALIASES=[
     [/^ILCE-7RM5$/i,'α7R V'],[/^ILCE-7RM4A?$/i,'α7R IV'],[/^ILCE-7RM3A?$/i,'α7R III'],
     [/^ILCE-7M4$/i,'α7 IV'],[/^ILCE-7M3$/i,'α7 III'],[/^ILCE-7M2$/i,'α7 II'],
     [/^ILCE-7CM2$/i,'α7C II'],[/^ILCE-7CR$/i,'α7CR'],[/^ILCE-7C$/i,'α7C'],
     [/^ILCE-7SM3$/i,'α7S III'],[/^ILCE-9M3$/i,'α9 III'],[/^ILCE-9M2$/i,'α9 II'],[/^ILCE-9$/i,'α9'],
     [/^ILCE-1M2$/i,'α1 II'],[/^ILCE-1$/i,'α1'],
-    [/^ILCE-6700$/i,'α6700'],[/^ILCE-6600$/i,'α6600'],[/^ILCE-6400$/i,'α6400'],[/^ILCE-6100$/i,'α6100'],[/^ILCE-6000$/i,'α6000']
+    [/^ILCE-6700$/i,'α6700'],[/^ILCE-6600$/i,'α6600'],[/^ILCE-6400$/i,'α6400'],[/^ILCE-6100$/i,'α6100'],[/^ILCE-6000$/i,'α6000'],
+    [/^GFX\s*100S\s*II$/i,'GFX100S II'],[/^GFX\s*100S$/i,'GFX100S'],[/^GFX\s*50R$/i,'GFX 50R']
   ];
 
   const CAM_RULES=[
     {re:/\bX100(?:VI|V|F|T|S)?\b/i, sym:'cam-rf-fixed', cat:'旁轴定焦'},
     {re:/\bX-T50\b/i, sym:'cam-fuji-xt50', cat:'复古微单'},
+    {re:/\bGFX\s*100S(?:\s*II)?\b/i, sym:'cam-fuji-gfx100s', cat:'中画幅微单'},
     {re:/\bGFX\s*50R\b/i, sym:'cam-fuji-gfx50r', cat:'旁轴中画幅'},
     {re:/(?:\bROLLEIFLEX\b|\bROLLEI\s*(?:3\.5|2\.8)|禄来)/i, sym:'cam-rollei-tlr', cat:'双反胶片机'},
     {re:/(?:\bHEXAR(?:\s*AF)?\b|\bKONICA\s*HEXAR\b|柯尼卡.*巧思|巧思\s*AF)/i, sym:'cam-konica-hexar', cat:'旁轴胶片机'},
     {re:/(?:\bTC-?1\b|\bMINOLTA\s*TC-?1\b|美能达\s*TC-?1)/i, sym:'cam-minolta-tc1', cat:'钛金属便携机'},
+    {re:/(?:\bAUTOBOY\s*TELE\s*6\b|\bSURE\s*SHOT\s*MULTI[\s-]*TELE\b|\bPRIMA\s*TELE\b)/i, sym:'cam-canon-autoboy-tele6', cat:'双焦胶片便携机'},
     {re:/\bLEICA\s*(?:M\d+|Q\d*|CL|TL)/i, sym:'cam-leica-m', cat:'旁轴微单'},
     {re:/\b(?:35-?S|35DC|35RC|35SP|35UC|TRIP\s*35|OLYMPUS\s*35|ACE\b|QL17|HI-MATIC|CONTAX\s*G\d)\b/i, sym:'cam-rf-ilt', cat:'经典旁轴'},
     {re:/\b(?:X-PRO\d*|X-E\d+|X-M\d+|X-A\d+|ILCE-7C|ILCE-6\d{3}|ILCE-5\d{3}|α7C|α6\d{3}|ZV-E\d+|GX\d+|PEN-F|E-P\d+)\b/i, sym:'cam-rf-ilt', cat:'旁轴微单'},
     {re:/\b(?:X-T\d+|Z\s*FC|Z\s*F\b|NIKON\s*DF|OM-[15]\b|E-M\d+|PEN\s|PENTAX\s*K)/i, sym:'cam-retro-slr', cat:'复古微单'},
     {re:/\b(?:Z\s*9|EOS\s*R[13]\b|EOS-1D|NIKON\s*D[3456]\b)/i, sym:'cam-flagship', cat:'方块旗舰'},
-    {re:/\b(?:GFX\d+|X2D|X1D|907X|HASSELBLAD|PENTAX\s*645|PHASE\s*ONE)\b/i, sym:'cam-medium', cat:'中画幅'},
+    {re:/\b(?:GFX\s*\d+|X2D|X1D|907X|HASSELBLAD|PENTAX\s*645|PHASE\s*ONE)\b/i, sym:'cam-medium', cat:'中画幅'},
     {re:/\b(?:GR\s*III|GR\s*II\b|GR\s*IV|RICOH\s*GR|DSC-RX1|DSC-RX100|RX100|ZV-1|POWERSHOT\s*G\d|X70\b|XF10\b|AF-1|MJU|μ\[mju\])\b/i, sym:'cam-compact', cat:'便携卡片'},
     {re:/\b(?:MAVIC|DJI\s*AIR|DJI\s*MINI|FC\d{4}|PHANTOM|INSPIRE)\b/i, sym:'cam-drone', cat:'航拍无人机'},
     {re:/\b(?:OSMO\s*POCKET|POCKET\s*[23])\b/i, sym:'cam-gimbal', cat:'云台相机'},
@@ -48,7 +72,8 @@ window.PhotoGear=(()=>{
     {re:/\b(?:PURA\s*\d+|HUAWEI\s*P70)\b/i, sym:'phone-triangle', cat:'智能手机', phone:true},
     {re:/\b(?:SM-S9\d{2}|GALAXY\s*S\d+\s*ULTRA)\b/i, sym:'phone-vertical', cat:'智能手机', phone:true},
     {re:/\bPIXEL\b/i, sym:'phone-bar', cat:'智能手机', phone:true},
-    {re:/\b(?:XIAOMI|REDMI|MI\s*\d|VIVO|IQOO|OPPO|FIND\s*X|ONEPLUS|REALME|HUAWEI|MATE\s*\d|HONOR|MAGIC\s*\d|2[2-6]\d{2}[0-9A-Z]{4,})\b/i, sym:'phone-round-island', cat:'智能手机', phone:true},
+    {re:/\b(?:FIND\s*N\d*|PLP1[12]0|PKH1[12]0|PHN110)\b/i, sym:'phone-oppo-find-n6', cat:'折叠屏手机', phone:true},
+    {re:/\b(?:XIAOMI|REDMI|MI\s*\d|VIVO|IQOO|OPPO|FIND\s*X|ONEPLUS|REALME|HUAWEI|MATE\s*\d|HONOR|MAGIC\s*\d|PKU110|PKC1[13]0|PKB110|PHY110|2[2-6]\d{2}[0-9A-Z]{4,})\b/i, sym:'phone-round-island', cat:'智能手机', phone:true},
     {re:/\b(?:SM-[A-Z0-9]+|RMX\d+|CPH\d+|V2\d{3}|GALAXY|ANDROID|SMARTPHONE|MOBILE)\b/i, sym:'phone-generic', cat:'智能手机', phone:true}
   ];
 
@@ -66,23 +91,24 @@ window.PhotoGear=(()=>{
   }
 
   function cameraKey(photo){
-    const raw=clean(photo?.info?.camera);
-    return raw?raw.toUpperCase():NONE;
+    const resolved=resolveModelCode(photo?.info?.camera);
+    return resolved?resolved.toUpperCase():NONE;
   }
 
   function cameraSpec(raw){
-    const full=clean(raw);
-    if(!full)return {key:NONE,fullName:'未记录设备',shortName:'未记录设备',symbol:'cam-unknown',category:'未记录设备',isPhone:false,unknown:true};
+    const rawClean=clean(raw);
+    if(!rawClean)return {key:NONE,fullName:'未记录设备',shortName:'未记录设备',rawName:'',symbol:'cam-unknown',category:'未记录设备',isPhone:false,unknown:true};
+    const full=resolveModelCode(rawClean);
     const key=full.toUpperCase();
     for(const rule of CAM_RULES){
-      if(rule.re.test(full)){
+      if(rule.re.test(full)||rule.re.test(rawClean)){
         return {
-          key,fullName:full,shortName:shortCameraName(full),
+          key,fullName:full,shortName:shortCameraName(full),rawName:rawClean,
           symbol:rule.sym,category:rule.cat,isPhone:!!rule.phone,unknown:false
         };
       }
     }
-    return {key,fullName:full,shortName:shortCameraName(full),symbol:'cam-generic',category:'数码相机',isPhone:false,unknown:false};
+    return {key,fullName:full,shortName:shortCameraName(full),rawName:rawClean,symbol:'cam-generic',category:'数码相机',isPhone:false,unknown:false};
   }
 
   function formatLensDisplay(raw){
@@ -433,12 +459,14 @@ window.PhotoGear=(()=>{
     {name:'Rolleiflex 3.5E2',kw:'禄来 双反 胶片 rollei tlr 120',fixedLens:'Planar 75mm F3.5'},
     {name:'Konica Hexar AF',kw:'柯尼卡 巧思 胶片 旁轴 konica hexar',fixedLens:'Konica 35mm F2'},
     {name:'Minolta TC-1',kw:'美能达 胶片 钛金属 minolta tc1',fixedLens:'G-Rokkor 28mm F3.5'},
+    {name:'Canon Autoboy Tele 6',kw:'佳能 半格 双焦 胶片 傻瓜机 便携 canon autoboy tele6 tele 6 sure shot multi tele prima',fixedLens:'Canon 35mm/60mm F3.5-5.6'},
+    {name:'FUJIFILM GFX100S',kw:'富士 中画幅 1亿像素 fuji gfx100s gfx 100s'},
+    {name:'FUJIFILM GFX 50R',kw:'富士 中画幅 fuji gfx50r'},
     {name:'FUJIFILM X-T50',kw:'富士 微单 fuji xt50'},
     {name:'FUJIFILM X-T5',kw:'富士 微单 fuji xt5'},
     {name:'FUJIFILM X100VI',kw:'富士 旁轴 定焦 fuji x100vi x100',fixedLens:'Fujinon 23mm F2'},
     {name:'FUJIFILM X-Pro3',kw:'富士 旁轴 fuji xpro3'},
     {name:'FUJIFILM X-E4',kw:'富士 旁轴 fuji xe4'},
-    {name:'FUJIFILM GFX 50R',kw:'富士 中画幅 fuji gfx50r'},
     {name:'FUJIFILM GFX100 II',kw:'富士 中画幅 fuji gfx100'},
     {name:'Leica M6',kw:'徕卡 胶片 旁轴 leica m6'},
     {name:'Leica M3',kw:'徕卡 胶片 旁轴 leica m3'},
@@ -464,6 +492,7 @@ window.PhotoGear=(()=>{
     {name:'NIKON Z 8',kw:'尼康 微单 nikon z8'},
     {name:'NIKON Z 6III',kw:'尼康 微单 nikon z63'},
     {name:'Hasselblad X2D 100C',kw:'哈苏 中画幅 hasselblad x2d'},
+    {name:'OPPO Find N6',kw:'oppo find n6 折叠屏 哈苏 手机 plp110 plp120'},
     {name:'iPhone 16 Pro',kw:'苹果 手机 iphone 16 pro'},
     {name:'iPhone 15 Pro',kw:'苹果 手机 iphone 15 pro'}
   ];
@@ -480,9 +509,12 @@ window.PhotoGear=(()=>{
     {name:'XF18-55mmF2.8-4 R LM OIS',kw:'富士 1855 套头 变焦 fuji xf'},
     {name:'XF70-300mmF4-5.6 R LM OIS WR',kw:'富士 70300 长焦 fuji xf'},
     {name:'GF50mmF3.5 R LM WR',kw:'富士 中画幅 饼干 fuji gf'},
+    {name:'GF55mmF1.7 R WR',kw:'富士 中画幅 大光圈 标头 fuji gf 55'},
     {name:'GF45mmF2.8 R WR',kw:'富士 中画幅 定焦 fuji gf'},
     {name:'GF80mmF1.7 R WR',kw:'富士 中画幅 大光圈 fuji gf'},
+    {name:'GF110mmF2 R LM WR',kw:'富士 中画幅 人像 fuji gf 110'},
     {name:'GF35-70mmF4.5-5.6 WR',kw:'富士 中画幅 变焦 fuji gf'},
+    {name:'Canon 35mm/60mm F3.5-5.6',kw:'佳能 半格 双焦 胶片 autoboy tele 6 canon'},
     {name:'Planar 75mm F3.5',kw:'蔡司 禄来 双反 胶片 zeiss rollei'},
     {name:'Planar 80mm F2.8',kw:'蔡司 哈苏 禄来 中画幅 胶片 zeiss'},
     {name:'Konica 35mm F2',kw:'柯尼卡 巧思 胶片 konica hexar'},

@@ -126,7 +126,7 @@ internal static class FilmCatalog
     ];
 
     static readonly Dictionary<string, FilmStock> ById = Stocks.ToDictionary(s => s.Id, StringComparer.Ordinal);
-    static readonly Regex MfCameraRx = new(@"\b(rollei|rolleiflex|hasselblad|pentax\s*6[47]|mamiya\s*[67rzb]|bronica|makina|yashica-?mat|gfx|gw6|gsw6|ga645|gx680)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex MfCameraRx = new(@"\b(rollei|rolleiflex|hasselblad|pentax\s*6[47]|mamiya\s*[67rzb]|bronica|makina|yashica-?mat|gfx(?:\s*\d+[a-z]*)?|gw6|gsw6|ga645|gx680)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     static readonly Regex Explicit120Rx = new(@"\b120\b|\(120\)|·\s*120", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     static readonly Regex Explicit135Rx = new(@"\b(135|35mm)\b|\(135\)|·\s*135", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     static readonly Regex FormatTokenRx = new(@"\(?(?:120|135|35mm)\)?|·\s*(?:120|135)", RegexOptions.IgnoreCase | RegexOptions.Compiled);

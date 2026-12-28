@@ -112,7 +112,8 @@ function info(p){
   const cTotal=gearTotals.cameras.get(cSpec.key)?.count||0;
   const lTotal=gearTotals.lenses.get(lSpec.key)?.count||0;
   const fTotal=gearTotals.films.get(fSpec.key)?.count||0;
-  const cSub=cSpec.category+(cTotal?' · 图库 '+cTotal+' 张':'')+(p.cameraOverride!=null?' · 手动':'');
+  const cAliasNote=(!cSpec.unknown&&cSpec.rawName&&cSpec.rawName.toUpperCase()!==cSpec.fullName.toUpperCase())?' · '+cSpec.rawName:'';
+  const cSub=cSpec.category+cAliasNote+(cTotal?' · 图库 '+cTotal+' 张':'')+(p.cameraOverride!=null?' · 手动':'');
   const lSub=lSpec.category+(lTotal?' · 图库 '+lTotal+' 张':'')+(p.lensOverride!=null?' · 手动':'');
   const fSub=(fSpec.unknown?'点击记录胶片型号':fSpec.category+(fTotal?' · 图库 '+fTotal+' 张':''))+(p.filmOverride!=null?' · 手动':'');
   const filmCard=fSpec.unknown

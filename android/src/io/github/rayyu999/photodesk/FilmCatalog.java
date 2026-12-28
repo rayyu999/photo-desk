@@ -189,7 +189,7 @@ final class FilmCatalog {
     }
 
     private static final Pattern MF_CAMERA = Pattern.compile(
-            "\\b(rollei|rolleiflex|hasselblad|pentax\\s*6[47]|mamiya\\s*[67rzb]|bronica|makina|yashica-?mat|gfx|gw6|gsw6|ga645|gx680)\\b",
+            "\\b(rollei|rolleiflex|hasselblad|pentax\\s*6[47]|mamiya\\s*[67rzb]|bronica|makina|yashica-?mat|gfx(?:\\s*\\d+[a-z]*)?|gw6|gsw6|ga645|gx680)\\b",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern EXPLICIT_120 = Pattern.compile("\\b120\\b|\\(120\\)|·\\s*120", Pattern.CASE_INSENSITIVE);
     private static final Pattern EXPLICIT_135 = Pattern.compile("\\b(135|35mm)\\b|\\(135\\)|·\\s*135", Pattern.CASE_INSENSITIVE);

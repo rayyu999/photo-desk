@@ -206,7 +206,7 @@ enum FilmBorder {
 
     static func isMediumFormatCamera(_ camera: String?) -> Bool {
         guard let s = Media.cleanMeta(camera) else { return false }
-        let pattern = #"\b(rollei|rolleiflex|hasselblad|pentax\s*6[47]|mamiya\s*[67rzb]|bronica|makina|yashica-?mat|gfx|gw6|gsw6|ga645|gx680)\b"#
+        let pattern = #"\b(rollei|rolleiflex|hasselblad|pentax\s*6[47]|mamiya\s*[67rzb]|bronica|makina|yashica-?mat|gfx(?:\s*\d+[a-z]*)?|gw6|gsw6|ga645|gx680)\b"#
         return s.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 

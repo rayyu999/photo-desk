@@ -53,7 +53,7 @@ enum PhotoMetadata {
             u.hasPrefix("X-E") || u.hasPrefix("X-H") || u.hasPrefix("X-S") || u.hasPrefix("X-M") ||
             u.hasPrefix("X100") || u.hasPrefix("GFX") { return "FUJIFILM" }
         if u.hasPrefix("SONY") || u.hasPrefix("ILCE-") || u.hasPrefix("ILME-") || u.hasPrefix("DSC-") { return "SONY" }
-        if u.hasPrefix("CANON") || u.hasPrefix("EOS ") { return "Canon" }
+        if u.hasPrefix("CANON") || u.hasPrefix("EOS ") || u.hasPrefix("AUTOBOY") || u.hasPrefix("SURE SHOT") || u.hasPrefix("PRIMA ") { return "Canon" }
         if u.hasPrefix("NIKON") { return "NIKON CORPORATION" }
         if u.hasPrefix("LEICA") { return "LEICA CAMERA AG" }
         if u.hasPrefix("RICOH") || u.hasPrefix("GR III") || u.hasPrefix("GR II") || u == "GR" { return "RICOH IMAGING COMPANY, LTD." }
@@ -67,6 +67,8 @@ enum PhotoMetadata {
         if u.hasPrefix("MAMIYA") { return "Mamiya" }
         if u.hasPrefix("IPHONE") || u.hasPrefix("IPAD") { return "Apple" }
         if u.hasPrefix("PIXEL") { return "Google" }
+        if u.hasPrefix("OPPO") || u.hasPrefix("PLP1") || u.hasPrefix("PKH1") || u.hasPrefix("PHN1") ||
+            u.hasPrefix("PKU1") || u.hasPrefix("PKC1") || u.hasPrefix("PKB1") || u.hasPrefix("PHY1") { return "OPPO" }
         if u.hasPrefix("LUMIX") || u.hasPrefix("DC-") || u.hasPrefix("DMC-") || u.hasPrefix("PANASONIC") { return "Panasonic" }
         if u.hasPrefix("SIGMA") { return "SIGMA" }
         return nil
