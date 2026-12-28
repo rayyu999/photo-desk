@@ -146,7 +146,8 @@ internal static class TagTests
             var scan3 = db.CreateScan();
             await scan3.Run(root, db.Snapshot(), batch => { db.Merge(batch); return Task.CompletedTask; }, default);
             var replacement = db.Snapshot()[path];
-            Check(replacement.Id != after.Id && replacement.Tags.Length == 0 &&
+            Check(replacement.Version != after.Version && replacement.Stamp.Identity != after.Stamp.Identity &&
+                  replacement.Stars == 0 && replacement.Tags.Length == 0 &&
                   replacement.CameraOverride is null && replacement.LensOverride is null,
                   "replaced file at the same path starts without tags or gear overrides");
         }

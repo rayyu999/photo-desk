@@ -18,8 +18,8 @@ if ($PSBoundParameters.ContainsKey('MappedTestRoot') -and (-not $NasTestRoot -or
 $root = $PSScriptRoot
 $stage = Join-Path ([IO.Path]::GetTempPath()) ('PhotoDesk-build-' + [guid]::NewGuid().ToString('N'))
 $dist = Join-Path $root 'dist'
-function Invoke-PhotoDeskDotnet {
-    & $Dotnet @args
+function Invoke-PhotoDeskDotnet([string[]]$CliArgs) {
+    & $Dotnet @CliArgs
     if ($LASTEXITCODE -ne 0) { throw "dotnet returned $LASTEXITCODE" }
 }
 function Invoke-PhotoDeskShareTest {
@@ -48,12 +48,12 @@ try {
             Copy-Item -LiteralPath "$root\tests\Desktop" -Destination "$stage\tests" -Recurse
             Copy-Item -LiteralPath "$root\design\photos" -Destination "$stage\design" -Recurse
             Copy-Item -LiteralPath "$root\design\sidebar.png" -Destination "$stage\design"
-            $extra = @()
-            if ($Scale) { $extra += '--scale' }
-            Invoke-PhotoDeskDotnet run --project tests/Desktop -c Release -- design/photos/p00.jpg @extra
-            Invoke-PhotoDeskDotnet run --project tests/Desktop -c Release --no-build -- design/photos --ui
+            $testArgs = @('run', '--project', 'tests/Desktop', '-c', 'Release', '--', 'design/photos/p00.jpg')
+            if ($Scale) { $testArgs += '--scale' }
+            Invoke-PhotoDeskDotnet $testArgs
+            Invoke-PhotoDeskDotnet @('run', '--project', 'tests/Desktop', '-c', 'Release', '--no-build', '--', 'design/photos', '--ui')
         }
-        Invoke-PhotoDeskDotnet publish app -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish
+        Invoke-PhotoDeskDotnet @('publish', 'app', '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-p:PublishSingleFile=true', '-p:EnableCompressionInSingleFile=true', '-p:DebugType=None', '-o', 'publish')
         if ($Test -or $Scale) {
             $smoke = [Diagnostics.Process]::Start("$stage\publish\PhotoDesk.exe", '--smoke-test')
             try {
