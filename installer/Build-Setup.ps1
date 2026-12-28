@@ -71,8 +71,8 @@ function Invoke-PhotoDeskWizardTest([string]$File, [string]$Scenario, [int]$Expe
 
 function Get-PhotoDeskShortcutTarget([string]$LinkPath) {
     $shell = New-Object -ComObject Shell.Application
-    $dir = $shell.NameSpace((Split-Path -LiteralPath $LinkPath))
-    $item = if ($dir) { $dir.ParseName((Split-Path -LiteralPath $LinkPath -Leaf)) } else { $null }
+    $dir = $shell.NameSpace([IO.Path]::GetDirectoryName($LinkPath))
+    $item = if ($dir) { $dir.ParseName([IO.Path]::GetFileName($LinkPath)) } else { $null }
     if ($item -and $item.IsLink) {
         $target = $item.GetLink.Path
         if ($target) {
