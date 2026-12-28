@@ -483,6 +483,71 @@ final class SmbStore {
         }
     }
 
+    byte[] readBytes(CredentialStore.Server server, String shareName, String relPath, int maxBytes) throws IOException {
+        try (InputStream in = source(server, shareName, relPath).open()) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[65536];
+            int total = 0;
+            for (int n; (n = in.read(buf)) != -1; ) {
+                total += n;
+                if (total > maxBytes) throw new IOException("远程文件过大，超出元数据写入上限");
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    void writeFileAtomic(CredentialStore.Server server, String shareName, String relPath, byte[] data) throws IOException {
+        String norm = RemoteEntry.normalizeRel(relPath);
+        int slash = norm.lastIndexOf('/');
+        String dir = slash >= 0 ? norm.substring(0, slash + 1) : "";
+        String id = java.util.UUID.randomUUID().toString().replace("-", "");
+        String tempRel = dir + ".photodesk-meta-" + id + ".tmp";
+        String bakRel = dir + ".photodesk-bak-" + id + ".tmp";
+        String targetSmb = toSmbPath(norm);
+        String tempSmb = toSmbPath(tempRel);
+        String bakSmb = toSmbPath(bakRel);
+        boolean movedOriginal = false;
+        try {
+            DiskShare share = shareFor(server, shareName);
+            try (File file = share.openFile(
+                    tempSmb,
+                    EnumSet.of(AccessMask.GENERIC_WRITE),
+                    EnumSet.of(FileAttributes.FILE_ATTRIBUTE_NORMAL),
+                    SMB2ShareAccess.ALL,
+                    SMB2CreateDisposition.FILE_CREATE,
+                    EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE))) {
+                int off = 0;
+                while (off < data.length) {
+                    int chunk = Math.min(65536, data.length - off);
+                    long written = file.write(data, (long) off, off, chunk);
+                    if (written <= 0) throw new IOException("写入远程临时文件失败");
+                    off += (int) written;
+                }
+            }
+            if (fileExists(share, targetSmb)) {
+                move(server, shareName, norm, bakRel);
+                movedOriginal = true;
+            }
+            move(server, shareName, tempRel, norm);
+            if (movedOriginal) {
+                try { delete(server, shareName, bakRel); } catch (Exception ignored) { }
+            }
+        } catch (IOException e) {
+            if (movedOriginal) {
+                try { if (!exists(server, shareName, norm)) move(server, shareName, bakRel, norm); } catch (Exception ignored) { }
+            }
+            try { if (exists(server, shareName, tempRel)) delete(server, shareName, tempRel); } catch (Exception ignored) { }
+            throw e;
+        } catch (Exception e) {
+            if (movedOriginal) {
+                try { if (!exists(server, shareName, norm)) move(server, shareName, bakRel, norm); } catch (Exception ignored) { }
+            }
+            try { if (exists(server, shareName, tempRel)) delete(server, shareName, tempRel); } catch (Exception ignored) { }
+            throw translateError(e);
+        }
+    }
+
     // ---- Minimal DCE/RPC v5 SRVSVC NetrShareEnum Level 1 ----
 
     private static byte[] buildSrvsvcBind() {

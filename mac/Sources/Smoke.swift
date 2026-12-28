@@ -222,7 +222,56 @@ private final class SmokeRunner {
                                     self.engine.catalog.photos.values.allSatisfy { $0.stars == 0 }
                                 }) {
                                     self.waitJS("rating undo rendered", "document.querySelectorAll('#rating .lit').length === 0") {
-                                        self.stepEditorDialog()
+                                        self.stepGearSyncWrite()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func stepGearSyncWrite() {
+        js("localStorage.removeItem('photoDesk.gearSyncFile'); document.getElementById('gearCurrent').click(); 'open'") { _ in
+            self.waitJS("gear dialog sync checked by default",
+                        "document.getElementById('gearDialog').open === true && " +
+                        "document.getElementById('gearSyncFile').checked === true && " +
+                        "document.getElementById('gearSyncNote').textContent.includes('EXIF')") {
+                self.js("document.querySelector('#gearTabs [data-tab=\"lens\"]').click(); 'tab'") { _ in
+                    self.waitJS("lens choice visible",
+                                "!!document.querySelector('#gearChoices .gearChoice[data-value=\"Mitakon Speedmaster 65mm F1.4\"]')") {
+                        self.js("document.querySelector('#gearChoices .gearChoice[data-value=\"Mitakon Speedmaster 65mm F1.4\"]').click(); 'clicked'") { _ in
+                            self.waitSwift("gear lens written to JPEG EXIF on disk", condition: {
+                                guard let p = self.engine.catalog.photos.values.first(where: { $0.info.lens == "Mitakon Speedmaster 65mm F1.4" && $0.lensOverride == nil }) else { return false }
+                                guard let st = fileStamp(p.path), let info = try? Media.readInfo(path: p.path, stamp: st) else { return false }
+                                return info.lens == "Mitakon Speedmaster 65mm F1.4"
+                            }) {
+                                self.waitJS("gear writeFile toast shown",
+                                            "!document.getElementById('toast').hidden && document.getElementById('toast').textContent.includes('EXIF') && !!document.getElementById('undo')") {
+                                    self.js("document.getElementById('undo').click(); 'undo'") { _ in
+                                        self.waitSwift("gear undo reverts JPEG EXIF on disk", condition: {
+                                            self.engine.catalog.photos.values.allSatisfy { p in
+                                                guard let st = fileStamp(p.path), let info = try? Media.readInfo(path: p.path, stamp: st) else { return false }
+                                                return info.lens == nil && p.lensOverride == nil
+                                            }
+                                        }) {
+                                            self.js("const cb = document.getElementById('gearSyncFile'); cb.checked = false; cb.dispatchEvent(new Event('change')); document.getElementById('gearDone').click(); 'closed'") { _ in
+                                                self.waitJS("gear dialog closed", "document.getElementById('gearDialog').open === false") {
+                                                    self.js("document.getElementById('gearCurrent').click(); 'reopen'") { _ in
+                                                        self.waitJS("gear sync preference remembered as unchecked",
+                                                                    "document.getElementById('gearDialog').open === true && document.getElementById('gearSyncFile').checked === false") {
+                                                            self.js("localStorage.removeItem('photoDesk.gearSyncFile'); document.getElementById('gearDone').click(); 'done'") { _ in
+                                                                self.waitJS("gear dialog closed again", "document.getElementById('gearDialog').open === false") {
+                                                                    self.stepEditorDialog()
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

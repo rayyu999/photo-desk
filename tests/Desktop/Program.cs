@@ -42,6 +42,7 @@ await RawPhotoTests.Run(home, fixture);
 await LocationTests.Run(home, fixture);
 await LensTests.Run(home, fixture);
 await TagTests.Run(home, fixture);
+await MetadataWriteTests.Run(home, fixture);
 NetworkTests.Isolation(home, fixture);
 NetworkTests.RootAliases();
 await NetworkTests.Identities(home, fixture);

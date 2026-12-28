@@ -91,6 +91,7 @@ struct Details: Codable, Equatable {
     var location: GeoPoint?
     var locationChecked: Bool
     var metaVersion: Int
+    var xmpStamp: String? = nil
 }
 
 struct Photo: Codable, Equatable {

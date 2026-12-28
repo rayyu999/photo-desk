@@ -75,9 +75,25 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
     async Task Edit(JsonElement message)
     {
         long editId = message.TryGetProperty("editId", out var id) ? id.GetInt64() : 0;
+        bool writeFile = message.TryGetProperty("writeFile", out var wf) && wf.ValueKind == JsonValueKind.True;
         if (message.TryGetProperty("items", out var items))
         {
             var edits = items.EnumerateArray().Select(ParseEdit).ToArray();
+            if (writeFile && edits.Any(e => e.HasCamera || e.HasLens))
+            {
+                try
+                {
+                    var (updated, summary, _) = await db.EditWithFilesAsync(edits, lifetime);
+                    Post("editResult", new { editId, photos = updated.Select(Show), fileWrite = summary });
+                }
+                catch (Exception ex)
+                {
+                    var photos = edits.Select(e => db.Photos.GetValueOrDefault(e.Id))
+                        .OfType<Photo>().Where(db.Active).Select(Show);
+                    Post("editResult", new { editId, error = ex.Message, photos, partial = ex is PartialFileWriteException });
+                }
+                return;
+            }
             try { await db.EditBatchAsync(edits, lifetime); }
             catch (Exception ex)
             {
@@ -90,6 +106,21 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             return;
         }
         var edit = ParseEdit(message);
+        if (writeFile && (edit.HasCamera || edit.HasLens))
+        {
+            try
+            {
+                var (updated, summary, _) = await db.EditWithFilesAsync([edit], lifetime);
+                Post("editResult", new { editId, photo = Show(updated[0]), fileWrite = summary });
+            }
+            catch (Exception ex)
+            {
+                var current = db.Photos.GetValueOrDefault(edit.Id);
+                var photo = current != null && db.Active(current) ? Show(current) : null;
+                Post("editResult", new { editId, error = ex.Message, photo });
+            }
+            return;
+        }
         try
         {
             await db.EditAsync(new Ticket(edit.Id, edit.Version), edit.Stars, edit.Tags,

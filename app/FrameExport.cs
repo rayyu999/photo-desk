@@ -134,7 +134,22 @@ internal static class FrameExport
         }
         try
         {
-            using (stream) encoder.Save(stream);
+            using (stream)
+            {
+                if (options.Format == "jpg")
+                {
+                    using var mem = new MemoryStream();
+                    encoder.Save(mem);
+                    var effCam = photo.CameraOverride != null ? (photo.CameraOverride.Length == 0 ? null : photo.CameraOverride) : photo.Info.Camera;
+                    var effLens = photo.LensOverride != null ? (photo.LensOverride.Length == 0 ? null : photo.LensOverride) : photo.Info.Lens;
+                    var bytes = PhotoMetadata.InjectFrameExif(mem.ToArray(), effCam, effLens, photo.Info.Date, photo.Info.FromExif, photo.Info.Location);
+                    stream.Write(bytes, 0, bytes.Length);
+                }
+                else
+                {
+                    encoder.Save(stream);
+                }
+            }
             // Publish only complete files. Never overwrite a source or a previous export.
             string stem = Path.GetFileNameWithoutExtension(photo.Path);
             if (stem.Length > 220) stem = stem[..(char.IsHighSurrogate(stem[219]) ? 219 : 220)];

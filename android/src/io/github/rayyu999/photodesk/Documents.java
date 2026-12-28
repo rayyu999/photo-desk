@@ -100,4 +100,62 @@ final class Documents {
         }
         return hex(h.digest());
     }
+    byte[] readBytes(Uri uri, int maxBytes) throws IOException {
+        try (InputStream in = resolver.openInputStream(uri)) {
+            if (in == null) throw new IOException("文件无法读取");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[65536];
+            int total = 0;
+            for (int n; (n = in.read(buf)) != -1;) {
+                total += n;
+                if (total > maxBytes) throw new IOException("文件过大，超出元数据写入上限");
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+    void writeBytesSafe(Uri uri, byte[] data, byte[] backup) throws IOException {
+        try (OutputStream out = resolver.openOutputStream(uri, "wt")) {
+            if (out == null) throw new IOException("无法打开文件写入");
+            out.write(data);
+            out.flush();
+        } catch (Exception e) {
+            if (backup != null) {
+                try (OutputStream restore = resolver.openOutputStream(uri, "wt")) {
+                    if (restore != null) { restore.write(backup); restore.flush(); }
+                } catch (Exception ignored) { }
+            }
+            if (e instanceof IOException) throw (IOException) e;
+            throw new IOException("写入文件失败", e);
+        }
+    }
+    FileInfo findChild(Uri parent, String name) throws Exception {
+        for (FileInfo child : children(parent)) {
+            if (!child.folder && child.name.equalsIgnoreCase(name)) return child;
+        }
+        return null;
+    }
+    FileInfo createOrUpdateChild(Uri parent, String name, String mime, byte[] data) throws Exception {
+        FileInfo existing = findChild(parent, name);
+        if (existing != null) {
+            byte[] backup = null;
+            try { backup = readBytes(existing.uri, PhotoMetadata.MAX_XMP_BYTES); } catch (Exception ignored) { }
+            writeBytesSafe(existing.uri, data, backup);
+            return stat(existing.uri);
+        }
+        Uri created = DocumentsContract.createDocument(resolver, parent, mime, name);
+        if (created == null) throw new IOException("无法创建 .xmp 伴随文件，请检查目录权限");
+        try {
+            writeBytesSafe(created, data, null);
+            return stat(created);
+        } catch (Exception e) {
+            try { DocumentsContract.deleteDocument(resolver, created); } catch (Exception ignored) { }
+            throw e;
+        }
+    }
+    void deleteDocument(Uri uri) throws IOException {
+        if (!DocumentsContract.deleteDocument(resolver, uri)) {
+            throw new IOException("无法删除空 .xmp 伴随文件");
+        }
+    }
 }

@@ -760,5 +760,13 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
 .gearChoice .optMeta small{display:block;font-size:11.5px;color:var(--faint);line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gearChoice .optQty{flex:none;font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
 .gearChoice .tick{flex:none;width:15px;height:15px;color:var(--pressed);stroke-width:2}
+.gearSync{display:flex;align-items:flex-start;gap:9px;margin-top:10px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg);cursor:pointer;user-select:none;-webkit-user-select:none}
+.gearSync:hover{background:var(--hover)}
+.gearSync input{width:15px;height:15px;margin:2px 0 0;flex:none;accent-color:var(--text);cursor:pointer}
+.gearSync span{min-width:0;flex:1}
+.gearSync b{display:block;font-size:12.5px;font-weight:600;color:var(--text);line-height:1.35}
+.gearSync small{display:block;font-size:11.5px;color:var(--faint);line-height:1.4;margin-top:1px}
+.gearSync.readonly{opacity:.72;cursor:default}
+.gearSync.readonly input{cursor:default}
 #gearDialog #toast{position:fixed;bottom:24px;z-index:10}
 @media(max-width:460px){.gearSummary{grid-template-columns:1fr}}

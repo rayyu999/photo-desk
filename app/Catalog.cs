@@ -293,5 +293,60 @@ internal sealed partial class Catalog : IDisposable
         Save(edits.Select(Check).ToList());
     }
 
+    public async Task<(List<Photo> Updated, FileWriteSummary Summary, bool Partial)> EditWithFilesAsync(
+        PhotoEdit[] edits, CancellationToken cancel)
+    {
+        if (edits.Length == 0 || edits.Select(e => e.Id).Distinct().Count() != edits.Length)
+            throw new InvalidOperationException("无效的批量操作");
+
+        Photo Check(PhotoEdit e) => WithEdit(new Ticket(e.Id, e.Version), e.Stars, e.Tags, e.HasCamera, e.Camera, e.HasLens, e.Lens);
+        var prepared = edits.Select(e => (Edit: e, Photo: Check(e))).ToArray();
+        // Pre-verify every file and its write permissions before modifying anything on disk.
+        await Task.Run(() =>
+        {
+            foreach (var (e, photo) in prepared)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (e.HasCamera || e.HasLens) PhotoMetadata.VerifyWritable(photo);
+                else VerifyEdit(photo);
+            }
+        }, cancel);
+        cancel.ThrowIfCancellationRequested();
+
+        var updated = new List<Photo>(prepared.Length);
+        int exifCount = 0, xmpCount = 0;
+        bool committedAny = false;
+        try
+        {
+            foreach (var (e, _) in prepared)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var current = Check(e);
+                if (e.HasCamera || e.HasLens)
+                {
+                    var (next, kind) = await Task.Run(() =>
+                        PhotoMetadata.WritePhotoGear(current, e.HasCamera, e.Camera, e.HasLens, e.Lens), cancel);
+                    Save([next]);
+                    updated.Add(next);
+                    if (kind == "exif") exifCount++; else xmpCount++;
+                    committedAny = true;
+                }
+                else
+                {
+                    Save([current]);
+                    updated.Add(current);
+                    committedAny = true;
+                }
+            }
+        }
+        catch (Exception ex) when (committedAny)
+        {
+            throw new PartialFileWriteException(ex.Message, ex);
+        }
+        return (updated, new FileWriteSummary(exifCount, xmpCount), false);
+    }
+
     public void Dispose() => db.Dispose();
 }
+
+internal sealed class PartialFileWriteException(string message, Exception inner) : IOException(message, inner);

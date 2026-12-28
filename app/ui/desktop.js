@@ -533,54 +533,91 @@ function step(n,modifiers) {
   const next=rows[rows.findIndex(p=>p.id===selected)+n];
   if(next)choose(next.id,modifiers);
 }
-function captureGearBefore(p,nextGear) {
+function captureGearBefore(p,nextGear,writeFile=false) {
   const saved={};
-  if('camera' in nextGear)saved.camera=p.cameraOverride??null;
-  if('lens' in nextGear)saved.lens=p.lensOverride??null;
+  if('camera' in nextGear){
+    saved.camera=p.cameraOverride??null;
+    if(writeFile)saved.fileCamera=p.exifCamera??'';
+  }
+  if('lens' in nextGear){
+    saved.lens=p.lensOverride??null;
+    if(writeFile)saved.fileLens=p.exifLens??'';
+  }
   return saved;
 }
-function applyGearSnapshot(p,gear) {
+function gearUndoPayload(p,savedGear,writeFile) {
+  const out={};
+  const synced=writeFile&&!p?.mediaOnly;
+  if('camera' in savedGear)out.camera=synced?savedGear.fileCamera:savedGear.camera;
+  if('lens' in savedGear)out.lens=synced?savedGear.fileLens:savedGear.lens;
+  return out;
+}
+function applyGearSnapshot(p,gear,writeFile=false) {
   if(!p||!gear)return;
   const info={...(p.info||{})};
+  const synced=writeFile&&!p.mediaOnly;
   if('camera' in gear){
-    p.cameraOverride=gear.camera;
-    info.camera=gear.camera==null?(p.exifCamera??null):(gear.camera||null);
+    if(synced&&gear.camera!==null){
+      p.exifCamera=gear.camera||null;
+      p.cameraOverride=null;
+      info.camera=gear.camera||null;
+    }else{
+      p.cameraOverride=gear.camera;
+      info.camera=gear.camera==null?(p.exifCamera??null):(gear.camera||null);
+    }
   }
   if('lens' in gear){
-    p.lensOverride=gear.lens;
-    info.lens=gear.lens==null?(p.exifLens??null):(gear.lens||null);
+    if(synced&&gear.lens!==null){
+      p.exifLens=gear.lens||null;
+      p.lensOverride=null;
+      info.lens=gear.lens||null;
+    }else{
+      p.lensOverride=gear.lens;
+      info.lens=gear.lens==null?(p.exifLens??null):(gear.lens||null);
+    }
   }
   p.info=info;
 }
-function submitEdit(items,field,values,undoEntry) {
+function formatFileWriteNote(fw) {
+  if(!fw)return '';
+  const parts=[];
+  if(fw.exif>0)parts.push(fw.exif===1&&!fw.xmp&&!fw.skipped?'已写入 EXIF':'写入 '+fw.exif+' 张 EXIF');
+  if(fw.xmp>0)parts.push(fw.xmp===1&&!fw.exif&&!fw.skipped?'已更新 .xmp':'更新 '+fw.xmp+' 个 .xmp');
+  if(fw.skipped>0)parts.push(fw.skippedReason||(fw.skipped+' 张仅保存到图库'));
+  return parts.join('、');
+}
+function submitEdit(items,field,values,undoEntry,options={}) {
   const editId=++editSequence;
-  const entry=undoEntry||{album,filter,tag:tagFilter,mapGroup:album==='map'?mapGroup:null,camera:cameraFilter,lens:lensFilter,big,selected,editId,field,
-    before:new Map(items.map(p=>[p.id,field==='gear'?{...key(p),gear:captureGearBefore(p,values.get(p.id))}:{...key(p),[field]:p[field]}]))};
+  const writeFile=undoEntry?!!undoEntry.writeFile:!!options.writeFile;
+  const entry=undoEntry||{album,filter,tag:tagFilter,mapGroup:album==='map'?mapGroup:null,camera:cameraFilter,lens:lensFilter,big,selected,editId,field,writeFile,
+    before:new Map(items.map(p=>[p.id,field==='gear'?{...key(p),gear:captureGearBefore(p,values.get(p.id),writeFile)}:{...key(p),[field]:p[field]}]))};
   if(!undoEntry)history.push(entry);
   const changes=items.map(p=>{
     if(field==='gear'){
-      const g=undoEntry?entry.before.get(p.id).gear:values.get(p.id);
+      const g=undoEntry?gearUndoPayload(p,entry.before.get(p.id).gear,writeFile):values.get(p.id);
       return {...key(p),gear:g};
     }
     return {...key(p),[field]:undoEntry?entry.before.get(p.id)[field]:values.get(p.id)};
   });
-  pendingEdits.set(editId,{entry,field,changes:new Map(changes.map(c=>[c.id,c])),undo:!!undoEntry});
+  pendingEdits.set(editId,{entry,field,writeFile,toastText:options.toastText||null,changes:new Map(changes.map(c=>[c.id,c])),undo:!!undoEntry});
   const wire=changes.map(c=>field==='gear'?{id:c.id,version:c.version,...c.gear}:c);
-  send('edit',wire.length===1?{...wire[0],editId}:{items:wire,editId});
+  const payload=wire.length===1?{...wire[0],editId}:{items:wire,editId};
+  if(writeFile)payload.writeFile=true;
+  send('edit',payload);
   for(const change of changes){
-    if(field==='gear')applyGearSnapshot(photos.get(change.id),change.gear);
+    if(field==='gear')applyGearSnapshot(photos.get(change.id),change.gear,writeFile);
     else photos.get(change.id)[field]=change[field];
   }
 }
 function mergePhoto(p) {
   // Reapply queued edits after a scan or failed write, rebasing each undo
   // value independently so a mixed selection restores its original values.
-  for(const {entry,field,changes,undo} of pendingEdits.values()) {
+  for(const {entry,field,writeFile,changes,undo} of pendingEdits.values()) {
     const change=changes.get(p.id);
     if(!change||change.version!==p.version)continue;
     if(field==='gear'){
-      if(!undo)entry.before.get(p.id).gear=captureGearBefore(p,change.gear);
-      applyGearSnapshot(p,change.gear);
+      if(!undo)entry.before.get(p.id).gear=captureGearBefore(p,change.gear,writeFile);
+      applyGearSnapshot(p,change.gear,writeFile);
     }else{
       if(!undo)entry.before.get(p.id)[field]=p[field];
       p[field]=change[field];
@@ -603,10 +640,26 @@ function validEntry(entry) {
   return true;
 }
 function pruneHistory() {history=history.filter(validEntry)}
-function editResult({editId,error,photo,photos:corrections}) {
+function editResult({editId,error,photo,photos:corrections,fileWrite,partial}) {
   const command=pendingEdits.get(editId);
   pendingEdits.delete(editId);
-  if(!command||!error)return;
+  if(!command)return;
+  if(!error) {
+    const updated=corrections||(photo?[photo]:[]);
+    if(updated.length) {
+      updated.forEach(mergePhoto);
+      draw(false,false);
+      if(gearDialog.isOpen())gearDialog.refresh();
+    }
+    if(fileWrite) {
+      const note=formatFileWriteNote(fileWrite);
+      if(note) {
+        if(command.undo)message('已撤销 · '+note,false);
+        else if(command.toastText)message(command.toastText+' · '+note,true);
+      }
+    }
+    return;
+  }
   const {entry,undo}=command;
   if(tagDialog.isOpen())tagDialog.close();
   if(gearDialog.isOpen())gearDialog.close();
@@ -627,7 +680,7 @@ function editResult({editId,error,photo,photos:corrections}) {
   $('toast').hidden=true;
   draw(false,false);
   dialog('操作未完成','<p class="path">'+esc(error)+'</p><p>'+
-    (entry.before.size>1?'这批更改均未保存。':'')+'请检查目录并刷新图库。</p>');
+    (partial?'部分照片已写入，失败项未修改。':entry.before.size>1?'这批更改均未保存。':'')+'请检查目录并刷新图库。</p>');
 }
 function rate(value) {
   const p=current(), items=selection.items(rows,p), many=selection.many;
@@ -676,7 +729,7 @@ function undo() {
   draw();
   if(tagDialog.isOpen())tagDialog.refresh();
   if(gearDialog.isOpen())gearDialog.refresh();
-  message('已撤销 · '+(items.length>1?items.length+' 张照片':items[0].file));
+  message(h.writeFile?'正在撤销并恢复文件…':'已撤销 · '+(items.length>1?items.length+' 张照片':items[0].file));
 }
 function sidebar(open) {
   $('layout').classList.toggle('open',narrow()&&open);
@@ -973,7 +1026,7 @@ function openTagDialog(ids){
   if(!list.some(p=>!p.offline))return message('所选 '+list.length+' 张照片全部离线，请重新连接目录后刷新。');
   tagDialog.open(list.map(p=>p.id));
 }
-function applyGearChanges(changes,text){
+function applyGearChanges(changes,text,opts={}){
   const all=[];
   for(const c of changes){
     const p=photos.get(c.id);
@@ -985,7 +1038,19 @@ function applyGearChanges(changes,text){
     message(all.length>1?'选区中有离线照片，请先取消选中或重新连接':'文件离线，请刷新图库');
     return false;
   }
+  const writeFile=!!opts.writeFile;
   const changed=all.filter(({p,c})=>{
+    if(writeFile&&!p.mediaOnly){
+      const camDiff='camera' in c && (
+        (c.camera===null && p.cameraOverride!=null) ||
+        (c.camera!==null && ((p.exifCamera??'')!==c.camera || p.cameraOverride!=null))
+      );
+      const lenDiff='lens' in c && (
+        (c.lens===null && p.lensOverride!=null) ||
+        (c.lens!==null && ((p.exifLens??'')!==c.lens || p.lensOverride!=null))
+      );
+      return camDiff||lenDiff;
+    }
     const camDiff='camera' in c && (p.cameraOverride??null)!==c.camera;
     const lenDiff='lens' in c && (p.lensOverride??null)!==c.lens;
     return camDiff||lenDiff;
@@ -1000,10 +1065,10 @@ function applyGearChanges(changes,text){
   }));
   lockOrder();
   $('toast').hidden=true;
-  submitEdit(items,'gear',values);
+  submitEdit(items,'gear',values,null,{writeFile,toastText:text});
   if(big)showHint=false;
   draw();
-  message(text,true);
+  message(writeFile?text+' · 正在写入文件…':text,!writeFile);
   return true;
 }
 function openGearDialog(ids,initialTab='camera'){

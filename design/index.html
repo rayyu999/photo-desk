@@ -366,6 +366,10 @@
   <input id="gearSearch" type="search" autocomplete="off" spellcheck="false" enterkeyhint="done" placeholder="筛选机身型号，或输入自定义机身后回车" aria-describedby="gearHint" aria-controls="gearChoices">
   <p id="gearHint" role="status"></p>
   <div id="gearChoices" class="gearChoices" role="listbox" aria-label="可选设备与镜头"></div>
+  <label class="gearSync" id="gearSyncWrap">
+    <input type="checkbox" id="gearSyncFile" checked>
+    <span><b>同步写入文件</b><small id="gearSyncNote">JPEG 无损写入 EXIF，RAW 生成 .xmp 伴随文件</small></span>
+  </label>
   <div class="dialogActions">
     <button type="button" class="secondary" id="gearRestore" hidden>恢复原始机身</button>
     <button type="button" class="primary" id="gearDone">完成</button>

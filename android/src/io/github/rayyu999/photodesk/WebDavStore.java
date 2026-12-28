@@ -589,6 +589,58 @@ final class WebDavStore {
         throw statusError(code, "WebDAV 删除文件失败");
     }
 
+    byte[] readBytes(CredentialStore.Server server, String relPath, int maxBytes) throws IOException {
+        try (InputStream in = source(server, relPath).open()) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[65536];
+            int total = 0;
+            for (int n; (n = in.read(buf)) != -1; ) {
+                total += n;
+                if (total > maxBytes) throw new IOException("远程文件过大，超出元数据写入上限");
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private void putBytes(CredentialStore.Server server, String relPath, byte[] data) throws IOException {
+        String url = buildUrl(server, relPath, false);
+        Map<String, String> h = new LinkedHashMap<>();
+        h.put("Content-Type", "application/octet-stream");
+        Response r = send(server, "PUT", url, h, data);
+        int code = r.status;
+        r.closeQuietly();
+        if (code == 200 || code == 201 || code == 204) return;
+        throw statusError(code, "WebDAV 写入文件失败");
+    }
+
+    void writeFileAtomic(CredentialStore.Server server, String relPath, byte[] data) throws IOException {
+        String norm = RemoteEntry.normalizeRel(relPath);
+        int slash = norm.lastIndexOf('/');
+        String dir = slash >= 0 ? norm.substring(0, slash + 1) : "";
+        String id = java.util.UUID.randomUUID().toString().replace("-", "");
+        String tempRel = dir + ".photodesk-meta-" + id + ".tmp";
+        String bakRel = dir + ".photodesk-bak-" + id + ".tmp";
+        boolean movedOriginal = false;
+        try {
+            putBytes(server, tempRel, data);
+            if (exists(server, norm)) {
+                move(server, norm, bakRel);
+                movedOriginal = true;
+            }
+            move(server, tempRel, norm);
+            if (movedOriginal) {
+                try { delete(server, bakRel); } catch (Exception ignored) { }
+            }
+        } catch (IOException e) {
+            if (movedOriginal) {
+                try { if (!exists(server, norm)) move(server, bakRel, norm); } catch (Exception ignored) { }
+            }
+            try { if (exists(server, tempRel)) delete(server, tempRel); } catch (Exception ignored) { }
+            throw e;
+        }
+    }
+
     static List<RemoteEntry> parsePropfind(byte[] xml, String basePath, String selfPath, boolean includeSelf) throws IOException {
         List<RemoteEntry> results = new ArrayList<>();
         try {

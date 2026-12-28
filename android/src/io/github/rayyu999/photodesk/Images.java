@@ -199,11 +199,16 @@ final class Images {
 
     static void export(ContentResolver resolver, Uri uri, String name, JSONObject options,
                        OutputStream out) throws Exception {
-        export(ImageSource.fromUri(resolver, uri), name, options, out);
+        export(ImageSource.fromUri(resolver, uri), name, options, out, null);
     }
 
     static void export(ImageSource src, String name, JSONObject options,
                        OutputStream out) throws Exception {
+        export(src, name, options, out, null);
+    }
+
+    static void export(ImageSource src, String name, JSONObject options,
+                       OutputStream out, JSONObject meta) throws Exception {
         if (out == null) throw new IllegalArgumentException("缺少导出位置");
         if (options == null) options = new JSONObject();
 
@@ -278,9 +283,24 @@ final class Images {
             Bitmap.CompressFormat codec = "png".equals(format)
                     ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG;
             // The caller owns out; flush what we write, never close it.
-            BufferedOutputStream buffered = new BufferedOutputStream(out, 64 * 1024);
-            if (!frame.compress(codec, quality, buffered)) throw new IOException("无法编码相框图片");
-            buffered.flush();
+            if (!"png".equals(format) && meta != null) {
+                ByteArrayOutputStream mem = new ByteArrayOutputStream(256 * 1024);
+                if (!frame.compress(codec, quality, mem)) throw new IOException("无法编码相框图片");
+                String cam = meta.isNull("camera") ? null : meta.optString("camera", null);
+                String lens = meta.isNull("lens") ? null : meta.optString("lens", null);
+                String date = meta.isNull("date") ? null : meta.optString("date", null);
+                boolean fromExif = meta.optBoolean("fromExif", false);
+                JSONObject loc = meta.optJSONObject("location");
+                Double lat = loc != null && loc.has("lat") ? loc.optDouble("lat") : null;
+                Double lon = loc != null && loc.has("lon") ? loc.optDouble("lon") : null;
+                byte[] bytes = PhotoMetadata.injectFrameExif(mem.toByteArray(), cam, lens, date, fromExif, lat, lon);
+                out.write(bytes);
+                out.flush();
+            } else {
+                BufferedOutputStream buffered = new BufferedOutputStream(out, 64 * 1024);
+                if (!frame.compress(codec, quality, buffered)) throw new IOException("无法编码相框图片");
+                buffered.flush();
+            }
         } finally {
             if (photo != null) photo.recycle();
             if (frame != null) frame.recycle();

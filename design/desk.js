@@ -367,17 +367,31 @@ function change(kind,value){
   else if(many)message(items.length+' 张照片'+(value?'已评 '+value+' 星':'已清空评分'),true);
   else if(auto||current!==before)message(before.file+(value?' 已评 '+value+' 星':' 已清空评分'),true);
 }
-function applyDemoGear(p,gear){
+function applyDemoGear(p,gear,writeFile=false){
   if(p.exifCamera===undefined)p.exifCamera=p.info?.camera??null;
   if(p.exifLens===undefined)p.exifLens=p.info?.lens??null;
   p.info={...(p.info||{})};
+  if('exifCamera' in gear)p.exifCamera=gear.exifCamera;
+  if('exifLens' in gear)p.exifLens=gear.exifLens;
   if('camera' in gear){
-    p.cameraOverride=gear.camera;
-    p.info.camera=gear.camera==null?p.exifCamera:(gear.camera||null);
+    if(writeFile&&gear.camera!==null){
+      p.exifCamera=gear.camera||null;
+      p.cameraOverride=null;
+      p.info.camera=gear.camera||null;
+    }else{
+      p.cameraOverride=gear.camera;
+      p.info.camera=gear.camera==null?p.exifCamera:(gear.camera||null);
+    }
   }
   if('lens' in gear){
-    p.lensOverride=gear.lens;
-    p.info.lens=gear.lens==null?p.exifLens:(gear.lens||null);
+    if(writeFile&&gear.lens!==null){
+      p.exifLens=gear.lens||null;
+      p.lensOverride=null;
+      p.info.lens=gear.lens||null;
+    }else{
+      p.lensOverride=gear.lens;
+      p.info.lens=gear.lens==null?p.exifLens:(gear.lens||null);
+    }
   }
 }
 function undo(){
@@ -606,25 +620,40 @@ const tagDialog=PhotoTags.mountDialog($('tagDialog'),{
   }
 });
 $('tagCurrent').onclick=()=>openTagDialog();
-function applyGearChanges(changes,text){
+function applyGearChanges(changes,text,opts={}){
   if(failed()||inBin())return false;
+  const writeFile=!!opts.writeFile;
   const byId=new Map(changes.map(c=>[c.id,c]));
   const changed=changes.map(c=>list.find(p=>p.i===c.id)).filter(p=>{
     if(!p||p.trashed)return false;
     const c=byId.get(p.i);
+    if(writeFile){
+      const exifCam=p.exifCamera===undefined?(p.info?.camera??null):p.exifCamera;
+      const exifLen=p.exifLens===undefined?(p.info?.lens??null):p.exifLens;
+      const camDiff='camera' in c && ((c.camera===null&&p.cameraOverride!=null)||(c.camera!==null&&((exifCam??'')!==c.camera||p.cameraOverride!=null)));
+      const lenDiff='lens' in c && ((c.lens===null&&p.lensOverride!=null)||(c.lens!==null&&((exifLen??'')!==c.lens||p.lensOverride!=null)));
+      return camDiff||lenDiff;
+    }
     return ('camera' in c && (p.cameraOverride??null)!==c.camera)||('lens' in c && (p.lensOverride??null)!==c.lens);
   });
   if(!changed.length)return true;
   const before=current;
   history.push({before,kind:'gear',saved:changed.map(p=>{
     const c=byId.get(p.i), prev={};
-    if('camera' in c)prev.camera=p.cameraOverride??null;
-    if('lens' in c)prev.lens=p.lensOverride??null;
+    if('camera' in c){
+      prev.camera=p.cameraOverride??null;
+      prev.exifCamera=p.exifCamera===undefined?(p.info?.camera??null):p.exifCamera;
+    }
+    if('lens' in c){
+      prev.lens=p.lensOverride??null;
+      prev.exifLens=p.exifLens===undefined?(p.info?.lens??null):p.exifLens;
+    }
     return {p,value:prev};
   }),album,filter,tag:tagFilter,mapGroup:album==='map'?mapGroup:null,camera:cameraFilter,lens:lensFilter,mode});
-  for(const p of changed)applyDemoGear(p,byId.get(p.i));
+  for(const p of changed)applyDemoGear(p,byId.get(p.i),writeFile);
   if(mode==='big')hinted=true;
-  draw();message(text,true);
+  const suffix=writeFile?(changed.every(p=>/\.jpe?g$/i.test(p.file||''))?' · 已模拟写入 EXIF':' · 已模拟写入文件'):'';
+  draw();message(text+suffix,true);
   return true;
 }
 function openGearDialog(ids,initialTab='camera'){
@@ -635,6 +664,7 @@ function openGearDialog(ids,initialTab='camera'){
 }
 const gearDialog=PhotoGear.mountEditDialog($('gearDialog'),{
   idOf:p=>p.i,
+  isDemo:true,
   resolve:ids=>ids.map(i=>list.find(p=>p.i===i)).filter(Boolean),
   library:()=>list.filter(p=>!p.trashed),
   apply:applyGearChanges,

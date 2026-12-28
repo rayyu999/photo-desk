@@ -45,7 +45,7 @@ internal record GeoPoint(double Lat, double Lon)
 }
 internal record Details(int Width, int Height, int Orientation, string Date, string? Camera, string? Lens, bool FromExif,
                         PreviewRegion? Preview = null, GeoPoint? Location = null, bool LocationChecked = false,
-                        int MetaVersion = 0);
+                        int MetaVersion = 0, string? XmpStamp = null);
 // Tags are stored newline-separated so Photo record equality stays value-based
 // across journal round trips; normalized tags never contain newlines.
 internal static class PhotoTags
@@ -152,6 +152,12 @@ internal static class Imaging
             }
         }
         catch (Exception ex) when (ex is NotSupportedException or COMException or ArgumentException or FormatException) { }
+        if (rawExtension == null && decoder is JpegBitmapDecoder && input.CanSeek)
+        {
+            var (utf8Cam, utf8Lens) = PhotoMetadata.ReadJpegExifGear(input);
+            if (utf8Cam != null) camera = utf8Cam;
+            if (utf8Lens != null) lens = utf8Lens;
+        }
         if (orientation >= 5) (width, height) = (height, width);
         return new Details(width, height, orientation, date.ToString("yyyy.MM.dd HH:mm:ss", CultureInfo.InvariantCulture),
                            camera, lens, fromExif, Location: location, LocationChecked: true, MetaVersion: MetaVersion);
@@ -286,7 +292,7 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
     public List<Issue> Issues { get; } = [];
     public HashSet<string> Seen { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    sealed record Entry(string Path, bool Photo = false, Exception? Error = null, Found? Result = null, long Bytes = -1, long Written = 0);
+    sealed record Entry(string Path, bool Photo = false, Exception? Error = null, Found? Result = null, long Bytes = -1, long Written = 0, string? XmpStamp = null);
 
     IEnumerable<Entry> Walk(Folder root, CancellationToken cancel)
     {
@@ -304,6 +310,8 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
                 files = new DirectoryInfo(dir).EnumerateFileSystemInfos().GetEnumerator();
             }
             catch (Exception ex) { failure = ex; }
+            var dirPhotos = new List<Entry>();
+            Dictionary<string, string>? xmpByLower = null;
             using (files)
             {
                 while (files != null)
@@ -326,9 +334,30 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
                     if (rejected != null) yield return new(file.FullName, Error: rejected);
                     else if (file is DirectoryInfo) pending.Push(file.FullName);
                     else if (file is FileInfo fi)
-                        yield return new(fi.FullName, LocalFile.Supported(fi.Name), Bytes: fi.Length, Written: fi.LastWriteTimeUtc.ToFileTimeUtc());
+                    {
+                        if (fi.Extension.Equals(".xmp", StringComparison.OrdinalIgnoreCase))
+                        {
+                            xmpByLower ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                            xmpByLower[fi.Name] = $"{fi.Length}:{fi.LastWriteTimeUtc.ToFileTimeUtc()}";
+                        }
+                        if (LocalFile.Supported(fi.Name))
+                            dirPhotos.Add(new(fi.FullName, true, Bytes: fi.Length, Written: fi.LastWriteTimeUtc.ToFileTimeUtc()));
+                        else yield return new(fi.FullName, false, Bytes: fi.Length, Written: fi.LastWriteTimeUtc.ToFileTimeUtc());
+                    }
                     else yield return new(file.FullName, LocalFile.Supported(file.Name));
                 }
+            }
+            foreach (var p in dirPhotos)
+            {
+                string? xmpStamp = null;
+                if (xmpByLower != null && !PhotoMetadata.IsJpegPath(p.Path))
+                {
+                    var name = Path.GetFileName(p.Path);
+                    var stem = Path.GetFileNameWithoutExtension(p.Path);
+                    if (!xmpByLower.TryGetValue(stem + ".xmp", out xmpStamp))
+                        xmpByLower.TryGetValue(name + ".xmp", out xmpStamp);
+                }
+                yield return xmpStamp != null ? p with { XmpStamp = xmpStamp } : p;
             }
             if (failure != null) yield return new(dir, Error: failure);
         }
@@ -337,9 +366,29 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
     internal static Found Read(string path, Photo? old)
     {
         using var file = LocalFile.OpenScanned(path, out var stamp, out var legacy);
-        var info = old?.Info.LocationChecked == true && old.Info.MetaVersion == Imaging.MetaVersion &&
-                   stamp.Matches(old.Stamp, legacy) ? old.Info :
+        var xmpPath = PhotoMetadata.FindSidecar(path);
+        var xmpStamp = PhotoMetadata.SidecarStamp(xmpPath);
+        var unchanged = old?.Info.LocationChecked == true && old.Info.MetaVersion == Imaging.MetaVersion &&
+                        stamp.Matches(old.Stamp, legacy);
+        var info = unchanged && old!.Info.XmpStamp == xmpStamp ? old.Info :
             LocalFile.IsRaw(path) ? RawImage.ReadInfo(file, stamp, path) : Imaging.ReadInfo(file, stamp);
+        if (!PhotoMetadata.IsJpegPath(path) && !(unchanged && old!.Info.XmpStamp == xmpStamp))
+        {
+            if (xmpPath != null && xmpStamp != null)
+            {
+                var xmp = PhotoMetadata.ReadSidecar(xmpPath);
+                info = info with
+                {
+                    Camera = xmp.HasCamera ? xmp.Camera : info.Camera,
+                    Lens = xmp.HasLens ? xmp.Lens : info.Lens,
+                    XmpStamp = xmpStamp
+                };
+            }
+            else if (info.XmpStamp != null)
+            {
+                info = info with { XmpStamp = null };
+            }
+        }
         return new(path, stamp, info, legacy);
     }
 
@@ -358,9 +407,10 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
         }
     }
 
-    internal static bool CanReuseUnchanged(long bytes, long written, string path, Photo? old) =>
+    internal static bool CanReuseUnchanged(long bytes, long written, string path, Photo? old, string? xmpStamp = null) =>
         old != null && !old.Offline &&
         old.Info.LocationChecked && old.Info.MetaVersion == Imaging.MetaVersion &&
+        old.Info.XmpStamp == xmpStamp &&
         (old.Stamp.Identity.StartsWith("i:", StringComparison.Ordinal) || old.Stamp.Identity.StartsWith("h:", StringComparison.Ordinal)) &&
         bytes >= 0 && old.Stamp.Bytes == bytes && old.Stamp.Written == written &&
         string.Equals(old.Path, path, StringComparison.Ordinal);
@@ -381,7 +431,7 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
                 if (entry.Photo)
                 {
                     var old = known.GetValueOrDefault(entry.Path);
-                    if (fastUnchanged && read == null && CanReuseUnchanged(entry.Bytes, entry.Written, entry.Path, old))
+                    if (fastUnchanged && read == null && CanReuseUnchanged(entry.Bytes, entry.Written, entry.Path, old, entry.XmpStamp))
                     {
                         entry = entry with { Result = new Found(old!.Path, old.Stamp, old.Info) };
                     }

@@ -157,7 +157,22 @@ enum Media {
         return formatter.date(from: text)
     }
 
-    static func readInfo(path: String, stamp: Stamp) throws -> Details {
+    static func readEmbeddedGear(path: String) throws -> (camera: String?, lens: String?) {
+        let url = URL(fileURLWithPath: path)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetCount(source) >= 1,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else {
+            return (nil, nil)
+        }
+        let tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
+        let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any]
+        let camera = cleanMeta(text(tiff?[kCGImagePropertyTIFFModel as String]))
+        let lens = combineLens(make: cleanMeta(text(exif?[kCGImagePropertyExifLensMake as String])),
+                               model: cleanMeta(text(exif?[kCGImagePropertyExifLensModel as String])))
+        return (camera, lens)
+    }
+
+    static func readInfo(path: String, stamp: Stamp, sidecarPath: String? = nil) throws -> Details {
         let url = URL(fileURLWithPath: path)
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               CGImageSourceGetCount(source) >= 1,
@@ -174,9 +189,20 @@ enum Media {
         let tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
         let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any]
         let gps = props[kCGImagePropertyGPSDictionary as String] as? [String: Any]
-        let camera = cleanMeta(text(tiff?[kCGImagePropertyTIFFModel as String]))
-        let lens = combineLens(make: cleanMeta(text(exif?[kCGImagePropertyExifLensMake as String])),
+        var camera = cleanMeta(text(tiff?[kCGImagePropertyTIFFModel as String]))
+        var lens = combineLens(make: cleanMeta(text(exif?[kCGImagePropertyExifLensMake as String])),
                                model: cleanMeta(text(exif?[kCGImagePropertyExifLensModel as String])))
+        var xmpStamp: String? = nil
+        if !PhotoMetadata.isJpegPath(path) {
+            let xmpPath = sidecarPath ?? PhotoMetadata.findSidecar(for: path)
+            if let xmpPath, let st = PhotoMetadata.sidecarStamp(xmpPath) {
+                xmpStamp = st
+                if let xmp = PhotoMetadata.readSidecar(at: xmpPath) {
+                    if xmp.hasCamera { camera = xmp.camera }
+                    if xmp.hasLens { lens = xmp.lens }
+                }
+            }
+        }
         let candidates: [String?] = [
             text(exif?[kCGImagePropertyExifDateTimeOriginal as String]),
             text(exif?[kCGImagePropertyExifDateTimeDigitized as String]),
@@ -205,7 +231,7 @@ enum Media {
         if orientation >= 5 { swap(&width, &height) }
         return Details(width: width, height: height, orientation: orientation, date: formatDate(date),
                        camera: camera, lens: lens, fromExif: fromExif, location: location,
-                       locationChecked: true, metaVersion: metaVersion)
+                       locationChecked: true, metaVersion: metaVersion, xmpStamp: xmpStamp)
     }
 
     static func loadOriented(path: String, maxPixel: Int) throws -> CGImage {
@@ -341,7 +367,14 @@ enum FrameExport {
         ctx.draw(image, in: CGRect(x: x, y: y, width: w, height: h))
         guard let composed = ctx.makeImage() else { throw fail("无法生成相框图片") }
         let quality = options.quality ?? (options.original ? 100 : 95)
-        let data = try Media.encode(composed, format: options.format, quality: Double(quality) / 100.0)
+        var data = try Media.encode(composed, format: options.format, quality: Double(quality) / 100.0)
+        if options.format == "jpg" {
+            let effCam = photo.cameraOverride != nil ? (photo.cameraOverride!.isEmpty ? nil : photo.cameraOverride) : photo.info.camera
+            let effLens = photo.lensOverride != nil ? (photo.lensOverride!.isEmpty ? nil : photo.lensOverride) : photo.info.lens
+            data = PhotoMetadata.injectFrameExif(jpeg: data, camera: effCam, lens: effLens,
+                                                 date: photo.info.date, fromExif: photo.info.fromExif,
+                                                 location: photo.info.location)
+        }
         if cancel() { throw fail("已停止") }
         guard isDirectoryPath(directory) else { throw FrameDirectoryError(message: "导出文件夹不存在或不可用") }
         let scratch = directory + "/.photodesk-" + uuidHex() + ".tmp"

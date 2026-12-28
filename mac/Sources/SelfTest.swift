@@ -702,10 +702,192 @@ private func testEngine() {
     }
 }
 
+private func testPhotoMetadata() {
+    let fm = FileManager.default
+    let root = canonicalPath(NSTemporaryDirectory() + "/photodesk-meta-" + uuidHex())
+    defer { try? fm.removeItem(atPath: root) }
+
+    do {
+        try fm.createDirectory(atPath: root, withIntermediateDirectories: true)
+        // 1. JPEG without existing EXIF -> lossless EXIF write + ImageIO roundtrip + pixel scan preservation
+        let bareJpgPath = root + "/bare.jpg"
+        check(writeImage(path: bareJpgPath, image: makeImage(width: 120, height: 80, r: 0.3, g: 0.5, b: 0.7)), "meta bare sample")
+        let bareBefore = try Data(contentsOf: URL(fileURLWithPath: bareJpgPath))
+        let bareSosBefore = bareBefore.range(of: Data([0xFF, 0xDA]))!.lowerBound
+        let bareScanBefore = bareBefore.subdata(in: bareSosBefore..<bareBefore.count)
+
+        let patched1 = try PhotoMetadata.patchJpeg(data: bareBefore, hasCamera: true, camera: "FUJIFILM GFX 50R",
+                                                   hasLens: true, lens: "Mitakon Speedmaster 65mm F1.4")
+        let bareSosAfter = patched1.range(of: Data([0xFF, 0xDA]))!.lowerBound
+        let bareScanAfter = patched1.subdata(in: bareSosAfter..<patched1.count)
+        check(bareScanBefore == bareScanAfter, "jpeg lossless patch preserves entropy scan bytes verbatim")
+        try patched1.write(to: URL(fileURLWithPath: bareJpgPath))
+        let stamp1 = fileStamp(bareJpgPath)!
+        let info1 = try Media.readInfo(path: bareJpgPath, stamp: stamp1)
+        check(info1.camera == "FUJIFILM GFX 50R" && info1.lens == "Mitakon Speedmaster 65mm F1.4",
+              "ImageIO reads patched camera & lens from JPEG", "cam=\(String(describing: info1.camera)) lens=\(String(describing: info1.lens))")
+
+        // 2. Patch again preserving DateTimeOriginal, GPS, Orientation, and existing TIFF tags
+        let withExifJpg = PhotoMetadata.injectFrameExif(jpeg: bareBefore, camera: "FUJIFILM X-T50",
+                                                        lens: "XF16-55mmF2.8 R LM WR II",
+                                                        date: "2026.12.27 14:30:00", fromExif: true,
+                                                        location: GeoPoint(lat: 31.2304, lon: 121.4737))
+        let withExifPath = root + "/rich.jpg"
+        try withExifJpg.write(to: URL(fileURLWithPath: withExifPath))
+        let richBefore = try Media.readInfo(path: withExifPath, stamp: fileStamp(withExifPath)!)
+        check(richBefore.fromExif && richBefore.date == "2026.12.27 14:30:00" && richBefore.location != nil,
+              "frame EXIF injection writes date and GPS", "date=\(richBefore.date) loc=\(String(describing: richBefore.location))")
+
+        let repatched = try PhotoMetadata.patchJpeg(data: withExifJpg, hasCamera: false, camera: nil,
+                                                    hasLens: true, lens: "GF50mmF3.5 R LM WR")
+        try repatched.write(to: URL(fileURLWithPath: withExifPath))
+        let richAfter = try Media.readInfo(path: withExifPath, stamp: fileStamp(withExifPath)!)
+        check(richAfter.camera == "FUJIFILM X-T50" && richAfter.lens == "GF50mmF3.5 R LM WR" &&
+              richAfter.fromExif && richAfter.date == "2026.12.27 14:30:00" && richAfter.location != nil,
+              "re-patching lens preserves camera, DateTimeOriginal and GPS",
+              "cam=\(String(describing: richAfter.camera)) lens=\(String(describing: richAfter.lens)) date=\(richAfter.date)")
+
+        // Clear lens on JPEG
+        let cleared = try PhotoMetadata.patchJpeg(data: repatched, hasCamera: false, camera: nil, hasLens: true, lens: "")
+        try cleared.write(to: URL(fileURLWithPath: withExifPath))
+        let clearedInfo = try Media.readInfo(path: withExifPath, stamp: fileStamp(withExifPath)!)
+        check(clearedInfo.camera == "FUJIFILM X-T50" && clearedInfo.lens == nil,
+              "clearing lens removes LensModel while keeping camera", "lens=\(String(describing: clearedInfo.lens))")
+
+        // 3. XMP sidecar non-destructive merge (preserving Lightroom crs:* attributes)
+        let lrXmp = """
+        <?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?>
+        <x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 7.0">
+         <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about=""
+            xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+            crs:Exposure2012="+0.50"
+            crs:Contrast2012="+15"/>
+         </rdf:RDF>
+        </x:xmpmeta>
+        <?xpacket end="w"?>
+        """
+        let mergedLr = try PhotoMetadata.mergeXmpData(Data(lrXmp.utf8), hasCamera: true, camera: "FUJIFILM GFX 50R",
+                                                      hasLens: true, lens: "Mitakon Speedmaster 65mm F1.4",
+                                                      embeddedCamera: nil, embeddedLens: nil)
+        check(mergedLr != nil, "merging Lightroom XMP produces data")
+        let mergedStr = String(data: mergedLr!, encoding: .utf8) ?? ""
+        check(mergedStr.contains("Exposure2012") && mergedStr.contains("+0.50") && mergedStr.contains("Contrast2012"),
+              "merging Lightroom XMP preserves crs:* develop settings", mergedStr)
+        let parsedXmp = PhotoMetadata.readXmpData(mergedLr!)
+        check(parsedXmp.hasCamera && parsedXmp.camera == "FUJIFILM GFX 50R" &&
+              parsedXmp.hasLens && parsedXmp.lens == "Mitakon Speedmaster 65mm F1.4",
+              "XMP reader parses merged camera and lens", "\(parsedXmp)")
+
+        // 4. Engine end-to-end: JPEG writeFile + PNG(.xmp) writeFile + undo deletes empty Photo Desk XMP + fresh catalog reads both
+        let libDir = root + "/lib"
+        let home1 = root + "/home1"
+        let home2 = root + "/home2"
+        try fm.createDirectory(atPath: libDir, withIntermediateDirectories: true)
+        let jpgFile = libDir + "/shot1.jpg"
+        let pngFile = libDir + "/shot2.png"
+        check(writeImage(path: jpgFile, image: makeImage(width: 160, height: 120, r: 0.7, g: 0.4, b: 0.2)), "meta engine jpg")
+        check(writeImage(path: pngFile, image: makeImage(width: 160, height: 120, r: 0.2, g: 0.6, b: 0.8), format: "png"), "meta engine png")
+        let pngBeforeBytes = try Data(contentsOf: URL(fileURLWithPath: pngFile))
+
+        let hub1 = PreviewHub()
+        let previews1 = PreviewStore(home: home1)
+        let engine = try Engine(home: home1, previews: previews1, hub: hub1)
+        var sent: [[String: Any]] = []
+        engine.send = { msg in sent.append(msg) }
+        func waitType(_ t: String, from start: Int) -> [String: Any]? {
+            var found: [String: Any]?
+            let ok = waitUntil(6) {
+                if let m = sent.dropFirst(start).first(where: { ($0["type"] as? String) == t }) {
+                    found = m["data"] as? [String: Any]
+                    return true
+                }
+                return false
+            }
+            return ok ? found : nil
+        }
+
+        _ = try engine.catalog.register(folder: Folder(path: libDir, recursive: true))
+        var mark = sent.count
+        engine.receive(["action": "refresh"])
+        _ = waitType("done", from: mark)
+
+        let pJpg = engine.catalog.activeByPath(canonicalPath(jpgFile))!
+        let pPng = engine.catalog.activeByPath(canonicalPath(pngFile))!
+
+        mark = sent.count
+        engine.receive([
+            "action": "edit",
+            "editId": 101,
+            "writeFile": true,
+            "items": [
+                ["id": pJpg.id, "version": pJpg.version, "camera": "FUJIFILM GFX 50R", "lens": "Mitakon Speedmaster 65mm F1.4"],
+                ["id": pPng.id, "version": pPng.version, "camera": "FUJIFILM GFX 50R", "lens": "Mitakon Speedmaster 65mm F1.4"]
+            ]
+        ])
+        let editRes = waitType("editResult", from: mark)
+        let fw = editRes?["fileWrite"] as? [String: Any]
+        check(editRes?["error"] == nil && (fw?["exif"] as? Int) == 1 && (fw?["xmp"] as? Int) == 1,
+              "engine batch writeFile reports 1 exif + 1 xmp", "\(String(describing: editRes))")
+        let xmpFile = libDir + "/shot2.xmp"
+        check(fm.fileExists(atPath: xmpFile), "non-JPEG writeFile creates .xmp sidecar")
+        check((try Data(contentsOf: URL(fileURLWithPath: pngFile))) == pngBeforeBytes, "non-JPEG original bytes remain untouched")
+
+        // Verify a second independent device/catalog immediately reads both updated files!
+        let catalog2 = try Catalog(home: home2)
+        let folder2 = try catalog2.register(folder: Folder(path: libDir, recursive: true))
+        var scanned2: [ScannedFile] = []
+        _ = FolderScanner.scan(root: folder2, cacheDir: catalog2.cacheDir, job: ScanJob()) { scanned2.append(contentsOf: $0.files) }
+        _ = try catalog2.mergeFound(scanned2)
+        let pJpg2 = catalog2.activeByPath(canonicalPath(jpgFile))!
+        let pPng2 = catalog2.activeByPath(canonicalPath(pngFile))!
+        check(pJpg2.info.camera == "FUJIFILM GFX 50R" && pJpg2.info.lens == "Mitakon Speedmaster 65mm F1.4",
+              "fresh catalog reads written JPEG EXIF", "\(pJpg2.info)")
+        check(pPng2.info.camera == "FUJIFILM GFX 50R" && pPng2.info.lens == "Mitakon Speedmaster 65mm F1.4",
+              "fresh catalog reads written .xmp sidecar", "\(pPng2.info)")
+
+        // Undo clears JPEG EXIF and deletes empty Photo-Desk-owned .xmp
+        mark = sent.count
+        engine.receive([
+            "action": "edit",
+            "editId": 102,
+            "writeFile": true,
+            "items": [
+                ["id": pJpg.id, "version": pJpg.version, "camera": "", "lens": ""],
+                ["id": pPng.id, "version": pPng.version, "camera": "", "lens": ""]
+            ]
+        ])
+        let undoRes = waitType("editResult", from: mark)
+        check(undoRes?["error"] == nil, "undo writeFile succeeds", "\(String(describing: undoRes))")
+        check(!fm.fileExists(atPath: xmpFile), "clearing Photo Desk XMP deletes empty sidecar cleanly")
+
+        // FrameExport carries updated camera & lens into exported framed JPEG
+        let exportDir = root + "/export"
+        try fm.createDirectory(atPath: exportDir, withIntermediateDirectories: true)
+        var exportPhoto = engine.catalog.photos[pJpg.id]!
+        exportPhoto.cameraOverride = "Rolleiflex 3.5E2"
+        exportPhoto.lensOverride = "Planar 75mm F3.5"
+        let exportedPath = try FrameExport.write(photo: exportPhoto, directory: exportDir,
+                                                 options: FrameOptions(size: 1080, margin: 6, border: 0,
+                                                                       background: "white", borderAt: "photo",
+                                                                       format: "jpg", quality: 92),
+                                                 cancel: { false })
+        let exportedInfo = try Media.readInfo(path: exportedPath, stamp: fileStamp(exportedPath)!)
+        check(exportedInfo.camera == "Rolleiflex 3.5E2" && exportedInfo.lens == "Planar 75mm F3.5",
+              "FrameExport JPEG carries effective camera and lens EXIF",
+              "cam=\(String(describing: exportedInfo.camera)) lens=\(String(describing: exportedInfo.lens))")
+
+        engine.shutdown()
+    } catch {
+        check(false, "photo metadata test threw", errorText(of: error))
+    }
+}
+
 func runSelfTest() -> Bool {
     failures = []
     testCore()
     testEngine()
+    testPhotoMetadata()
     if failures.isEmpty {
         print("SELF-TEST PASSED")
         return true

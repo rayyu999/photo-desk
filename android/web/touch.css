@@ -409,5 +409,7 @@ nav summary{min-height:44px}
 #gearDialog #gearDone,#gearDialog #gearRestore{min-height:44px;padding:0 16px}
 .gearTabs button{height:38px;font-size:13.5px}
 .gearChoice{min-height:52px}
-.gearChoices{max-height:min(320px,42vh)}
+.gearChoices{max-height:min(280px,36vh)}
+.gearSync{min-height:48px;padding:10px 12px;gap:10px}
+.gearSync input{width:18px;height:18px;margin-top:2px}
 #gearDialog #toast{bottom:92px}

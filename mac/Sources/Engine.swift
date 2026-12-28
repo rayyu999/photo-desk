@@ -437,6 +437,7 @@ final class Engine {
 
     private func handleEdit(_ message: [String: Any]) {
         let editId = editId(message)
+        let writeFile = (message["writeFile"] as? Bool) ?? false
         if message["items"] != nil {
             let rawItems = message["items"] as? [Any] ?? []
             var ids: [String] = []
@@ -446,6 +447,7 @@ final class Engine {
                     ids.append(id)
                 }
             }
+            var committedAny = false
             do {
                 guard !rawItems.isEmpty else { throw fail("无效的批量操作") }
                 var edits: [PhotoEdit] = []
@@ -457,7 +459,7 @@ final class Engine {
                                            hasCamera: fields.hasCamera, camera: fields.camera,
                                            hasLens: fields.hasLens, lens: fields.lens))
                 }
-                var changes: [Photo] = []
+                var prepared: [(edit: PhotoEdit, photo: Photo)] = []
                 for e in edits {
                     let hasStars = e.stars != nil
                     let hasTags = e.tags != nil
@@ -466,16 +468,48 @@ final class Engine {
                                                         hasStars: hasStars, hasTags: hasTags,
                                                         hasCamera: e.hasCamera, camera: e.camera,
                                                         hasLens: e.hasLens, lens: e.lens)
-                    changes.append(photo)
+                    if writeFile && (e.hasCamera || e.hasLens) {
+                        try PhotoMetadata.verifyWritable(photoPath: photo.path)
+                    }
+                    prepared.append((e, photo))
                 }
-                try catalog.commitEdits(changes)
-                post("editResult", ["editId": editId])
+                if writeFile && prepared.contains(where: { $0.edit.hasCamera || $0.edit.hasLens }) {
+                    var summary = FileWriteSummary()
+                    var written: [Photo] = []
+                    for (e, photo) in prepared {
+                        if e.hasCamera || e.hasLens {
+                            let res = try PhotoMetadata.writePhotoGear(photo: photo,
+                                                                       hasCamera: e.hasCamera, camera: e.camera,
+                                                                       hasLens: e.hasLens, lens: e.lens)
+                            written.append(res.photo)
+                            if res.kind == "exif" { summary.exif += 1 } else { summary.xmp += 1 }
+                            try catalog.commitEdits([res.photo])
+                            committedAny = true
+                        } else {
+                            written.append(photo)
+                            try catalog.commitEdits([photo])
+                            committedAny = true
+                        }
+                    }
+                    syncPreviewHub()
+                    post("editResult", [
+                        "editId": editId,
+                        "photos": written.map(show),
+                        "fileWrite": summary.dict
+                    ])
+                } else {
+                    try catalog.commitEdits(prepared.map(\.photo))
+                    post("editResult", ["editId": editId])
+                }
             } catch {
+                if committedAny { syncPreviewHub() }
                 var corrections: [[String: Any]] = []
                 for id in ids {
                     if let p = catalog.photos[id], catalog.active(p) { corrections.append(show(p)) }
                 }
-                post("editResult", ["editId": editId, "error": errorText(of: error), "photos": corrections])
+                var payload: [String: Any] = ["editId": editId, "error": errorText(of: error), "photos": corrections]
+                if committedAny { payload["partial"] = true }
+                post("editResult", payload)
             }
         } else {
             let id = (message["id"] as? String) ?? ""
@@ -489,8 +523,24 @@ final class Engine {
                                                       hasStars: hasStars, hasTags: hasTags,
                                                       hasCamera: fields.hasCamera, camera: fields.camera,
                                                       hasLens: fields.hasLens, lens: fields.lens)
-                try catalog.commitEdits([changed])
-                post("editResult", ["editId": editId])
+                if writeFile && (fields.hasCamera || fields.hasLens) {
+                    try PhotoMetadata.verifyWritable(photoPath: changed.path)
+                    let res = try PhotoMetadata.writePhotoGear(photo: changed,
+                                                               hasCamera: fields.hasCamera, camera: fields.camera,
+                                                               hasLens: fields.hasLens, lens: fields.lens)
+                    try catalog.commitEdits([res.photo])
+                    syncPreviewHub()
+                    var summary = FileWriteSummary()
+                    if res.kind == "exif" { summary.exif = 1 } else { summary.xmp = 1 }
+                    post("editResult", [
+                        "editId": editId,
+                        "photo": show(res.photo),
+                        "fileWrite": summary.dict
+                    ])
+                } else {
+                    try catalog.commitEdits([changed])
+                    post("editResult", ["editId": editId])
+                }
             } catch {
                 let current: Any
                 if let p = catalog.photos[id], catalog.active(p) { current = show(p) } else { current = NSNull() }

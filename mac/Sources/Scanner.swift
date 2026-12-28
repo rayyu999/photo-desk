@@ -56,7 +56,12 @@ enum FolderScanner {
                 addIssue(dir, error.localizedDescription)
                 continue
             }
-            for name in entries.sorted() {
+            let sortedEntries = entries.sorted()
+            var xmpByLower: [String: String] = [:]
+            for name in sortedEntries where extName(name) == "xmp" {
+                xmpByLower[name.lowercased()] = dir == "/" ? "/" + name : dir + "/" + name
+            }
+            for name in sortedEntries {
                 if job.cancelled { break }
                 let path = dir == "/" ? "/" + name : dir + "/" + name
                 var st = stat()
@@ -90,10 +95,19 @@ enum FolderScanner {
                         let nsec = Int64(st.st_mtimespec.tv_nsec)
                         let stamp = Stamp(identity: "i:\(st.st_dev)-\(st.st_ino)", bytes: Int64(st.st_size),
                                           written: sec * 1_000_000_000 + nsec)
+                        let currentXmpStamp: String?
+                        if !PhotoMetadata.isJpegPath(name) {
+                            let stem = (name as NSString).deletingPathExtension.lowercased()
+                            let xmpPath = xmpByLower[stem + ".xmp"] ?? xmpByLower[name.lowercased() + ".xmp"]
+                            currentXmpStamp = xmpPath.flatMap { PhotoMetadata.sidecarStamp($0) }
+                        } else {
+                            currentXmpStamp = nil
+                        }
                         if let old = known[path],
                            old.stamp == stamp,
                            old.info.locationChecked,
-                           old.info.metaVersion == metaVersion {
+                           old.info.metaVersion == metaVersion,
+                           old.info.xmpStamp == currentXmpStamp {
                             seen.insert(path)
                             if old.offline {
                                 pending.append(ScannedFile(path: path, stamp: stamp, info: old.info))

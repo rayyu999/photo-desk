@@ -479,7 +479,16 @@ window.PhotoGear=(()=>{
     {name:'VILTROX AF 27mm F1.2 Pro',kw:'唯卓仕 27 1.2 大光圈 viltrox'}
   ];
 
-  // Shared single & batch camera/lens override dialog.
+  // Shared single & batch camera/lens override & metadata write dialog.
+  const SYNC_STORAGE_KEY='photoDesk.gearSyncFile';
+  function readSyncPref(){
+    try{const v=localStorage.getItem(SYNC_STORAGE_KEY);return v==null?true:v!=='0';}catch{return true}
+  }
+  function saveSyncPref(on){
+    try{localStorage.setItem(SYNC_STORAGE_KEY,on?'1':'0');}catch{}
+  }
+  function isJpegPhoto(p){return /\.jpe?g$/i.test(p?.file||p?.path||'')}
+
   function mountEditDialog(host,handlers){
     if(!host)return {open(){},close(){},refresh(){},isOpen:()=>false};
     const titleText=host.querySelector('#gearTitleText');
@@ -488,14 +497,43 @@ window.PhotoGear=(()=>{
     const search=host.querySelector('#gearSearch');
     const hint=host.querySelector('#gearHint');
     const list=host.querySelector('#gearChoices');
+    const syncWrap=host.querySelector('#gearSyncWrap');
+    const syncBox=host.querySelector('#gearSyncFile');
+    const syncNote=host.querySelector('#gearSyncNote');
     const restoreBtn=host.querySelector('#gearRestore');
     const closeBtn=host.querySelector('#gearClose');
     const doneBtn=host.querySelector('#gearDone');
     const idOf=handlers.idOf||(p=>p.id);
     const checkIco='<svg class="ico tick" aria-hidden="true"><use href="#check"/></svg>';
-    let ids=[], tab='camera';
+    let ids=[], tab='camera', syncFile=readSyncPref();
 
     const targets=()=>handlers.resolve(ids).filter(p=>p&&!p.trashed);
+    function updateSyncUi(ts){
+      if(!syncBox||!syncNote||!syncWrap)return {allReadOnly:false,effectiveWrite:false};
+      const allReadOnly=ts.length>0&&ts.every(p=>p.mediaOnly);
+      const someReadOnly=ts.some(p=>p.mediaOnly);
+      syncBox.checked=syncFile;
+      syncBox.disabled=allReadOnly;
+      syncWrap.classList.toggle('readonly',allReadOnly);
+      if(handlers.isDemo){
+        syncNote.textContent=syncFile
+          ?'演示模式仅模拟写入效果，桌面版与安卓版将写入真实文件'
+          :'仅保存在当前演示图库中，不修改原图 EXIF';
+      }else if(allReadOnly){
+        syncNote.textContent='系统相册照片受安卓权限限制，仅保存到 Photo Desk 图库';
+      }else if(!syncFile){
+        syncNote.textContent='仅保存在当前设备的 Photo Desk 图库中，不修改磁盘文件';
+      }else{
+        const writable=ts.filter(p=>!p.mediaOnly);
+        const jpgCount=writable.filter(isJpegPhoto).length;
+        const otherCount=writable.length-jpgCount;
+        if(someReadOnly)syncNote.textContent='授权目录/NAS 照片写入文件，系统相册照片仅保存到图库';
+        else if(jpgCount&&!otherCount)syncNote.textContent='将无损写入原图 EXIF（不重编码像素）';
+        else if(!jpgCount&&otherCount)syncNote.textContent='将在同目录生成或更新 .xmp 伴随文件（不改动原图）';
+        else syncNote.textContent='JPEG 无损写入 EXIF，RAW 生成 .xmp 伴随文件';
+      }
+      return {allReadOnly,effectiveWrite:syncFile&&!allReadOnly};
+    }
     function setError(text,invalid=false){
       hint.textContent=text||'';
       hint.classList.toggle('error',!!text);
@@ -556,6 +594,7 @@ window.PhotoGear=(()=>{
       const anyOverridden=ts.some(p=>(isCam?p.cameraOverride:p.lensOverride)!=null);
       restoreBtn.hidden=!anyOverridden;
       restoreBtn.textContent=isCam?'恢复原始机身':'恢复原始镜头';
+      const {effectiveWrite}=updateSyncUi(ts);
 
       const q=normalizeInput(search.value).toLowerCase();
       const libSummary=summarize(handlers.library(),null,null);
@@ -616,14 +655,14 @@ window.PhotoGear=(()=>{
         html+='<div class="gearGroupTitle">其他</div>'+
           '<button type="button" class="gearChoice'+(noneActive?' active':'')+'" role="option" data-value="" aria-selected="'+noneActive+'">'+
             '<span class="optArt">'+noneArt+'</span>'+
-            '<span class="optMeta"><b>'+(isCam?'设为未记录设备':'设为未记录镜头')+'</b><small>清空当前显示，保留原图 EXIF</small></span>'+
+            '<span class="optMeta"><b>'+(isCam?'设为未记录设备':'设为未记录镜头')+'</b><small>'+(effectiveWrite?'清空当前显示，并同步清空文件元数据':'清空当前显示，保留原图 EXIF')+'</small></span>'+
             (noneActive?checkIco:'')+
           '</button>';
       }
       list.innerHTML=html;
     }
 
-    function applyChoice(value,fixedLens){
+    function applyChoice(value,fixedLens,allowWrite=true){
       const ts=targets();
       if(!ts.length)return;
       const isCam=tab==='camera';
@@ -659,7 +698,9 @@ window.PhotoGear=(()=>{
           :(ts.length>1?'已为 '+ts.length+' 张照片设置'+(isCam?'机身':'镜头')+'「'+label+'」':'已设置'+(isCam?'机身':'镜头')+'「'+label+'」');
       }
       setError('');
-      if(handlers.apply(changes,text)){
+      const allReadOnly=ts.every(p=>p.mediaOnly);
+      const writeFile=!!(allowWrite&&cleaned!==null&&syncFile&&!allReadOnly);
+      if(handlers.apply(changes,text,{writeFile})){
         search.value='';
         render();
       }else{
@@ -714,11 +755,17 @@ window.PhotoGear=(()=>{
       if(!opt)return;
       applyChoice(opt.dataset.value,opt.dataset.fixedLens||null);
     });
-    restoreBtn.onclick=()=>applyChoice(null,null);
+    restoreBtn.onclick=()=>applyChoice(null,null,false);
+    if(syncBox)syncBox.onchange=()=>{
+      syncFile=!!syncBox.checked;
+      saveSyncPref(syncFile);
+      render();
+    };
 
     function open(nextIds,initialTab='camera'){
       ids=Array.from(nextIds||[]);
       tab=initialTab==='lens'?'lens':'camera';
+      syncFile=readSyncPref();
       search.value='';setError('');
       render();
       window.getSelection?.()?.removeAllRanges();
