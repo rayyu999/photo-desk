@@ -907,6 +907,136 @@ private func testPhotoMetadata() {
                                              hasLens: false, lens: nil, hasFilm: true, film: "")
         check(!fm.fileExists(atPath: libDir + "/film-shot.xmp"), "clearing film deletes empty Photo Desk .xmp")
 
+        // Lightroom keyword roundtrip: existing dc:subject preserved, Film: keyword synced, and LR-stripped custom ns still reads back via dc:subject
+        let lrXmpWithKw = Data("""
+        <?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?>
+        <x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 7.0">
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+            <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+              <dc:subject><rdf:Bag><rdf:li>Tokyo</rdf:li><rdf:li>Street</rdf:li></rdf:Bag></dc:subject>
+            </rdf:Description>
+          </rdf:RDF>
+        </x:xmpmeta>
+        <?xpacket end="w"?>
+        """.utf8)
+        let mergedLrFilm = try PhotoMetadata.mergeXmpData(lrXmpWithKw, hasCamera: false, camera: nil, hasLens: false, lens: nil,
+                                                          hasFilm: true, film: "Kodak Portra 400 (120)",
+                                                          embeddedCamera: nil, embeddedLens: nil, allowDelete: true)
+        let mergedLrStr = String(data: mergedLrFilm ?? Data(), encoding: .utf8) ?? ""
+        check(mergedLrStr.contains("Tokyo") && mergedLrStr.contains("Street") && mergedLrStr.contains("Film:Kodak Portra 400 (120)"),
+              "merging film keyword preserves existing Lightroom dc:subject keywords")
+        // Replace film keyword cleanly without duplicating
+        let replacedLrFilm = try PhotoMetadata.mergeXmpData(mergedLrFilm, hasCamera: false, camera: nil, hasLens: false, lens: nil,
+                                                            hasFilm: true, film: "Ilford HP5 Plus 400",
+                                                            embeddedCamera: nil, embeddedLens: nil, allowDelete: true)
+        let replacedLrStr = String(data: replacedLrFilm ?? Data(), encoding: .utf8) ?? ""
+        check(!replacedLrStr.contains("Film:Kodak Portra 400 (120)") && replacedLrStr.contains("Film:Ilford HP5 Plus 400") && replacedLrStr.contains("Tokyo"),
+              "updating film replaces old Film: keyword while keeping user keywords")
+        // Simulate Lightroom export stripping custom photodesk:Film namespace and leaving only dc:subject
+        let lrExportedXmp = Data("""
+        <?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?>
+        <x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 7.0">
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+            <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+              <dc:subject><rdf:Bag><rdf:li>Tokyo</rdf:li><rdf:li>Film:Ilford HP5 Plus 400</rdf:li></rdf:Bag></dc:subject>
+            </rdf:Description>
+          </rdf:RDF>
+        </x:xmpmeta>
+        <?xpacket end="w"?>
+        """.utf8)
+        let lrExportedParsed = PhotoMetadata.readXmpData(lrExportedXmp)
+        check(lrExportedParsed.hasFilm && lrExportedParsed.film == "Ilford HP5 Plus 400",
+              "Lightroom-exported dc:subject Film: keyword read back cleanly", "\(String(describing: lrExportedParsed.film))")
+        // Clearing film removes only Film: keyword and keeps user's Tokyo/Street keywords
+        let clearedLrFilm = try PhotoMetadata.mergeXmpData(replacedLrFilm, hasCamera: false, camera: nil, hasLens: false, lens: nil,
+                                                           hasFilm: true, film: "",
+                                                           embeddedCamera: nil, embeddedLens: nil, allowDelete: true)
+        let clearedLrStr = String(data: clearedLrFilm ?? Data(), encoding: .utf8) ?? ""
+        check(clearedLrFilm != nil && !clearedLrStr.contains("Film:") && clearedLrStr.contains("Tokyo") && clearedLrStr.contains("Street"),
+              "clearing film removes only Film: keyword and keeps Lightroom user keywords")
+
+        // 6. Rating (xmp:Rating) & Tags (dc:subject) XMP write, Film: coexistence, scan readback, and FrameExport preservation
+        let rtJpgPath = libDir + "/rating-tags.jpg"
+        let rtPngPath = libDir + "/rating-tags.png"
+        check(writeImage(path: rtJpgPath, image: makeImage(width: 140, height: 100, r: 0.4, g: 0.6, b: 0.5)), "rating-tags jpg sample")
+        check(writeImage(path: rtPngPath, image: makeImage(width: 100, height: 140, r: 0.6, g: 0.4, b: 0.5), format: "png"), "rating-tags png sample")
+        let rtJpgOrig = try Data(contentsOf: URL(fileURLWithPath: rtJpgPath))
+        let rtSosBefore = rtJpgOrig.range(of: Data([0xFF, 0xDA]))!.lowerBound
+        let rtJpgPatched = try PhotoMetadata.patchJpeg(data: rtJpgOrig,
+                                                       hasCamera: true, camera: "Rolleiflex 3.5E2",
+                                                       hasLens: true, lens: "Planar 75mm F3.5",
+                                                       hasFilm: true, film: "Kodak Portra 400 (120)",
+                                                       hasRating: true, rating: 5,
+                                                       hasTags: true, tags: ["扫街", "精选"])
+        let rtSosAfter = rtJpgPatched.range(of: Data([0xFF, 0xDA]))!.lowerBound
+        check(rtJpgOrig.subdata(in: rtSosBefore..<rtJpgOrig.count) == rtJpgPatched.subdata(in: rtSosAfter..<rtJpgPatched.count),
+              "combined EXIF+Film+Rating+Tags JPEG write preserves entropy scan verbatim")
+        let rtRead = PhotoMetadata.readJpegXmp(data: rtJpgPatched)
+        check(rtRead.hasFilm && rtRead.film == "Kodak Portra 400 (120)" &&
+              rtRead.hasRating && rtRead.rating == 5 &&
+              rtRead.hasTags && rtRead.tags == ["扫街", "精选"],
+              "JPEG XMP reads back film, rating and tags without mixing Film: into tags",
+              "film=\(String(describing: rtRead.film)) rating=\(rtRead.rating) tags=\(rtRead.tags)")
+        // Updating tags alone must preserve Film: and Rating
+        let rtTagsUpdated = try PhotoMetadata.patchJpeg(data: rtJpgPatched, hasCamera: false, camera: nil,
+                                                        hasLens: false, lens: nil,
+                                                        hasTags: true, tags: ["夜景"])
+        let rtRead2 = PhotoMetadata.readJpegXmp(data: rtTagsUpdated)
+        check(rtRead2.film == "Kodak Portra 400 (120)" && rtRead2.rating == 5 && rtRead2.tags == ["夜景"],
+              "updating tags preserves film and rating in JPEG XMP",
+              "film=\(String(describing: rtRead2.film)) rating=\(rtRead2.rating) tags=\(rtRead2.tags)")
+        // Updating film alone must preserve tags and rating
+        let rtFilmUpdated = try PhotoMetadata.patchJpeg(data: rtTagsUpdated, hasCamera: false, camera: nil,
+                                                        hasLens: false, lens: nil,
+                                                        hasFilm: true, film: "Ilford HP5 Plus 400")
+        let rtRead3 = PhotoMetadata.readJpegXmp(data: rtFilmUpdated)
+        check(rtRead3.film == "Ilford HP5 Plus 400" && rtRead3.rating == 5 && rtRead3.tags == ["夜景"],
+              "updating film preserves tags and rating in JPEG XMP",
+              "film=\(String(describing: rtRead3.film)) rating=\(rtRead3.rating) tags=\(rtRead3.tags)")
+        try rtFilmUpdated.write(to: URL(fileURLWithPath: rtJpgPath))
+
+        // PNG sidecar rating + tags write, scan seed in fresh Catalog, and empty sidecar deletion on clear
+        let rtPngObj = Photo(id: "rt-png", path: canonicalPath(rtPngPath), stamp: fileStamp(rtPngPath)!,
+                             info: try Media.readInfo(path: rtPngPath, stamp: fileStamp(rtPngPath)!), version: "1")
+        let rtPngWritten = try PhotoMetadata.writePhotoGear(photo: rtPngObj, hasCamera: false, camera: nil,
+                                                            hasLens: false, lens: nil,
+                                                            hasStars: true, stars: 4,
+                                                            hasTags: true, tags: ["旅行", "人像"])
+        check(rtPngWritten.kind == "xmp" && rtPngWritten.photo.stars == 4 && rtPngWritten.photo.tags == ["旅行", "人像"],
+              "PNG sidecar writes stars and tags")
+        let freshHome = root + "/fresh-xmp-scan"
+        let freshCatalog = try Catalog(home: freshHome)
+        let freshFolder = try freshCatalog.register(folder: Folder(path: libDir, recursive: false))
+        var freshFiles: [ScannedFile] = []
+        _ = FolderScanner.scan(root: freshFolder, cacheDir: freshCatalog.cacheDir, job: ScanJob()) { freshFiles.append(contentsOf: $0.files) }
+        _ = try freshCatalog.mergeFound(freshFiles)
+        let scannedJpg = freshCatalog.activeByPath(canonicalPath(rtJpgPath))
+        let scannedPng = freshCatalog.activeByPath(canonicalPath(rtPngPath))
+        check(scannedJpg?.stars == 5 && scannedJpg?.tags == ["夜景"] && scannedJpg?.info.film == "Ilford HP5 Plus 400",
+              "fresh catalog scan seeds stars, tags and film from JPEG XMP",
+              "stars=\(String(describing: scannedJpg?.stars)) tags=\(String(describing: scannedJpg?.tags)) film=\(String(describing: scannedJpg?.info.film))")
+        check(scannedPng?.stars == 4 && scannedPng?.tags == ["旅行", "人像"],
+              "fresh catalog scan seeds stars and tags from PNG .xmp sidecar",
+              "stars=\(String(describing: scannedPng?.stars)) tags=\(String(describing: scannedPng?.tags))")
+        // Clearing stars and tags on Photo Desk-owned PNG sidecar deletes empty .xmp
+        _ = try PhotoMetadata.writePhotoGear(photo: rtPngWritten.photo, hasCamera: false, camera: nil,
+                                             hasLens: false, lens: nil, hasStars: true, stars: 0, hasTags: true, tags: [])
+        check(!fm.fileExists(atPath: libDir + "/rating-tags.xmp"), "clearing stars & tags deletes empty Photo Desk .xmp")
+
+        // FrameExport JPEG preserves stars and tags alongside camera/lens/film
+        var rtFramePhoto = exportPhoto
+        rtFramePhoto.stars = 5
+        rtFramePhoto.tags = ["胶片框", "精选"]
+        let rtExported = try FrameExport.write(photo: rtFramePhoto, directory: exportDir,
+                                               options: FrameOptions(size: 1080, margin: 6, border: 0,
+                                                                     background: "white", borderAt: "photo",
+                                                                     format: "jpg", quality: 92),
+                                               cancel: { false })
+        let rtExportXmp = PhotoMetadata.readJpegXmp(path: rtExported)
+        check(rtExportXmp.rating == 5 && rtExportXmp.tags == ["胶片框", "精选"] && rtExportXmp.film == "Kodak Portra 400 (120)",
+              "FrameExport JPEG preserves rating, tags and film in XMP",
+              "rating=\(rtExportXmp.rating) tags=\(rtExportXmp.tags) film=\(String(describing: rtExportXmp.film))")
+
         // FilmBorder auto-matching & rendering (135 landscape mounted, 135 portrait raw, 120 Hasselblad notch, custom stock)
         let film135Opts = FrameOptions(size: 1080, margin: 6, border: 0, background: "white", borderAt: "photo",
                                        format: "jpg", quality: 92, frameMode: "film", filmStock: "auto",

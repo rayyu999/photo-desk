@@ -265,6 +265,8 @@ struct ScannedFile {
     var path: String
     var stamp: Stamp
     var info: Details
+    var xmpRating: Int? = nil
+    var xmpTags: [String]? = nil
 }
 
 func jsonData(_ object: Any) -> Data {

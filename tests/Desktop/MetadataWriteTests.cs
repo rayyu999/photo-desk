@@ -121,6 +121,73 @@ static class MetadataWriteTests
                 await catalog.EditWithFilesAsync([new(pPng.Id, pPng.Version, HasCamera: true, Camera: "", HasLens: true, Lens: "")], default);
                 Check(!File.Exists(Path.Combine(dir, "shot2.xmp")), "clearing Photo Desk XMP deletes empty sidecar");
             }
+
+            // Lightroom dc:subject Film: keyword sync + readback when custom photodesk:Film is stripped
+            var lrKwXmp = Encoding.UTF8.GetBytes("""
+                <?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+                <x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 7.0">
+                  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+                    <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+                      <dc:subject><rdf:Bag><rdf:li>Street</rdf:li></rdf:Bag></dc:subject>
+                    </rdf:Description>
+                  </rdf:RDF>
+                </x:xmpmeta>
+                <?xpacket end="w"?>
+                """);
+            var mergedKw = PhotoMetadata.MergeXmpData(lrKwXmp, false, null, false, null, null, null, true, true, "Kodak Portra 400 (120)");
+            var mergedKwStr = Encoding.UTF8.GetString(mergedKw!);
+            Check(mergedKwStr.Contains("Street", StringComparison.Ordinal) && mergedKwStr.Contains("Film:Kodak Portra 400 (120)", StringComparison.Ordinal),
+                "Windows XMP film sync writes dc:subject Film: keyword while keeping existing keywords");
+            var lrExportedOnlyKw = Encoding.UTF8.GetBytes("""
+                <?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+                <x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 7.0">
+                  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+                    <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+                      <dc:subject><rdf:Bag><rdf:li>Street</rdf:li><rdf:li>Film:Kodak Portra 400 (120)</rdf:li></rdf:Bag></dc:subject>
+                    </rdf:Description>
+                  </rdf:RDF>
+                </x:xmpmeta>
+                <?xpacket end="w"?>
+                """);
+            var parsedLrExport = PhotoMetadata.ReadXmpData(lrExportedOnlyKw);
+            Check(parsedLrExport.HasFilm && parsedLrExport.Film == "Kodak Portra 400 (120)",
+                "Windows reads Film: keyword from Lightroom-exported XMP without photodesk namespace");
+            var clearedKw = PhotoMetadata.MergeXmpData(mergedKw, false, null, false, null, null, null, true, true, "");
+            var clearedKwStr = Encoding.UTF8.GetString(clearedKw!);
+            Check(clearedKwStr.Contains("Street", StringComparison.Ordinal) && !clearedKwStr.Contains("Film:", StringComparison.Ordinal),
+                "Windows clearing film removes only Film: keyword and keeps user keywords");
+
+            // 6. Rating (xmp:Rating) & Tags (dc:subject) coexistence, lossless JPEG write, and InjectFrameExif
+            int sosBeforeRt = FindSos(originalBytes);
+            var combinedJpg = PhotoMetadata.PatchJpeg(originalBytes, true, "Rolleiflex 3.5E2", true, "Planar 75mm F3.5",
+                hasFilm: true, film: "Kodak Portra 400 (120)", hasRating: true, rating: 5, hasTags: true, tags: ["扫街", "精选"]);
+            int sosAfterRt = FindSos(combinedJpg);
+            Check(originalBytes.AsSpan(sosBeforeRt).SequenceEqual(combinedJpg.AsSpan(sosAfterRt)),
+                "Windows combined EXIF+Film+Rating+Tags JPEG write preserves entropy scan verbatim");
+            var parsedRt = PhotoMetadata.ReadJpegXmp(combinedJpg);
+            Check(parsedRt.HasFilm && parsedRt.Film == "Kodak Portra 400 (120)" &&
+                  parsedRt.HasRating && parsedRt.Rating == 5 &&
+                  parsedRt.HasTags && parsedRt.Tags is { Length: 2 } && parsedRt.Tags[0] == "扫街" && parsedRt.Tags[1] == "精选",
+                "Windows JPEG XMP reads back film, rating and tags cleanly without mixing Film: into tags");
+            // Updating tags alone preserves film & rating
+            var tagsOnlyJpg = PhotoMetadata.PatchJpeg(combinedJpg, false, null, false, null, hasTags: true, tags: ["夜景"]);
+            var parsedTagsOnly = PhotoMetadata.ReadJpegXmp(tagsOnlyJpg);
+            Check(parsedTagsOnly.Film == "Kodak Portra 400 (120)" && parsedTagsOnly.Rating == 5 &&
+                  parsedTagsOnly.Tags is { Length: 1 } && parsedTagsOnly.Tags[0] == "夜景",
+                "Windows updating tags preserves film and rating");
+            // Updating film alone preserves tags & rating
+            var filmOnlyJpg = PhotoMetadata.PatchJpeg(tagsOnlyJpg, false, null, false, null, hasFilm: true, film: "Ilford HP5 Plus 400");
+            var parsedFilmOnly = PhotoMetadata.ReadJpegXmp(filmOnlyJpg);
+            Check(parsedFilmOnly.Film == "Ilford HP5 Plus 400" && parsedFilmOnly.Rating == 5 &&
+                  parsedFilmOnly.Tags is { Length: 1 } && parsedFilmOnly.Tags[0] == "夜景",
+                "Windows updating film preserves tags and rating");
+            // Frame export carries stars & tags
+            var frameRt = PhotoMetadata.InjectFrameExif(originalBytes, "Rolleiflex 3.5E2", "Planar 75mm F3.5",
+                "2026.12.27 18:30:00", true, null, "Kodak Portra 400 (120)", 4, ["胶片框", "人像"]);
+            var frameRtXmp = PhotoMetadata.ReadJpegXmp(frameRt);
+            Check(frameRtXmp.Rating == 4 && frameRtXmp.Film == "Kodak Portra 400 (120)" &&
+                  frameRtXmp.Tags is { Length: 2 } && frameRtXmp.Tags[0] == "胶片框" && frameRtXmp.Tags[1] == "人像",
+                "Windows InjectFrameExif preserves rating, tags and film");
         }
     }
 

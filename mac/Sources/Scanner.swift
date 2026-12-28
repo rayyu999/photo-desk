@@ -17,7 +17,7 @@ struct ScanSummary {
 
 enum FolderScanner {
     static func scan(root: Folder, cacheDir: String, known: [String: Photo] = [:], job: ScanJob,
-                     readInfo: (String, Stamp) throws -> Details = { try Media.readInfo(path: $0, stamp: $1) },
+                     readInfo: ((String, Stamp) throws -> Details)? = nil,
                      deliver: (ScanProgress) -> Void) -> ScanSummary {
         let fm = FileManager.default
         var seen = Set<String>()
@@ -114,9 +114,16 @@ enum FolderScanner {
                             }
                         } else {
                             do {
-                                let info = try readInfo(path, stamp)
-                                seen.insert(path)
-                                pending.append(ScannedFile(path: path, stamp: stamp, info: info))
+                                if let readInfo {
+                                    let info = try readInfo(path, stamp)
+                                    seen.insert(path)
+                                    pending.append(ScannedFile(path: path, stamp: stamp, info: info))
+                                } else {
+                                    let scanned = try Media.readScanData(path: path, stamp: stamp)
+                                    seen.insert(path)
+                                    pending.append(ScannedFile(path: path, stamp: stamp, info: scanned.info,
+                                                               xmpRating: scanned.xmpRating, xmpTags: scanned.xmpTags))
+                                }
                             } catch {
                                 skipped += 1
                                 addIssue(path, errorText(of: error))

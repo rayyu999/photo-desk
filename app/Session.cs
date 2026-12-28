@@ -82,7 +82,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         if (message.TryGetProperty("items", out var items))
         {
             var edits = items.EnumerateArray().Select(ParseEdit).ToArray();
-            if (writeFile && edits.Any(e => e.HasCamera || e.HasLens || e.HasFilm))
+            if (writeFile && edits.Any(e => e.HasCamera || e.HasLens || e.HasFilm || e.Stars != null || e.Tags != null))
             {
                 try
                 {
@@ -109,7 +109,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             return;
         }
         var edit = ParseEdit(message);
-        if (writeFile && (edit.HasCamera || edit.HasLens || edit.HasFilm))
+        if (writeFile && (edit.HasCamera || edit.HasLens || edit.HasFilm || edit.Stars != null || edit.Tags != null))
         {
             try
             {

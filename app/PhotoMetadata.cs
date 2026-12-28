@@ -6,7 +6,9 @@ using System.Xml.Linq;
 namespace PhotoDesk;
 
 internal readonly record struct XmpGear(bool HasCamera, string? Camera, bool HasLens, string? Lens,
-                                          bool HasFilm = false, string? Film = null);
+                                          bool HasFilm = false, string? Film = null,
+                                          bool HasRating = false, int Rating = 0,
+                                          bool HasTags = false, string[]? Tags = null);
 
 internal sealed record FileWriteSummary(int Exif, int Xmp, int Skipped = 0, string? SkippedReason = null);
 
@@ -18,7 +20,10 @@ internal static class PhotoMetadata
     static readonly XNamespace NsTiff = "http://ns.adobe.com/tiff/1.0/";
     static readonly XNamespace NsExifEx = "http://cipa.jp/exif/1.0/";
     static readonly XNamespace NsAux = "http://ns.adobe.com/exif/1.0/aux/";
+    static readonly XNamespace NsDc = "http://purl.org/dc/elements/1.1/";
+    static readonly XNamespace NsXmp = "http://ns.adobe.com/xap/1.0/";
     static readonly XNamespace NsPhotoDesk = "https://photodesk.app/ns/1.0/";
+    const string FilmKeywordPrefix = "Film:";
     static readonly byte[] ExifPrefix = "Exif\0\0"u8.ToArray();
     static readonly byte[] XmpPrefix = "http://ns.adobe.com/xap/1.0/\0"u8.ToArray();
 
@@ -395,9 +400,9 @@ internal static class PhotoMetadata
         return (camera, CombineLens(lensMake, lensModel));
     }
 
-    public static string? ReadJpegXmpFilm(ReadOnlySpan<byte> data)
+    public static XmpGear ReadJpegXmp(ReadOnlySpan<byte> data)
     {
-        if (data.Length < 4 || data[0] != 0xFF || data[1] != 0xD8) return null;
+        if (data.Length < 4 || data[0] != 0xFF || data[1] != 0xD8) return default;
         int pos = 2;
         while (pos + 1 < data.Length)
         {
@@ -413,15 +418,14 @@ internal static class PhotoMetadata
             if (marker == 0xE1 && payloadLen > XmpPrefix.Length && StartsWith(data.Slice(payloadStart, payloadLen), XmpPrefix))
             {
                 var xml = data.Slice(payloadStart + XmpPrefix.Length, payloadLen - XmpPrefix.Length).ToArray();
-                var xmp = ReadXmpData(xml);
-                if (xmp.HasFilm) return xmp.Film;
+                return ReadXmpData(xml);
             }
             pos += segLen;
         }
-        return null;
+        return default;
     }
 
-    public static string? ReadJpegXmpFilm(Stream stream)
+    public static XmpGear ReadJpegXmp(Stream stream)
     {
         long saved = stream.Position;
         try
@@ -435,14 +439,28 @@ internal static class PhotoMetadata
                 if (n <= 0) break;
                 total += n;
             }
-            return ReadJpegXmpFilm(buf.AsSpan(0, total));
+            return ReadJpegXmp(buf.AsSpan(0, total));
         }
-        catch { return null; }
+        catch { return default; }
         finally { stream.Position = saved; }
     }
 
+    public static string? ReadJpegXmpFilm(ReadOnlySpan<byte> data)
+    {
+        var xmp = ReadJpegXmp(data);
+        return xmp.HasFilm ? xmp.Film : null;
+    }
+
+    public static string? ReadJpegXmpFilm(Stream stream)
+    {
+        var xmp = ReadJpegXmp(stream);
+        return xmp.HasFilm ? xmp.Film : null;
+    }
+
     public static byte[] PatchJpeg(byte[] data, bool hasCamera, string? camera, bool hasLens, string? lens,
-                                   bool hasFilm = false, string? film = null)
+                                   bool hasFilm = false, string? film = null,
+                                   bool hasRating = false, int rating = 0,
+                                   bool hasTags = false, string[]? tags = null)
     {
         if (data.Length < 4 || data[0] != 0xFF || data[1] != 0xD8)
             throw new InvalidDataException("不是有效的 JPEG 文件");
@@ -473,6 +491,9 @@ internal static class PhotoMetadata
         if (sosOffset < 0) throw new InvalidDataException("JPEG 缺少图像扫描数据");
 
         bool needExif = hasCamera || hasLens;
+        bool needXmp = hasFilm || hasRating || hasTags;
+        int clampedRating = Math.Clamp(rating, 0, 5);
+        string[] cleanTags = hasTags ? NormalizeXmpTags(tags) : [];
         bool patchedExif = false;
         bool patchedXmp = false;
         var removeIndices = new List<int>();
@@ -495,7 +516,8 @@ internal static class PhotoMetadata
                 {
                     var oldXml = payload[XmpPrefix.Length..];
                     var merged = MergeXmpData(oldXml, hasCamera, camera, hasLens, lens, null, null,
-                        allowDelete: hasFilm && !needExif, hasFilm: hasFilm, film: film);
+                        allowDelete: needXmp && !needExif, hasFilm: hasFilm, film: film,
+                        hasRating: hasRating, rating: clampedRating, hasTags: hasTags, tags: cleanTags);
                     if (merged != null)
                     {
                         if (XmpPrefix.Length + merged.Length <= 65533)
@@ -507,7 +529,7 @@ internal static class PhotoMetadata
                         }
                         patchedXmp = true;
                     }
-                    else if (hasFilm && !needExif && CleanMeta(film) == null)
+                    else if (needXmp && !needExif)
                     {
                         removeIndices.Add(i);
                         patchedXmp = true;
@@ -528,9 +550,14 @@ internal static class PhotoMetadata
             segments.Insert(insertAt, (0xE1, nextPayload));
         }
 
-        if (hasFilm && !patchedXmp && CleanMeta(film) is { } cleanFilm)
+        bool hasNewXmpContent = (hasFilm && CleanMeta(film) != null) ||
+            (hasRating && clampedRating > 0) ||
+            (hasTags && cleanTags.Length > 0);
+        if (needXmp && !patchedXmp && hasNewXmpContent)
         {
-            var xmpData = MergeXmpData(null, false, null, false, null, null, null, allowDelete: false, hasFilm: true, film: cleanFilm);
+            var xmpData = MergeXmpData(null, false, null, false, null, null, null, allowDelete: false,
+                hasFilm: hasFilm, film: film, hasRating: hasRating, rating: clampedRating,
+                hasTags: hasTags, tags: cleanTags);
             if (xmpData != null && XmpPrefix.Length + xmpData.Length <= 65533)
             {
                 var nextPayload = new byte[XmpPrefix.Length + xmpData.Length];
@@ -566,28 +593,45 @@ internal static class PhotoMetadata
             if (hasLens && verify.Lens != CleanMeta(lens))
                 throw new IOException("EXIF 镜头信息写入校验失败，原图未修改");
         }
-        if (hasFilm && ReadJpegXmpFilm(result) != CleanMeta(film))
-            throw new IOException("胶片信息写入校验失败，原图未修改");
+        if (needXmp)
+        {
+            var vx = ReadJpegXmp(result);
+            if (hasFilm && (vx.HasFilm ? vx.Film : null) != CleanMeta(film))
+                throw new IOException("胶片信息写入校验失败，原图未修改");
+            if (hasRating && (vx.HasRating ? vx.Rating : 0) != clampedRating)
+                throw new IOException("星级信息写入校验失败，原图未修改");
+            if (hasTags)
+            {
+                var got = vx.Tags ?? [];
+                if (got.Length != cleanTags.Length || !got.Select(t => t.ToLowerInvariant()).SequenceEqual(cleanTags.Select(t => t.ToLowerInvariant())))
+                    throw new IOException("标签信息写入校验失败，原图未修改");
+            }
+        }
         return result;
     }
 
-    public static byte[] InjectFrameExif(byte[] jpeg, string? camera, string? lens, string? date, bool fromExif, GeoPoint? location, string? film = null)
+    public static byte[] InjectFrameExif(byte[] jpeg, string? camera, string? lens, string? date, bool fromExif, GeoPoint? location,
+                                         string? film = null, int stars = 0, string[]? tags = null)
     {
         var cleanCam = CleanMeta(camera);
         var cleanLens = CleanMeta(lens);
         var cleanFilm = CleanMeta(film);
+        int clampedStars = Math.Clamp(stars, 0, 5);
+        var cleanTags = NormalizeXmpTags(tags);
         string? exifDate = null;
         if (fromExif && date is { Length: 19 })
         {
             var parts = date.Split(' ');
             if (parts.Length == 2) exifDate = parts[0].Replace('.', ':') + " " + parts[1];
         }
-        if (cleanCam == null && cleanLens == null && cleanFilm == null && exifDate == null && location == null) return jpeg;
+        if (cleanCam == null && cleanLens == null && cleanFilm == null && clampedStars == 0 && cleanTags.Length == 0 && exifDate == null && location == null)
+            return jpeg;
         try
         {
             byte[] result = jpeg;
-            if (cleanCam != null || cleanLens != null || cleanFilm != null)
-                result = PatchJpeg(jpeg, cleanCam != null, cleanCam, cleanLens != null, cleanLens, cleanFilm != null, cleanFilm);
+            if (cleanCam != null || cleanLens != null || cleanFilm != null || clampedStars > 0 || cleanTags.Length > 0)
+                result = PatchJpeg(jpeg, cleanCam != null, cleanCam, cleanLens != null, cleanLens, cleanFilm != null, cleanFilm,
+                    clampedStars > 0, clampedStars, cleanTags.Length > 0, cleanTags);
             if (exifDate == null && location == null) return result;
             if (cleanCam == null && cleanLens == null)
                 result = PatchJpeg(result, true, "", false, null);
@@ -748,8 +792,19 @@ internal static class PhotoMetadata
         try
         {
             var doc = LoadXmpDocument(data);
-            bool hasCam = false, hasExifLens = false, hasAuxLens = false, hasFilm = false;
-            string? camera = null, exifLens = null, auxLens = null, lensMake = null, film = null;
+            bool hasCam = false, hasExifLens = false, hasAuxLens = false, hasFilm = false, hasRating = false;
+            int rating = 0;
+            string? camera = null, exifLens = null, auxLens = null, lensMake = null, film = null, subjectFilm = null;
+            var rawTags = new List<string>();
+            static bool TryParseRating(string? raw, out int parsed)
+            {
+                parsed = 0;
+                var t = raw?.Trim();
+                if (string.IsNullOrEmpty(t) || !int.TryParse(t, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int n))
+                    return false;
+                parsed = Math.Clamp(n, 0, 5);
+                return true;
+            }
             foreach (var desc in doc.Descendants(NsRdf + "Description"))
             {
                 if (desc.Attribute(NsTiff + "Model") is { } aCam) { hasCam = true; camera = CleanMeta(aCam.Value); }
@@ -762,12 +817,124 @@ internal static class PhotoMetadata
                 if (desc.Element(NsAux + "Lens") is { } eAux) { hasAuxLens = true; auxLens = CleanMeta(eAux.Value); }
                 if (desc.Attribute(NsPhotoDesk + "Film") is { } aFilm) { hasFilm = true; film = CleanMeta(aFilm.Value); }
                 if (desc.Element(NsPhotoDesk + "Film") is { } eFilm) { hasFilm = true; film = CleanMeta(eFilm.Value); }
+                if (desc.Attribute(NsXmp + "Rating") is { } aRat && TryParseRating(aRat.Value, out int ar)) { hasRating = true; rating = ar; }
+                if (desc.Element(NsXmp + "Rating") is { } eRat && TryParseRating(eRat.Value, out int er)) { hasRating = true; rating = er; }
+                foreach (var subj in desc.Elements(NsDc + "subject"))
+                {
+                    foreach (var li in subj.Descendants(NsRdf + "li"))
+                    {
+                        if (ParseFilmKeyword(li.Value) is { } kf) subjectFilm = kf;
+                        else rawTags.Add(li.Value);
+                    }
+                }
             }
             bool hasLens = hasExifLens || hasAuxLens;
             string? lens = hasLens ? CombineLens(lensMake, hasExifLens ? exifLens : auxLens) : null;
-            return new XmpGear(hasCam, camera, hasLens, lens, hasFilm, film);
+            if (!hasFilm && subjectFilm != null) { hasFilm = true; film = subjectFilm; }
+            var tags = NormalizeXmpTags(rawTags);
+            return new XmpGear(hasCam, camera, hasLens, lens, hasFilm, film, hasRating, rating, tags.Length > 0, tags.Length > 0 ? tags : null);
         }
         catch { return default; }
+    }
+
+    static string[] NormalizeXmpTags(IEnumerable<string?>? raw)
+    {
+        if (raw == null) return [];
+        var list = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in raw)
+        {
+            if (IsFilmKeyword(item)) continue;
+            var s = item ?? "";
+            if (s.Any(char.IsControl)) continue;
+            var text = string.Concat(s.Select(ch => char.IsWhiteSpace(ch) ? ' ' : ch)).Trim();
+            while (text.Contains("  ", StringComparison.Ordinal))
+                text = text.Replace("  ", " ", StringComparison.Ordinal);
+            if (text.Length == 0 || text.Length > PhotoTags.MaxLength) continue;
+            if (seen.Add(text))
+            {
+                list.Add(text);
+                if (list.Count >= PhotoTags.MaxCount) break;
+            }
+        }
+        return list.ToArray();
+    }
+
+    static bool IsFilmKeyword(string? raw)
+    {
+        var text = raw?.Trim();
+        return text != null && text.StartsWith(FilmKeywordPrefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    static string? ParseFilmKeyword(string? raw)
+    {
+        var text = raw?.Trim();
+        if (text == null || !text.StartsWith(FilmKeywordPrefix, StringComparison.OrdinalIgnoreCase)) return null;
+        return CleanMeta(text[FilmKeywordPrefix.Length..]);
+    }
+
+    static void SetSubjectTags(XElement desc, IEnumerable<string?>? tags)
+    {
+        var cleanTags = NormalizeXmpTags(tags);
+        var subj = desc.Element(NsDc + "subject");
+        var bag = subj?.Element(NsRdf + "Bag") ?? subj?.Element(NsRdf + "Seq");
+        if (bag != null)
+        {
+            foreach (var li in bag.Elements(NsRdf + "li").Where(e => !IsFilmKeyword(e.Value)).ToList())
+                li.Remove();
+        }
+        if (cleanTags.Length > 0)
+        {
+            EnsurePrefix(desc, "dc", NsDc);
+            EnsurePrefix(desc, "rdf", NsRdf);
+            if (subj == null)
+            {
+                subj = new XElement(NsDc + "subject");
+                desc.Add(subj);
+            }
+            if (bag == null)
+            {
+                bag = new XElement(NsRdf + "Bag");
+                subj.Add(bag);
+            }
+            foreach (var tag in cleanTags)
+                bag.Add(new XElement(NsRdf + "li", tag));
+        }
+        else if (subj != null && (bag == null || !bag.Elements().Any()))
+        {
+            subj.Remove();
+        }
+    }
+
+    static void SetFilmKeyword(XElement desc, string? film)
+    {
+        var subj = desc.Element(NsDc + "subject");
+        var bag = subj?.Element(NsRdf + "Bag") ?? subj?.Element(NsRdf + "Seq");
+        if (bag != null)
+        {
+            foreach (var li in bag.Elements(NsRdf + "li").Where(e => IsFilmKeyword(e.Value)).ToList())
+                li.Remove();
+        }
+        if (film != null)
+        {
+            EnsurePrefix(desc, "dc", NsDc);
+            EnsurePrefix(desc, "rdf", NsRdf);
+            if (subj == null)
+            {
+                subj = new XElement(NsDc + "subject");
+                desc.Add(subj);
+            }
+            if (bag == null)
+            {
+                bag = new XElement(NsRdf + "Bag");
+                subj.Add(bag);
+            }
+            bag.Add(new XElement(NsRdf + "li", FilmKeywordPrefix + film));
+        }
+        else if (subj != null && (bag == null || !bag.Elements().Any()))
+        {
+            subj.Remove();
+        }
     }
 
     static void EnsurePrefix(XElement desc, string prefix, XNamespace ns)
@@ -793,7 +960,9 @@ internal static class PhotoMetadata
                                        bool hasLens, string? lens,
                                        string? embeddedCamera, string? embeddedLens,
                                        bool allowDelete = true,
-                                       bool hasFilm = false, string? film = null)
+                                       bool hasFilm = false, string? film = null,
+                                       bool hasRating = false, int rating = 0,
+                                       bool hasTags = false, string[]? tags = null)
     {
         XDocument doc;
         XElement desc;
@@ -878,8 +1047,28 @@ internal static class PhotoMetadata
         if (hasFilm)
         {
             var cleanFilm = CleanMeta(film);
-            if (cleanFilm != null) SetProp(desc, "photodesk", NsPhotoDesk, "Film", cleanFilm);
-            else RemoveProp(desc, NsPhotoDesk + "Film");
+            if (cleanFilm != null)
+            {
+                SetProp(desc, "photodesk", NsPhotoDesk, "Film", cleanFilm);
+                SetFilmKeyword(desc, cleanFilm);
+            }
+            else
+            {
+                RemoveProp(desc, NsPhotoDesk + "Film");
+                SetFilmKeyword(desc, null);
+            }
+        }
+
+        if (hasRating)
+        {
+            int clamped = Math.Clamp(rating, 0, 5);
+            if (clamped > 0) SetProp(desc, "xmp", NsXmp, "Rating", clamped.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            else RemoveProp(desc, NsXmp + "Rating");
+        }
+
+        if (hasTags)
+        {
+            SetSubjectTags(desc, tags);
         }
 
         if (allowDelete && isPhotoDeskOwned)
@@ -947,11 +1136,15 @@ internal static class PhotoMetadata
 
     public static (Photo Updated, string Kind) WritePhotoGear(Photo photo, bool hasCamera, string? camera,
                                                             bool hasLens, string? lens,
-                                                            bool hasFilm = false, string? film = null)
+                                                            bool hasFilm = false, string? film = null,
+                                                            bool hasStars = false, int stars = 0,
+                                                            bool hasTags = false, string[]? tags = null)
     {
         var normCam = hasCamera ? PhotoGearText.Normalize(camera) : null;
         var normLens = hasLens ? PhotoGearText.Normalize(lens) : null;
         var normFilm = hasFilm ? PhotoGearText.Normalize(film) : null;
+        var normTagsJoined = hasTags ? PhotoTags.Normalize(tags ?? []) : null;
+        var normTags = hasTags ? PhotoTags.Split(normTagsJoined) : null;
         if (IsJpegPath(photo.Path))
         {
             byte[] original;
@@ -961,7 +1154,8 @@ internal static class PhotoMetadata
                 input.CopyTo(ms);
                 original = ms.ToArray();
             }
-            var patched = PatchJpeg(original, hasCamera, normCam, hasLens, normLens, hasFilm, normFilm);
+            var patched = PatchJpeg(original, hasCamera, normCam, hasLens, normLens, hasFilm, normFilm,
+                hasStars, stars, hasTags, normTags);
             WriteFileAtomic(photo.Path, patched);
             Stamp newStamp;
             using (var reopened = LocalFile.OpenScanned(photo.Path, out newStamp, out _)) { }
@@ -975,6 +1169,8 @@ internal static class PhotoMetadata
             {
                 Stamp = newStamp,
                 Info = nextInfo,
+                Stars = hasStars ? Math.Clamp(stars, 0, 5) : photo.Stars,
+                Tags = hasTags ? normTagsJoined! : photo.Tags,
                 CameraOverride = hasCamera ? null : photo.CameraOverride,
                 LensOverride = hasLens ? null : photo.LensOverride,
                 FilmOverride = hasFilm ? null : photo.FilmOverride
@@ -986,18 +1182,22 @@ internal static class PhotoMetadata
             Details? embedded = null;
             using (var input = LocalFile.Verified(photo))
             {
-                try
+                if (hasCamera || hasLens)
                 {
-                    embedded = LocalFile.IsRaw(photo.Path)
-                        ? RawImage.ReadInfo(input, photo.Stamp, photo.Path)
-                        : Imaging.ReadInfo(input, photo.Stamp);
+                    try
+                    {
+                        embedded = LocalFile.IsRaw(photo.Path)
+                            ? RawImage.ReadInfo(input, photo.Stamp, photo.Path)
+                            : Imaging.ReadInfo(input, photo.Stamp);
+                    }
+                    catch { }
                 }
-                catch { }
             }
             var sidecarPath = FindSidecar(photo.Path) ?? DefaultSidecarPath(photo.Path);
             byte[]? existing = File.Exists(sidecarPath) ? File.ReadAllBytes(sidecarPath) : null;
             var merged = MergeXmpData(existing, hasCamera, normCam, hasLens, normLens,
-                embedded?.Camera, embedded?.Lens, allowDelete: true, hasFilm: hasFilm, film: normFilm);
+                embedded?.Camera, embedded?.Lens, allowDelete: true, hasFilm: hasFilm, film: normFilm,
+                hasRating: hasStars, rating: stars, hasTags: hasTags, tags: normTags);
             string? nextXmpStamp;
             if (merged != null)
             {
@@ -1019,6 +1219,8 @@ internal static class PhotoMetadata
             var next = photo with
             {
                 Info = nextInfo,
+                Stars = hasStars ? Math.Clamp(stars, 0, 5) : photo.Stars,
+                Tags = hasTags ? normTagsJoined! : photo.Tags,
                 CameraOverride = hasCamera ? null : photo.CameraOverride,
                 LensOverride = hasLens ? null : photo.LensOverride,
                 FilmOverride = hasFilm ? null : photo.FilmOverride

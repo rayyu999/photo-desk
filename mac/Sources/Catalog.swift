@@ -156,18 +156,22 @@ final class Catalog {
             let old = activeByPath(file.path)
             let same = file.stamp.sameFile(old?.stamp)
             let unchanged = file.stamp.matches(old?.stamp)
-            if let old, unchanged && old.info == file.info && !old.offline { continue }
             if let old {
+                let nextStars = file.xmpRating ?? (same ? old.stars : 0)
+                let nextTags = file.xmpTags ?? (same ? old.tags : [])
+                if unchanged && old.info == file.info && !old.offline && old.stars == nextStars && old.tags == nextTags { continue }
                 updated.append(Photo(id: old.id, path: file.path, stamp: file.stamp, info: file.info,
                                      version: unchanged ? old.version : uuidHex(),
-                                     stars: same ? old.stars : 0, offline: false, trashed: false,
-                                     tags: same ? old.tags : [],
+                                     stars: nextStars, offline: false, trashed: false,
+                                     tags: nextTags,
                                      cameraOverride: same ? old.cameraOverride : nil,
                                      lensOverride: same ? old.lensOverride : nil,
                                      filmOverride: same ? old.filmOverride : nil))
             } else {
                 updated.append(Photo(id: uuidHex(), path: file.path, stamp: file.stamp, info: file.info,
-                                     version: uuidHex()))
+                                     version: uuidHex(),
+                                     stars: file.xmpRating ?? 0,
+                                     tags: file.xmpTags ?? []))
             }
         }
         if !updated.isEmpty {

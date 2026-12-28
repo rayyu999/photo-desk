@@ -342,6 +342,13 @@
     <button class="primary" id="downloadUpdate" hidden>立即下载</button>
     <button class="primary" id="installUpdate" hidden>立即安装</button>
   </div>
+  <section class="syncSection" aria-labelledby="syncSettingsTitle">
+    <h4 id="syncSettingsTitle">文件元数据同步</h4>
+    <label class="gearSync" id="metaSyncWrap">
+      <input type="checkbox" id="metaSyncFile" checked>
+      <span><b>评分与标签同步写入文件</b><small id="metaSyncNote">打星（xmp:Rating）与标签（dc:subject）同步写入 JPEG 内嵌 XMP 或 RAW 伴随 .xmp，Lightroom 与其他设备可直接读取</small></span>
+    </label>
+  </section>
   <section class="shortcuts" aria-labelledby="shortcutsTitle">
     <h4 id="shortcutsTitle" tabindex="-1"></h4>
     <div id="shortcutList" class="keyList"></div>
@@ -388,11 +395,19 @@
   <input id="tagInput" type="text" placeholder="请输入标签" autocomplete="off" aria-describedby="tagHint" aria-controls="tagSuggest">
   <p id="tagHint" role="status"></p>
   <div id="tagSuggest" class="tagSuggest" role="listbox" aria-multiselectable="true" aria-label="已有标签"></div>
+  <label class="gearSync" id="tagSyncWrap">
+    <input type="checkbox" id="tagSyncFile" checked>
+    <span><b>同步写入文件</b><small id="tagSyncNote">写入标准 XMP 关键词（dc:subject），Lightroom 与其他设备可直接读取</small></span>
+  </label>
   <div class="dialogActions"><button id="tagDone" class="primary">完成</button></div>
 </dialog>
 <dialog id="gearDialog" aria-labelledby="gearTitle">
   <h3 id="gearTitle"><span id="gearTitleText">设备与镜头</span><button class="iconbtn" id="gearClose" aria-label="关闭"><svg class="ico"><use href="#close"/></svg></button></h3>
   <div id="gearSummary" class="gearSummary"></div>
+  <div id="gearOrigBanner" class="gearOrigBanner" hidden>
+    <div><b id="gearOrigTitle"></b><small id="gearOrigSub"></small></div>
+    <button type="button" class="secondary" id="gearOrigApply">一键同步</button>
+  </div>
   <div id="gearTabs" class="gearTabs" role="tablist" aria-label="切换编辑机身、镜头或胶片">
     <button type="button" role="tab" data-tab="camera" aria-selected="true" class="active">选择机身</button>
     <button type="button" role="tab" data-tab="lens" aria-selected="false">选择镜头</button>

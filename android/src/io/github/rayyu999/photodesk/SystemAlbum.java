@@ -131,6 +131,13 @@ final class SystemAlbum {
             gearCache.put(id, entry);
             JSONObject updated = copy(row);
             mergeMetadata(updated.getJSONObject("info"), entry);
+            if (updated.optInt("stars", 0) == 0 && entry.has("xmpRating")) {
+                int r = entry.optInt("xmpRating", 0);
+                if (r > 0) updated.put("stars", r);
+            }
+            if (tagsOf(updated).length() == 0 && entry.optJSONArray("xmpTags") != null && entry.optJSONArray("xmpTags").length() > 0) {
+                updated.put("tags", entry.optJSONArray("xmpTags"));
+            }
             rows.put(id, updated);
             return updated;
         } catch (Exception ignored) { return null; }
@@ -262,8 +269,10 @@ final class SystemAlbum {
                 JSONObject prior = saved.get(id);
                 if (!sameFile(prior,row)) prior = rows.get(id);
                 boolean same = sameFile(prior,row);
-                row.put("version",same?prior.getString("version"):token()).put("stars",same?prior.optInt("stars"):0)
-                   .put("tags",same?tagsOf(prior):new JSONArray());
+                int initStars = same ? prior.optInt("stars") : (gearValid(cachedGear, c.getLong(2), modified) ? cachedGear.optInt("xmpRating", 0) : 0);
+                JSONArray initTags = same ? tagsOf(prior) : (gearValid(cachedGear, c.getLong(2), modified) && cachedGear.optJSONArray("xmpTags") != null ? cachedGear.optJSONArray("xmpTags") : new JSONArray());
+                row.put("version",same?prior.getString("version"):token()).put("stars",initStars)
+                   .put("tags",initTags);
                 if (same) copyGearOverrides(prior, row);
                 next.put(id,row);
             }

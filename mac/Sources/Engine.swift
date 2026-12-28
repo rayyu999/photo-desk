@@ -483,20 +483,24 @@ final class Engine {
                                                         hasCamera: e.hasCamera, camera: e.camera,
                                                         hasLens: e.hasLens, lens: e.lens,
                                                         hasFilm: e.hasFilm, film: e.film)
-                    if writeFile && (e.hasCamera || e.hasLens || e.hasFilm) {
+                    if writeFile && (e.hasCamera || e.hasLens || e.hasFilm || hasStars || hasTags) {
                         try PhotoMetadata.verifyWritable(photoPath: photo.path)
                     }
                     prepared.append((e, photo))
                 }
-                if writeFile && prepared.contains(where: { $0.edit.hasCamera || $0.edit.hasLens || $0.edit.hasFilm }) {
+                if writeFile && prepared.contains(where: { $0.edit.hasCamera || $0.edit.hasLens || $0.edit.hasFilm || $0.edit.stars != nil || $0.edit.tags != nil }) {
                     var summary = FileWriteSummary()
                     var written: [Photo] = []
                     for (e, photo) in prepared {
-                        if e.hasCamera || e.hasLens || e.hasFilm {
+                        let hasStars = e.stars != nil
+                        let hasTags = e.tags != nil
+                        if e.hasCamera || e.hasLens || e.hasFilm || hasStars || hasTags {
                             let res = try PhotoMetadata.writePhotoGear(photo: photo,
                                                                        hasCamera: e.hasCamera, camera: e.camera,
                                                                        hasLens: e.hasLens, lens: e.lens,
-                                                                       hasFilm: e.hasFilm, film: e.film)
+                                                                       hasFilm: e.hasFilm, film: e.film,
+                                                                       hasStars: hasStars, stars: photo.stars,
+                                                                       hasTags: hasTags, tags: photo.tags)
                             written.append(res.photo)
                             if res.kind == "exif" { summary.exif += 1 } else { summary.xmp += 1 }
                             try catalog.commitEdits([res.photo])
@@ -540,12 +544,14 @@ final class Engine {
                                                       hasCamera: fields.hasCamera, camera: fields.camera,
                                                       hasLens: fields.hasLens, lens: fields.lens,
                                                       hasFilm: fields.hasFilm, film: fields.film)
-                if writeFile && (fields.hasCamera || fields.hasLens || fields.hasFilm) {
+                if writeFile && (fields.hasCamera || fields.hasLens || fields.hasFilm || hasStars || hasTags) {
                     try PhotoMetadata.verifyWritable(photoPath: changed.path)
                     let res = try PhotoMetadata.writePhotoGear(photo: changed,
                                                                hasCamera: fields.hasCamera, camera: fields.camera,
                                                                hasLens: fields.hasLens, lens: fields.lens,
-                                                               hasFilm: fields.hasFilm, film: fields.film)
+                                                               hasFilm: fields.hasFilm, film: fields.film,
+                                                               hasStars: hasStars, stars: changed.stars,
+                                                               hasTags: hasTags, tags: changed.tags)
                     try catalog.commitEdits([res.photo])
                     syncPreviewHub()
                     var summary = FileWriteSummary()

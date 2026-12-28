@@ -515,6 +515,7 @@ window.PhotoGear=(()=>{
 
   // Shared single & batch camera/lens override & metadata write dialog.
   const SYNC_STORAGE_KEY='photoDesk.gearSyncFile';
+  const RAW_EXTS=new Set(['raf','arw','nef','nrw','cr2','cr3','dng','orf','rw2','pef','srw']);
   function readSyncPref(){
     try{const v=localStorage.getItem(SYNC_STORAGE_KEY);return v==null?true:v!=='0';}catch{return true}
   }
@@ -522,11 +523,154 @@ window.PhotoGear=(()=>{
     try{localStorage.setItem(SYNC_STORAGE_KEY,on?'1':'0');}catch{}
   }
   function isJpegPhoto(p){return /\.jpe?g$/i.test(p?.file||p?.path||'')}
+  function isRawPhoto(p){
+    const name=String(p?.file||p?.path||'');
+    const dot=name.lastIndexOf('.');
+    return dot>=0&&RAW_EXTS.has(name.slice(dot+1).toLowerCase());
+  }
+  function splitStemExt(fileName){
+    const name=String(fileName||'').split(/[\\/]/).pop()||'';
+    const dot=name.lastIndexOf('.');
+    if(dot<=0)return {stem:name,ext:''};
+    return {stem:name.slice(0,dot),ext:name.slice(dot+1).toLowerCase()};
+  }
+  function candidateOriginalStems(fileName){
+    const {stem}=splitStemExt(fileName);
+    const base=stem.trim().toLowerCase();
+    if(!base)return [];
+    const out=[{stem:base,exact:true}];
+    const seen=new Set([base]);
+    let cur=base;
+    const namedRe=/(?:[-_\s]+)(?:edit|edited|编辑|已编辑|胶片|相框|export|exported|web|final|copy|副本)(?:[-_\s]*\d+|\s*\(\d+\))?$/i;
+    const parenRe=/\s*\(\d+\)$/;
+    const dashNumRe=/-\d{1,2}$/;
+    for(let i=0;i<4;i++){
+      let next=cur;
+      if(namedRe.test(next))next=next.replace(namedRe,'').trim();
+      else if(parenRe.test(next))next=next.replace(parenRe,'').trim();
+      else if(dashNumRe.test(next)){
+        const trimmed=next.replace(dashNumRe,'').trim();
+        if(trimmed.length>=3)next=trimmed;
+      }
+      if(!next||next===cur)break;
+      cur=next;
+      if(!seen.has(cur)){seen.add(cur);out.push({stem:cur,exact:false})}
+    }
+    return out;
+  }
+  function dirKeyOf(p){
+    const dir=String(p?.directory||'');
+    if(dir)return dir.replace(/[\\/]+$/,'').replace(/\\/g,'/').toLowerCase();
+    const path=String(p?.path||'').replace(/\\/g,'/');
+    const slash=path.lastIndexOf('/');
+    return slash>=0?path.slice(0,slash).toLowerCase():'';
+  }
+  function mergeTagsUnion(targetTags,sourceTags){
+    const out=(targetTags||[]).slice();
+    const seen=new Set(out.map(t=>String(t).trim().toLowerCase()));
+    let changed=false;
+    for(const raw of sourceTags||[]){
+      const t=String(raw||'').trim();
+      if(!t)continue;
+      const k=t.toLowerCase();
+      if(!seen.has(k)){
+        if(out.length>=30)break;
+        seen.add(k);
+        out.push(t);
+        changed=true;
+      }
+    }
+    return {changed,tags:out};
+  }
+  function buildSyncDiff(target,source,targetIsRaw,sourceIsRaw){
+    const tCam=clean(target.info?.camera), sCam=clean(source.info?.camera);
+    const tLen=clean(target.info?.lens), sLen=clean(source.info?.lens);
+    const tFlm=clean(target.info?.film), sFlm=clean(source.info?.film);
+    const tStars=Number(target.stars)||0, sStars=Number(source.stars)||0;
+    const tTags=target.tags||[], sTags=source.tags||[];
+    const fields={}, labels=[];
+    const fillOnly=targetIsRaw&&!sourceIsRaw;
+    if(sCam&&(fillOnly?!tCam:sCam!==tCam)){fields.camera=sCam;labels.push('机身')}
+    if(sLen&&(fillOnly?!tLen:sLen!==tLen)){fields.lens=sLen;labels.push('镜头')}
+    if(sFlm&&(fillOnly?!tFlm:sFlm!==tFlm)){fields.film=sFlm;labels.push('胶片')}
+    if(sStars>0&&(fillOnly?!tStars:sStars!==tStars)){fields.stars=sStars;labels.push('星级')}
+    if(sTags.length&&(!fillOnly||!tTags.length)){
+      const merged=mergeTagsUnion(tTags,sTags);
+      if(merged.changed){fields.tags=merged.tags;labels.push('标签')}
+    }
+    return labels.length?{fields,labels}:null;
+  }
+  function buildStemIndex(library){
+    const idx=new Map();
+    for(const p of library||[]){
+      if(!p||p.trashed)continue;
+      const {stem}=splitStemExt(p.file||p.path||'');
+      const k=stem.trim().toLowerCase();
+      if(!k)continue;
+      let arr=idx.get(k);
+      if(!arr){arr=[];idx.set(k,arr)}
+      arr.push(p);
+    }
+    return idx;
+  }
+  function findOriginalMatch(target,library,idOf=p=>p.id,stemIndex=null){
+    if(!target||target.trashed)return null;
+    const candidates=candidateOriginalStems(target.file||target.path||'');
+    if(!candidates.length)return null;
+    const idx=stemIndex||buildStemIndex(library);
+    const targetId=idOf(target);
+    const targetIsRaw=isRawPhoto(target);
+    const targetDir=dirKeyOf(target);
+    let bestCand=null;
+    const tried=new Set();
+    for(const {stem,exact} of candidates){
+      const bucket=idx.get(stem);
+      if(!bucket)continue;
+      for(const cand of bucket){
+        const cid=idOf(cand);
+        if(cid===targetId||tried.has(cid))continue;
+        tried.add(cid);
+        const candIsRaw=isRawPhoto(cand);
+        if(targetIsRaw&&!candIsRaw&&!exact)continue;
+        const hasAnyMeta=!!(clean(cand.info?.camera)||clean(cand.info?.lens)||clean(cand.info?.film)||(Number(cand.stars)||0)>0||(cand.tags&&cand.tags.length));
+        if(!hasAnyMeta)continue;
+        let score=(exact?40:20);
+        if(!targetIsRaw&&candIsRaw)score+=35;
+        else if(targetIsRaw&&!candIsRaw)score-=25;
+        if(targetDir&&dirKeyOf(cand)===targetDir)score+=15;
+        if(cand.cameraOverride!=null||cand.lensOverride!=null||cand.filmOverride!=null)score+=12;
+        if(clean(cand.info?.film))score+=8;
+        const metaCount=(clean(cand.info?.camera)?1:0)+(clean(cand.info?.lens)?1:0)+(clean(cand.info?.film)?1:0)+((Number(cand.stars)||0)>0?1:0)+((cand.tags&&cand.tags.length)?1:0);
+        score+=metaCount*2;
+        const bytes=Number(cand.bytes)||0;
+        if(!bestCand||score>bestCand.score||(score===bestCand.score&&bytes>bestCand.bytes)){
+          bestCand={cand,candIsRaw,exact,score,bytes};
+        }
+      }
+    }
+    if(!bestCand)return null;
+    const diff=buildSyncDiff(target,bestCand.cand,targetIsRaw,bestCand.candIsRaw);
+    if(!diff)return null;
+    return {target,source:bestCand.cand,fields:diff.fields,labels:diff.labels,exact:bestCand.exact,score:bestCand.score,bytes:bestCand.bytes};
+  }
+  function planOriginalSync(targets,library,idOf=p=>p.id){
+    const idx=buildStemIndex(library);
+    const matches=[];
+    for(const p of targets||[]){
+      const m=findOriginalMatch(p,library,idOf,idx);
+      if(m)matches.push(m);
+    }
+    return {matches,totalTargets:(targets||[]).length};
+  }
 
   function mountEditDialog(host,handlers){
     if(!host)return {open(){},close(){},refresh(){},isOpen:()=>false};
     const titleText=host.querySelector('#gearTitleText');
     const summary=host.querySelector('#gearSummary');
+    const origBanner=host.querySelector('#gearOrigBanner');
+    const origTitle=host.querySelector('#gearOrigTitle');
+    const origSub=host.querySelector('#gearOrigSub');
+    const origApply=host.querySelector('#gearOrigApply');
     const tabs=host.querySelector('#gearTabs');
     const search=host.querySelector('#gearSearch');
     const hint=host.querySelector('#gearHint');
@@ -539,7 +683,7 @@ window.PhotoGear=(()=>{
     const doneBtn=host.querySelector('#gearDone');
     const idOf=handlers.idOf||(p=>p.id);
     const checkIco='<svg class="ico tick" aria-hidden="true"><use href="#check"/></svg>';
-    let ids=[], tab='camera', syncFile=readSyncPref();
+    let ids=[], tab='camera', syncFile=readSyncPref(), origMatches=[];
 
     const targets=()=>handlers.resolve(ids).filter(p=>p&&!p.trashed);
     function updateSyncUi(ts){
@@ -637,6 +781,29 @@ window.PhotoGear=(()=>{
       restoreBtn.hidden=!anyOverridden;
       restoreBtn.textContent=isCam?'恢复原始机身':isLens?'恢复原始镜头':'恢复原始胶片';
       const {effectiveWrite}=updateSyncUi(ts);
+
+      if(origBanner&&handlers.syncFromOriginal){
+        const plan=planOriginalSync(ts,handlers.library(),idOf);
+        origMatches=plan.matches;
+        origBanner.hidden=!origMatches.length;
+        if(origMatches.length){
+          if(origMatches.length===1&&ts.length===1){
+            const m=origMatches[0];
+            origTitle.textContent='可从同名原片同步';
+            origSub.textContent='来自 '+(m.source.file||'')+' · '+m.labels.join('、');
+          }else{
+            const labelOrder=['机身','镜头','胶片','星级','标签'];
+            const seenLabels=new Set();
+            for(const m of origMatches)for(const l of m.labels)seenLabels.add(l);
+            const unionLabels=labelOrder.filter(l=>seenLabels.has(l));
+            origTitle.textContent='检测到 '+origMatches.length+' 张照片有同名原片可同步';
+            origSub.textContent='将同步 '+unionLabels.join('、');
+          }
+        }
+      }else if(origBanner){
+        origMatches=[];
+        origBanner.hidden=true;
+      }
 
       const q=normalizeInput(search.value).toLowerCase();
       const libSummary=summarize(handlers.library(),null,null,null);
@@ -819,6 +986,14 @@ window.PhotoGear=(()=>{
       if(!opt)return;
       applyChoice(opt.dataset.value,opt.dataset.fixedLens||null);
     });
+    if(origApply)origApply.onclick=()=>{
+      if(!origMatches.length||!handlers.syncFromOriginal)return;
+      const ts=targets();
+      const allReadOnly=ts.length>0&&ts.every(p=>p.mediaOnly);
+      if(handlers.syncFromOriginal(origMatches,{writeFile:syncFile&&!allReadOnly})){
+        render();
+      }
+    };
     restoreBtn.onclick=()=>applyChoice(null,null,false);
     if(syncBox)syncBox.onchange=()=>{
       syncFile=!!syncBox.checked;
@@ -862,8 +1037,8 @@ window.PhotoGear=(()=>{
   }
 
   return {
-    NONE,MAX_LENGTH,clean,normalizeInput,cameraKey,lensKey,filmKey,cameraSpec,lensSpec,filmSpec,
-    CAMERA_PRESETS,LENS_PRESETS,
+    NONE,MAX_LENGTH,SYNC_STORAGE_KEY,readSyncPref,saveSyncPref,clean,normalizeInput,cameraKey,lensKey,filmKey,cameraSpec,lensSpec,filmSpec,
+    CAMERA_PRESETS,LENS_PRESETS,isRawPhoto,candidateOriginalStems,findOriginalMatch,planOriginalSync,
     renderCameraSvg,renderLensSvg,renderFilmSvg,formatQty,summarize,mountBar,mountEditDialog,esc
   };
 })();

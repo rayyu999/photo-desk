@@ -2,6 +2,14 @@
 // Shared tag helpers and the single/batch tag dialog for the prototype and both apps.
 window.PhotoTags=(()=>{
 const MAX_COUNT=30, MAX_LENGTH=32;
+const META_SYNC_KEY='photoDesk.metaSyncFile';
+function readMetaSyncPref(){
+  try{const v=localStorage.getItem(META_SYNC_KEY);return v==null?true:v!=='0';}catch{return true}
+}
+function saveMetaSyncPref(on){
+  try{localStorage.setItem(META_SYNC_KEY,on?'1':'0');}catch{}
+}
+function isJpegPhoto(p){return /\.jpe?g$/i.test(p?.file||p?.path||'')}
 const SEPARATORS=/[,，、;；\r\n]+/;
 const byZh=new Intl.Collator('zh-Hans-CN',{numeric:true,sensitivity:'base'});
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -65,9 +73,36 @@ function mountDialog(host,handlers){
   if(!host)return {open(){},close(){},refresh(){},isOpen:()=>false};
   const input=host.querySelector('#tagInput'),hint=host.querySelector('#tagHint');
   const list=host.querySelector('#tagSuggest'),titleText=host.querySelector('#tagTitleText');
+  const syncWrap=host.querySelector('#tagSyncWrap'),syncBox=host.querySelector('#tagSyncFile'),syncNote=host.querySelector('#tagSyncNote');
   const idOf=handlers.idOf||(p=>p.id);
-  let ids=[];
+  let ids=[], syncFile=readMetaSyncPref();
   const targets=()=>handlers.resolve(ids).filter(p=>p&&!p.trashed);
+  function updateSyncUi(ts){
+    if(!syncBox||!syncNote||!syncWrap)return {allReadOnly:false,effectiveWrite:false};
+    const allReadOnly=ts.length>0&&ts.every(p=>p.mediaOnly);
+    const someReadOnly=ts.some(p=>p.mediaOnly);
+    syncBox.checked=syncFile;
+    syncBox.disabled=allReadOnly;
+    syncWrap.classList.toggle('readonly',allReadOnly);
+    if(handlers.isDemo){
+      syncNote.textContent=syncFile
+        ?'演示模式仅模拟写入效果，桌面版与安卓版将同步写入 XMP 关键词'
+        :'仅保存在当前演示图库中，不修改原图 XMP';
+    }else if(allReadOnly){
+      syncNote.textContent='系统相册照片受安卓权限限制，仅保存到 Photo Desk 图库';
+    }else if(!syncFile){
+      syncNote.textContent='仅保存在当前设备的 Photo Desk 图库中，不修改磁盘文件';
+    }else{
+      const writable=ts.filter(p=>!p.mediaOnly);
+      const jpgCount=writable.filter(isJpegPhoto).length;
+      const otherCount=writable.length-jpgCount;
+      if(someReadOnly)syncNote.textContent='授权目录/NAS 照片写入 XMP 关键词，系统相册照片仅保存到图库';
+      else if(jpgCount&&!otherCount)syncNote.textContent='将无损写入原图 XMP 关键词（dc:subject），Lightroom 可直接读取';
+      else if(!jpgCount&&otherCount)syncNote.textContent='将在同目录生成或更新 .xmp 伴随文件（不改动原图）';
+      else syncNote.textContent='JPEG 无损写入内嵌 XMP，RAW 更新 .xmp 伴随文件';
+    }
+    return {allReadOnly,effectiveWrite:syncFile&&!allReadOnly};
+  }
   function setError(text,invalid=false){
     hint.textContent=text||'';
     hint.classList.toggle('error',!!text);
@@ -95,6 +130,7 @@ function mountDialog(host,handlers){
   function render(){
     const ts=targets(),n=ts.length;
     titleText.textContent=n>1?'标签 · 已选 '+n+' 张':'标签';
+    updateSyncUi(ts);
     const rows=optionRows(ts,input.value.trim());
     list.innerHTML=rows.map(row=>{
       const state=stateFor(row.key,ts),selected=state==='all';
@@ -108,7 +144,9 @@ function mountDialog(host,handlers){
     }).join('');
   }
   function applyChanges(changes,text){
-    if(handlers.apply(changes,text)){render();return true}
+    const ts=targets();
+    const allReadOnly=ts.length>0&&ts.every(p=>p.mediaOnly);
+    if(handlers.apply(changes,text,{writeFile:syncFile&&!allReadOnly})){render();return true}
     render();
     return false;
   }
@@ -133,7 +171,8 @@ function mountDialog(host,handlers){
     if(!anyChange){input.value='';setError('');render();input.focus();return}
     const names='「'+parsed.tags.join('、')+'」';
     const text=ts.length>1?'已为 '+ts.length+' 张照片添加标签'+names:'已添加标签'+names;
-    if(handlers.apply(changes,text)){
+    const allReadOnly=ts.every(p=>p.mediaOnly);
+    if(handlers.apply(changes,text,{writeFile:syncFile&&!allReadOnly})){
       input.value='';setError('');render();input.focus();
     }else render();
   }
@@ -177,8 +216,14 @@ function mountDialog(host,handlers){
     }
   });
   const closeBtn=host.querySelector('#tagClose'),done=host.querySelector('#tagDone');
+  if(syncBox)syncBox.onchange=()=>{
+    syncFile=!!syncBox.checked;
+    saveMetaSyncPref(syncFile);
+    render();
+  };
   function open(nextIds){
     ids=Array.from(nextIds||[]);
+    syncFile=readMetaSyncPref();
     input.value='';setError('');
     render();
     if(!host.open)host.showModal();
@@ -207,5 +252,5 @@ function mountDialog(host,handlers){
   });
   return {open,close,refresh:render,isOpen:()=>host.open};
 }
-return {MAX_COUNT,MAX_LENGTH,esc,clean,key,has,withTag,withoutTag,parse,summarize,compare:(a,b)=>byZh.compare(a,b),mountDialog};
+return {MAX_COUNT,MAX_LENGTH,META_SYNC_KEY,readMetaSyncPref,saveMetaSyncPref,esc,clean,key,has,withTag,withoutTag,parse,summarize,compare:(a,b)=>byZh.compare(a,b),mountDialog};
 })();

@@ -365,6 +365,8 @@ final class Library {
                     album.check(row);
                     JSONObject info = Images.info(docs.resolver,Uri.parse(row.getString("uri")),
                         row.getString("file"),row.optLong("modified"));
+                    info.remove("xmpRating");
+                    info.remove("xmpTags");
                     host.post("frameInfo",json("id",row.getString("id"),"version",row.getString("version"),"info",info));
                     break;
                 }
@@ -424,10 +426,22 @@ final class Library {
         return (slash >= 0 ? norm.substring(0, slash + 1) : "") + sidecarName;
     }
 
+    private static List<String> tagListOf(JSONArray arr) {
+        if (arr == null || arr.length() == 0) return Collections.emptyList();
+        List<String> out = new ArrayList<>(arr.length());
+        for (int i = 0; i < arr.length(); i++) {
+            String t = arr.optString(i, null);
+            if (t != null && !t.isEmpty()) out.add(t);
+        }
+        return out;
+    }
+
     private String writePhotoGearToDisk(JSONObject p, JSONObject next,
                                         boolean hasCamera, String cam,
                                         boolean hasLens, String lens,
-                                        boolean hasFilm, String film) throws Exception {
+                                        boolean hasFilm, String film,
+                                        boolean hasStars, int stars,
+                                        boolean hasTags, List<String> tags) throws Exception {
         String name = p.getString("file");
         boolean isJpeg = PhotoMetadata.isJpegName(name);
         JSONObject info = copy(next.getJSONObject("info"));
@@ -440,7 +454,8 @@ final class Library {
                 byte[] original = "smb".equals(kind)
                         ? smb.readBytes(srv, share, remotePath, MAX_JPEG_WRITE_BYTES)
                         : webdav.readBytes(srv, remotePath, MAX_JPEG_WRITE_BYTES);
-                byte[] patched = PhotoMetadata.patchJpeg(original, hasCamera, cam, hasLens, lens, hasFilm, film);
+                byte[] patched = PhotoMetadata.patchJpeg(original, hasCamera, cam, hasLens, lens, hasFilm, film,
+                        hasStars, stars, hasTags, tags);
                 if ("smb".equals(kind)) smb.writeFileAtomic(srv, share, remotePath, patched);
                 else webdav.writeFileAtomic(srv, remotePath, patched);
                 RemoteEntry updated = "smb".equals(kind)
@@ -486,7 +501,8 @@ final class Library {
                         embLens = rawInfo.isNull("lens") ? null : rawInfo.optString("lens", null);
                     } catch (Exception ignored) { }
                 }
-                byte[] merged = PhotoMetadata.mergeXmpData(existing, hasCamera, cam, hasLens, lens, embCam, embLens, true, hasFilm, film);
+                byte[] merged = PhotoMetadata.mergeXmpData(existing, hasCamera, cam, hasLens, lens, embCam, embLens, true,
+                        hasFilm, film, hasStars, stars, hasTags, tags);
                 if (merged != null) {
                     if ("smb".equals(kind)) smb.writeFileAtomic(srv, share, sidecarRel, merged);
                     else webdav.writeFileAtomic(srv, sidecarRel, merged);
@@ -521,7 +537,8 @@ final class Library {
             Uri uri = Uri.parse(p.getString("uri"));
             if (isJpeg) {
                 byte[] original = docs.readBytes(uri, MAX_JPEG_WRITE_BYTES);
-                byte[] patched = PhotoMetadata.patchJpeg(original, hasCamera, cam, hasLens, lens, hasFilm, film);
+                byte[] patched = PhotoMetadata.patchJpeg(original, hasCamera, cam, hasLens, lens, hasFilm, film,
+                        hasStars, stars, hasTags, tags);
                 docs.writeBytesSafe(uri, patched, original);
                 FileInfo updated = docs.stat(uri);
                 String hash = updated.date > 0 && updated.size > 0 ? null : docs.hash(uri);
@@ -559,7 +576,8 @@ final class Library {
                         embLens = rawInfo.isNull("lens") ? null : rawInfo.optString("lens", null);
                     } catch (Exception ignored) { }
                 }
-                byte[] merged = PhotoMetadata.mergeXmpData(existing, hasCamera, cam, hasLens, lens, embCam, embLens, true, hasFilm, film);
+                byte[] merged = PhotoMetadata.mergeXmpData(existing, hasCamera, cam, hasLens, lens, embCam, embLens, true,
+                        hasFilm, film, hasStars, stars, hasTags, tags);
                 if (merged != null) {
                     FileInfo xst = docs.createOrUpdateChild(parent,
                             existingInfo != null ? existingInfo.name : sidecarName,
@@ -633,7 +651,7 @@ final class Library {
                     if (film == null) next.remove("filmOverride");
                     else next.put("filmOverride", film);
                 }
-                if (writeFile && (hasCamera || hasLens || hasFilm)) {
+                if (writeFile && (hasCamera || hasLens || hasFilm || hasStars || hasTags)) {
                     verifyWritableForGear(p);
                     anyGearWrite = true;
                 } else {
@@ -649,8 +667,9 @@ final class Library {
                 for (int i=0; i<prepared.size(); i++) {
                     JSONObject input = inputs.get(i);
                     JSONObject next = prepared.get(i);
+                    boolean hasStars = input.has("stars"), hasTags = input.has("tags");
                     boolean hasCamera = input.has("camera"), hasLens = input.has("lens"), hasFilm = input.has("film");
-                    if (hasCamera || hasLens || hasFilm) {
+                    if (hasCamera || hasLens || hasFilm || hasStars || hasTags) {
                         if (next.optBoolean("mediaOnly")) {
                             skippedCount++;
                             skippedReason = "系统相册原图受安卓权限限制仅保存到图库";
@@ -658,7 +677,10 @@ final class Library {
                             String cam = hasCamera ? cleanGearValue(input.opt("camera")) : null;
                             String lens = hasLens ? cleanGearValue(input.opt("lens")) : null;
                             String film = hasFilm ? cleanGearValue(input.opt("film")) : null;
-                            String kind = writePhotoGearToDisk(next, next, hasCamera, cam, hasLens, lens, hasFilm, film);
+                            int stars = hasStars ? next.optInt("stars", 0) : 0;
+                            List<String> tagList = hasTags ? tagListOf(tagsOf(next)) : Collections.emptyList();
+                            String kind = writePhotoGearToDisk(next, next, hasCamera, cam, hasLens, lens, hasFilm, film,
+                                    hasStars, stars, hasTags, tagList);
                             if ("exif".equals(kind)) exifCount++;
                             else xmpCount++;
                         }
@@ -923,6 +945,14 @@ final class Library {
                     : webdav.source(server, e.relPath);
                 JSONObject info = infoFresh
                     ? before.getJSONObject("info") : Images.info(src, e.name, e.modifiedMs);
+                Integer xmpRating = null;
+                JSONArray xmpTags = null;
+                if (!infoFresh) {
+                    if (info.has("xmpRating")) xmpRating = info.optInt("xmpRating", 0);
+                    info.remove("xmpRating");
+                    if (info.has("xmpTags")) xmpTags = info.optJSONArray("xmpTags");
+                    info.remove("xmpTags");
+                }
                 if (!infoFresh && xmpEntry != null) {
                     try {
                         byte[] xmpBytes = "smb".equals(kind)
@@ -932,11 +962,19 @@ final class Library {
                         if (xg.hasCamera) info.put("camera", xg.camera == null ? JSONObject.NULL : xg.camera);
                         if (xg.hasLens) info.put("lens", xg.lens == null ? JSONObject.NULL : xg.lens);
                         if (xg.hasFilm) info.put("film", xg.film == null ? JSONObject.NULL : xg.film);
+                        if (xg.hasRating) xmpRating = xg.rating;
+                        if (xg.hasTags && !xg.tags.isEmpty()) {
+                            JSONArray arr = new JSONArray();
+                            for (String t : xg.tags) arr.put(t);
+                            xmpTags = arr;
+                        }
                         info.put("xmpStamp", xmpStamp);
                     } catch (Exception ignored) { }
                 } else if (!infoFresh) {
                     info.remove("xmpStamp");
                 }
+                int stars = xmpRating != null ? xmpRating : (same ? before.optInt("stars") : 0);
+                JSONArray tags = xmpTags != null ? xmpTags : (same ? tagsOf(before) : new JSONArray());
                 JSONObject p = json(
                     "id", id,
                     "kind", kind,
@@ -953,8 +991,8 @@ final class Library {
                     "etag", e.etag,
                     "info", info,
                     "version", same ? before.getString("version") : token(),
-                    "stars", same ? before.optInt("stars") : 0,
-                    "tags", same ? tagsOf(before) : new JSONArray()
+                    "stars", stars,
+                    "tags", tags
                 );
                 if (same) copyGearOverrides(before, p);
                 seen.add(id);
@@ -1014,6 +1052,14 @@ final class Library {
                 }
                 JSONObject info = infoFresh
                     ? before.getJSONObject("info") : Images.info(docs.resolver,f.uri,f.name,f.date);
+                Integer xmpRating = null;
+                JSONArray xmpTags = null;
+                if (!infoFresh) {
+                    if (info.has("xmpRating")) xmpRating = info.optInt("xmpRating", 0);
+                    info.remove("xmpRating");
+                    if (info.has("xmpTags")) xmpTags = info.optJSONArray("xmpTags");
+                    info.remove("xmpTags");
+                }
                 if (!infoFresh && xmpFile != null) {
                     try {
                         byte[] xmpBytes = docs.readBytes(xmpFile.uri, PhotoMetadata.MAX_XMP_BYTES);
@@ -1021,19 +1067,29 @@ final class Library {
                         if (xg.hasCamera) info.put("camera", xg.camera == null ? JSONObject.NULL : xg.camera);
                         if (xg.hasLens) info.put("lens", xg.lens == null ? JSONObject.NULL : xg.lens);
                         if (xg.hasFilm) info.put("film", xg.film == null ? JSONObject.NULL : xg.film);
+                        if (xg.hasRating) xmpRating = xg.rating;
+                        if (xg.hasTags && !xg.tags.isEmpty()) {
+                            JSONArray arr = new JSONArray();
+                            for (String t : xg.tags) arr.put(t);
+                            xmpTags = arr;
+                        }
                         info.put("xmpStamp", xmpStamp);
                     } catch (Exception ignored) { }
                 } else if (!infoFresh) {
                     info.remove("xmpStamp");
                 }
+                int stars = xmpRating != null ? xmpRating : (same ? before.optInt("stars") : 0);
+                JSONArray tags = xmpTags != null ? xmpTags : (same ? tagsOf(before) : new JSONArray());
                 JSONObject p = json("id",id,"uri",f.uri.toString(),"parent",parent.toString(),"root",folder.getString("root"),
                     "path",full,"directory",path,"file",f.name,"bytes",f.size,"modified",f.date,"identity",hash,"info",info,
-                    "version",same ? before.getString("version") : token(),"stars",same ? before.optInt("stars") : 0,
-                    "tags",same ? tagsOf(before) : new JSONArray());
+                    "version",same ? before.getString("version") : token(),"stars",stars,
+                    "tags",tags);
                 if (same) copyGearOverrides(before, p);
                 // MediaStore timestamps are in seconds, document timestamps are in ms.
                 if (before != null && before.optBoolean("mediaOnly") && SystemAlbum.sameFile(before,p)) {
-                    p.put("stars",before.optInt("stars")).put("version",before.getString("version")).put("tags",tagsOf(before));
+                    p.put("version",before.getString("version"));
+                    if (xmpRating == null && before.optInt("stars") > 0) p.put("stars",before.optInt("stars"));
+                    if (xmpTags == null && tagsOf(before).length() > 0) p.put("tags",tagsOf(before));
                     copyGearOverrides(before, p);
                 }
                 seen.add(id);
@@ -1160,7 +1216,12 @@ final class Library {
                     try (OutputStream out = docs.resolver.openOutputStream(result,"w")) {
                         if (out == null) throw new IOException("无法写入文件");
                         folderError=false;
-                        Images.export(imageSource(p, false),name,options,out,present(p).optJSONObject("info"),i);
+                        JSONObject exportMeta = copy(present(p).optJSONObject("info"));
+                        if (exportMeta != null) {
+                            exportMeta.put("stars", p.optInt("stars", 0));
+                            exportMeta.put("tags", tagsOf(p));
+                        }
+                        Images.export(imageSource(p, false),name,options,out,exportMeta,i);
                     }
                     saved.put(path+"\\"+file);
                 } catch (Exception | OutOfMemoryError e) {

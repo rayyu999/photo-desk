@@ -210,18 +210,51 @@ private final class SmokeRunner {
     }
 
     private func stepRateAndUndo() {
-        js("(() => { const el = Array.from(document.querySelectorAll('#tiles [data-id]')).find(n => n.querySelector('.caption span')?.textContent === 'alpha.jpg') || document.querySelector('#tiles [data-id]'); el.click(); return el.querySelector('.caption span')?.textContent || 'selected'; })()") { _ in
+        js("(() => { localStorage.removeItem('photoDesk.metaSyncFile'); const el = Array.from(document.querySelectorAll('#tiles [data-id]')).find(n => n.querySelector('.caption span')?.textContent === 'alpha.jpg') || document.querySelector('#tiles [data-id]'); el.click(); return el.querySelector('.caption span')?.textContent || 'selected'; })()") { _ in
             self.delay(0.15) {
                 self.js("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'4',bubbles:true})); 'rated'") { _ in
-                    self.waitSwift("rating saved", condition: {
-                        self.engine.catalog.photos.values.contains { $0.stars == 4 }
+                    self.waitSwift("rating saved and written to JPEG XMP", condition: {
+                        guard let p = self.engine.catalog.photos.values.first(where: { $0.stars == 4 }) else { return false }
+                        let xmp = PhotoMetadata.readJpegXmp(path: p.path)
+                        return xmp.hasRating && xmp.rating == 4
                     }) {
                         self.waitJS("rating rendered", "document.querySelectorAll('#rating .lit').length === 4 && !document.getElementById('rating').hidden") {
                             self.js("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'z',metaKey:true,bubbles:true})); 'undo'") { _ in
-                                self.waitSwift("cmd+z undo saved", condition: {
-                                    self.engine.catalog.photos.values.allSatisfy { $0.stars == 0 }
+                                self.waitSwift("cmd+z undo saved and clears JPEG XMP rating", condition: {
+                                    self.engine.catalog.photos.values.allSatisfy { p in
+                                        p.stars == 0 && (!PhotoMetadata.isJpegPath(p.path) || PhotoMetadata.readJpegXmp(path: p.path).rating == 0)
+                                    }
                                 }) {
                                     self.waitJS("rating undo rendered", "document.querySelectorAll('#rating .lit').length === 0") {
+                                        self.stepTagSyncWrite()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func stepTagSyncWrite() {
+        js("document.getElementById('tagCurrent').click(); 'open-tag'") { _ in
+            self.waitJS("tag dialog open with sync checked",
+                        "document.getElementById('tagDialog').open === true && document.getElementById('tagSyncFile').checked === true") {
+                self.js("(() => { const inp = document.getElementById('tagInput'); inp.value = '旅行'; inp.dispatchEvent(new Event('input', {bubbles:true})); inp.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true})); return 'added'; })()") { _ in
+                    self.waitSwift("tag written to JPEG XMP dc:subject", condition: {
+                        guard let p = self.engine.catalog.photos.values.first(where: { $0.tags.contains("旅行") }) else { return false }
+                        let xmp = PhotoMetadata.readJpegXmp(path: p.path)
+                        return xmp.tags.contains("旅行")
+                    }) {
+                        self.js("document.getElementById('tagDone').click(); 'close-tag'") { _ in
+                            self.waitJS("tag dialog closed", "document.getElementById('tagDialog').open === false") {
+                                self.js("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'z',metaKey:true,bubbles:true})); 'undo-tag'") { _ in
+                                    self.waitSwift("cmd+z reverts JPEG XMP tag", condition: {
+                                        self.engine.catalog.photos.values.allSatisfy { p in
+                                            p.tags.isEmpty && (!PhotoMetadata.isJpegPath(p.path) || PhotoMetadata.readJpegXmp(path: p.path).tags.isEmpty)
+                                        }
+                                    }) {
                                         self.stepGearSyncWrite()
                                     }
                                 }

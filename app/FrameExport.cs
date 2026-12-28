@@ -159,7 +159,7 @@ internal static class FrameExport
                     var effCam = photo.CameraOverride != null ? (photo.CameraOverride.Length == 0 ? null : photo.CameraOverride) : photo.Info.Camera;
                     var effLens = photo.LensOverride != null ? (photo.LensOverride.Length == 0 ? null : photo.LensOverride) : photo.Info.Lens;
                     var effFilm = photo.FilmOverride != null ? (photo.FilmOverride.Length == 0 ? null : photo.FilmOverride) : photo.Info.Film;
-                    var bytes = PhotoMetadata.InjectFrameExif(mem.ToArray(), effCam, effLens, photo.Info.Date, photo.Info.FromExif, photo.Info.Location, effFilm);
+                    var bytes = PhotoMetadata.InjectFrameExif(mem.ToArray(), effCam, effLens, photo.Info.Date, photo.Info.FromExif, photo.Info.Location, effFilm, photo.Stars, PhotoTags.Split(photo.Tags));
                     stream.Write(bytes, 0, bytes.Length);
                 }
                 else

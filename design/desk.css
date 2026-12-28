@@ -322,6 +322,9 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
 .reviewItem>div{min-width:0;flex:1}
 .reviewItem b{font-weight:600}
 .reviewItem .size{color:var(--faint);font-size:12px;white-space:nowrap}
+.syncSection{margin-top:18px;border-top:1px solid var(--hair);padding-top:14px}
+.syncSection h4{margin:0 0 8px;font-weight:600;font-size:15px}
+.syncSection .gearSync{margin-top:0}
 .shortcuts{margin-top:20px;border-top:1px solid var(--hair);padding-top:16px}
 .shortcuts h4{margin:0 0 6px;font-weight:600;font-size:15px;outline:none}
 #shortcutNote{margin:12px 0 0}
@@ -779,5 +782,18 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
 .gearSync small{display:block;font-size:11.5px;color:var(--faint);line-height:1.4;margin-top:1px}
 .gearSync.readonly{opacity:.72;cursor:default}
 .gearSync.readonly input{cursor:default}
+.gearOrigBanner{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 10px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.gearOrigBanner[hidden]{display:none}
+.gearOrigBanner>div{min-width:0;flex:1}
+.gearOrigBanner b{display:block;font-size:12.5px;font-weight:600;color:var(--text);line-height:1.35}
+.gearOrigBanner small{display:block;font-size:11.5px;color:var(--faint);line-height:1.4;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gearOrigBanner .secondary{flex:none;height:30px;padding:0 11px;font-size:12px}
+.gearOrigBtn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin-top:8px;padding:9px 11px;border:1px dashed var(--border);border-radius:10px;background:var(--surface);text-align:left;color:var(--text)}
+.gearOrigBtn:hover:not(:disabled){background:var(--hover);border-color:var(--muted-icon)}
+.gearOrigBtn:disabled{opacity:.45;cursor:default}
+.gearOrigBtn span{min-width:0;flex:1}
+.gearOrigBtn b{display:block;font-size:12.5px;font-weight:600;line-height:1.35}
+.gearOrigBtn small{display:block;font-size:11.5px;color:var(--faint);line-height:1.35;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gearOrigBtn .ico{flex:none;width:15px;height:15px;color:var(--sub)}
 #gearDialog #toast{position:fixed;bottom:24px;z-index:10}
 @media(max-width:500px){.gearSummary{grid-template-columns:1fr}}

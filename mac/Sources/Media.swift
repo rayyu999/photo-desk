@@ -173,6 +173,10 @@ enum Media {
     }
 
     static func readInfo(path: String, stamp: Stamp, sidecarPath: String? = nil) throws -> Details {
+        try readScanData(path: path, stamp: stamp, sidecarPath: sidecarPath).info
+    }
+
+    static func readScanData(path: String, stamp: Stamp, sidecarPath: String? = nil) throws -> (info: Details, xmpRating: Int?, xmpTags: [String]?) {
         let url = URL(fileURLWithPath: path)
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               CGImageSourceGetCount(source) >= 1,
@@ -194,8 +198,13 @@ enum Media {
                                model: cleanMeta(text(exif?[kCGImagePropertyExifLensModel as String])))
         var film: String? = nil
         var xmpStamp: String? = nil
+        var xmpRating: Int? = nil
+        var xmpTags: [String]? = nil
         if PhotoMetadata.isJpegPath(path) {
-            film = PhotoMetadata.readJpegXmpFilm(path: path)
+            let xmp = PhotoMetadata.readJpegXmp(path: path)
+            if xmp.hasFilm { film = xmp.film }
+            if xmp.hasRating { xmpRating = xmp.rating }
+            if xmp.hasTags { xmpTags = xmp.tags }
         } else {
             let xmpPath = sidecarPath ?? PhotoMetadata.findSidecar(for: path)
             if let xmpPath, let st = PhotoMetadata.sidecarStamp(xmpPath) {
@@ -204,6 +213,8 @@ enum Media {
                     if xmp.hasCamera { camera = xmp.camera }
                     if xmp.hasLens { lens = xmp.lens }
                     if xmp.hasFilm { film = xmp.film }
+                    if xmp.hasRating { xmpRating = xmp.rating }
+                    if xmp.hasTags { xmpTags = xmp.tags }
                 }
             }
         }
@@ -233,9 +244,10 @@ enum Media {
             }
         }
         if orientation >= 5 { swap(&width, &height) }
-        return Details(width: width, height: height, orientation: orientation, date: formatDate(date),
-                       camera: camera, lens: lens, film: film, fromExif: fromExif, location: location,
-                       locationChecked: true, metaVersion: metaVersion, xmpStamp: xmpStamp)
+        let details = Details(width: width, height: height, orientation: orientation, date: formatDate(date),
+                              camera: camera, lens: lens, film: film, fromExif: fromExif, location: location,
+                              locationChecked: true, metaVersion: metaVersion, xmpStamp: xmpStamp)
+        return (details, xmpRating, xmpTags)
     }
 
     static func loadOriented(path: String, maxPixel: Int) throws -> CGImage {
@@ -285,8 +297,9 @@ enum Media {
     static func readFound(path: String) throws -> ScannedFile {
         guard isSupportedPath(path) else { throw fail("仅支持静态 JPEG、PNG、HEIC 和相机 RAW") }
         guard let stamp = fileStamp(path) else { throw fail("无法读取文件") }
-        let info = try readInfo(path: path, stamp: stamp)
-        return ScannedFile(path: path, stamp: stamp, info: info)
+        let scanned = try readScanData(path: path, stamp: stamp)
+        return ScannedFile(path: path, stamp: stamp, info: scanned.info,
+                           xmpRating: scanned.xmpRating, xmpTags: scanned.xmpTags)
     }
 }
 
@@ -394,7 +407,8 @@ enum FrameExport {
             let effFilm = photo.filmOverride != nil ? (photo.filmOverride!.isEmpty ? nil : photo.filmOverride) : photo.info.film
             data = PhotoMetadata.injectFrameExif(jpeg: data, camera: effCam, lens: effLens, film: effFilm,
                                                  date: photo.info.date, fromExif: photo.info.fromExif,
-                                                 location: photo.info.location)
+                                                 location: photo.info.location,
+                                                 stars: photo.stars, tags: photo.tags)
         }
         if cancel() { throw fail("已停止") }
         guard isDirectoryPath(directory) else { throw FrameDirectoryError(message: "导出文件夹不存在或不可用") }

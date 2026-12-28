@@ -98,7 +98,7 @@ internal record Photo(string Id, string Path, Stamp Stamp, Details Info, string 
     [System.Text.Json.Serialization.JsonIgnore]
     public string ReadPath => Trashed ? TrashPath ?? throw new IOException("回收路径缺失") : Path;
 }
-internal record Found(string Path, Stamp Stamp, Details Info, string? Legacy = null);
+internal record Found(string Path, Stamp Stamp, Details Info, string? Legacy = null, int? XmpRating = null, string[]? XmpTags = null);
 internal record Issue(string Path, string Reason);
 
 internal static class Imaging
@@ -373,11 +373,21 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
                         stamp.Matches(old.Stamp, legacy);
         var info = unchanged && old!.Info.XmpStamp == xmpStamp ? old.Info :
             LocalFile.IsRaw(path) ? RawImage.ReadInfo(file, stamp, path) : Imaging.ReadInfo(file, stamp);
-        if (!PhotoMetadata.IsJpegPath(path) && !(unchanged && old!.Info.XmpStamp == xmpStamp))
+        int? xmpRating = null;
+        string[]? xmpTags = null;
+        if (PhotoMetadata.IsJpegPath(path) && !(unchanged && old!.Info.XmpStamp == xmpStamp) && file.CanSeek)
+        {
+            var xmp = PhotoMetadata.ReadJpegXmp(file);
+            if (xmp.HasRating) xmpRating = xmp.Rating;
+            if (xmp.HasTags && xmp.Tags is { Length: > 0 }) xmpTags = xmp.Tags;
+        }
+        else if (!PhotoMetadata.IsJpegPath(path) && !(unchanged && old!.Info.XmpStamp == xmpStamp))
         {
             if (xmpPath != null && xmpStamp != null)
             {
                 var xmp = PhotoMetadata.ReadSidecar(xmpPath);
+                if (xmp.HasRating) xmpRating = xmp.Rating;
+                if (xmp.HasTags && xmp.Tags is { Length: > 0 }) xmpTags = xmp.Tags;
                 info = info with
                 {
                     Camera = xmp.HasCamera ? xmp.Camera : info.Camera,
@@ -391,7 +401,7 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
                 info = info with { XmpStamp = null };
             }
         }
-        return new(path, stamp, info, legacy);
+        return new(path, stamp, info, legacy, xmpRating, xmpTags);
     }
 
     // The enumerator can block opening a directory too. Release the slot before

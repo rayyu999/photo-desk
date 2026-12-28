@@ -4,10 +4,30 @@
   const dialog=$('settingsDialog'),check=$('checkUpdate'),status=$('updateStatus'),open=$('openRelease');
   const dl=$('downloadUpdate'),cancelDl=$('cancelDownload'),install=$('installUpdate'),later=$('later');
   const progressBox=$('updateProgressBox'),progressBar=$('updateProgress'),progressText=$('updateProgressText');
+  const metaSyncBox=$('metaSyncFile'),metaSyncNote=$('metaSyncNote');
   const host=window.chrome?.webview;
   const mac=!!window.photoDeskMac;
   const mod=mac?'⌘':'Ctrl';
   let latestVersion='',downloading=false;
+  function syncMetaPrefUi(){
+    if(!metaSyncBox||!metaSyncNote||!window.PhotoTags)return;
+    const on=window.PhotoTags.readMetaSyncPref();
+    metaSyncBox.checked=on;
+    if(!host){
+      metaSyncNote.textContent=on
+        ?'演示模式仅模拟效果；桌面版与安卓版会将评分与标签写入 JPEG/XMP，供 Lightroom 读取。'
+        :'已关闭文件同步，仅保存在本机 Photo Desk 图库中。';
+    }else{
+      metaSyncNote.textContent=on
+        ?'打星（xmp:Rating）与标签（dc:subject）同步写入 JPEG 内嵌 XMP 或 RAW 伴随 .xmp，Lightroom 与其他设备可直接读取。'
+        :'已关闭文件同步，打星与标签仅保存在本机图库（设备/镜头/胶片弹窗仍可单独开关）。';
+    }
+  }
+  if(metaSyncBox)metaSyncBox.onchange=()=>{
+    if(!window.PhotoTags)return;
+    window.PhotoTags.saveMetaSyncPref(!!metaSyncBox.checked);
+    syncMetaPrefUi();
+  };
   const formatBytes=n=>{
     if(!Number.isFinite(n)||n<0)return '';
     if(n>=1048576)return (n/1048576).toFixed(1)+' MB';
@@ -53,6 +73,7 @@
       $('shortcutList').hidden=true;
       if(!framing)$('shortcutNote').textContent='点照片查看大图，左右滑动换片，上滑返回。长按照片可多选，再点同一星级可清空评分，或点「标签」批量打标签。单张回收后可点提示条撤销。卸载应用或清除数据前，请先恢复回收站里的照片。';
     }
+    syncMetaPrefUi();
     $('layout').classList.remove('open');
     dialog.showModal();
     dialog.scrollTop=0;

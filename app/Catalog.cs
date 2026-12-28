@@ -185,9 +185,11 @@ internal sealed partial class Catalog : IDisposable
             byPath.TryGetValue(item.Path, out var old);
             var same = item.Stamp.SameFile(old?.Stamp, item.Legacy);
             var unchanged = item.Stamp.Matches(old?.Stamp, item.Legacy);
+            int nextStars = item.XmpRating ?? (same ? old!.Stars : 0);
+            string nextTags = item.XmpTags != null ? PhotoTags.Normalize(item.XmpTags) : (same ? old!.Tags : "");
             changes.Add(new Photo(old?.Id ?? Guid.NewGuid().ToString("N"), item.Path, item.Stamp, item.Info,
-                unchanged ? old!.Version : Guid.NewGuid().ToString("N"), same ? old!.Stars : 0,
-                Tags: same ? old!.Tags : "",
+                unchanged ? old!.Version : Guid.NewGuid().ToString("N"), nextStars,
+                Tags: nextTags,
                 CameraOverride: same ? old!.CameraOverride : null,
                 LensOverride: same ? old!.LensOverride : null,
                 FilmOverride: same ? old!.FilmOverride : null));
@@ -316,7 +318,7 @@ internal sealed partial class Catalog : IDisposable
             foreach (var (e, photo) in prepared)
             {
                 cancel.ThrowIfCancellationRequested();
-                if (e.HasCamera || e.HasLens || e.HasFilm) PhotoMetadata.VerifyWritable(photo);
+                if (e.HasCamera || e.HasLens || e.HasFilm || e.Stars != null || e.Tags != null) PhotoMetadata.VerifyWritable(photo);
                 else VerifyEdit(photo);
             }
         }, cancel);
@@ -331,10 +333,11 @@ internal sealed partial class Catalog : IDisposable
             {
                 cancel.ThrowIfCancellationRequested();
                 var current = Check(e);
-                if (e.HasCamera || e.HasLens || e.HasFilm)
+                if (e.HasCamera || e.HasLens || e.HasFilm || e.Stars != null || e.Tags != null)
                 {
                     var (next, kind) = await Task.Run(() =>
-                        PhotoMetadata.WritePhotoGear(current, e.HasCamera, e.Camera, e.HasLens, e.Lens, e.HasFilm, e.Film), cancel);
+                        PhotoMetadata.WritePhotoGear(current, e.HasCamera, e.Camera, e.HasLens, e.Lens, e.HasFilm, e.Film,
+                            e.Stars != null, current.Stars, e.Tags != null, PhotoTags.Split(current.Tags)), cancel);
                     Save([next]);
                     updated.Add(next);
                     if (kind == "exif") exifCount++; else xmpCount++;

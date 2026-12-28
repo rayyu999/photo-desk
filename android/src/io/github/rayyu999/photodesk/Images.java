@@ -175,6 +175,12 @@ final class Images {
         json.put("lens", lens == null ? JSONObject.NULL : lens);
         json.put("film", film == null ? JSONObject.NULL : film);
         json.put("location", exif.location == null ? JSONObject.NULL : exif.location);
+        if (exif.hasRating) json.put("xmpRating", exif.rating);
+        if (exif.tags != null && !exif.tags.isEmpty()) {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (String t : exif.tags) arr.put(t);
+            json.put("xmpTags", arr);
+        }
         json.put("metaVersion", META_VERSION);
         return json;
     }
@@ -341,7 +347,17 @@ final class Images {
                 JSONObject loc = meta.optJSONObject("location");
                 Double lat = loc != null && loc.has("lat") ? loc.optDouble("lat") : null;
                 Double lon = loc != null && loc.has("lon") ? loc.optDouble("lon") : null;
-                byte[] bytes = PhotoMetadata.injectFrameExif(mem.toByteArray(), cam, lens, film, date, fromExif, lat, lon);
+                int stars = meta.optInt("stars", 0);
+                java.util.List<String> tagList = null;
+                org.json.JSONArray rawTags = meta.optJSONArray("tags");
+                if (rawTags != null && rawTags.length() > 0) {
+                    tagList = new java.util.ArrayList<>(rawTags.length());
+                    for (int ti = 0; ti < rawTags.length(); ti++) {
+                        String tv = rawTags.optString(ti, null);
+                        if (tv != null && !tv.isEmpty()) tagList.add(tv);
+                    }
+                }
+                byte[] bytes = PhotoMetadata.injectFrameExif(mem.toByteArray(), cam, lens, film, date, fromExif, lat, lon, stars, tagList);
                 out.write(bytes);
                 out.flush();
             } else {
@@ -571,6 +587,9 @@ final class Images {
         String camera;
         String lens;
         String film;
+        boolean hasRating;
+        int rating;
+        java.util.List<String> tags;
         JSONObject location;
         int pixelWidth;
         int pixelHeight;
@@ -625,7 +644,16 @@ final class Images {
             // the normal URI for camera/lens metadata.
             try (InputStream in = src.open()) { exif = readExifWithLens(in); }
         }
-        return Library.json("camera",exif.camera,"lens",exif.lens,"film",exif.film,"location",exif.location,"metaVersion",META_VERSION);
+        JSONObject out = Library.json("camera",exif.camera,"lens",exif.lens,"film",exif.film,"location",exif.location,"metaVersion",META_VERSION);
+        try {
+            if (exif.hasRating) out.put("xmpRating", exif.rating);
+            if (exif.tags != null && !exif.tags.isEmpty()) {
+                org.json.JSONArray arr = new org.json.JSONArray();
+                for (String t : exif.tags) arr.put(t);
+                out.put("xmpTags", arr);
+            }
+        } catch (org.json.JSONException ignored) { }
+        return out;
     }
 
     // android.media.ExifInterface does not expose LensMake/LensModel, so read
@@ -732,7 +760,10 @@ final class Images {
         }
         byte[] head = size == prefix.length ? prefix : Arrays.copyOf(prefix, size);
         if (exif.lens == null) exif.lens = lensFromExif(head);
-        exif.film = PhotoMetadata.readJpegXmpFilm(head);
+        PhotoMetadata.XmpGear xmp = PhotoMetadata.readJpegXmp(head);
+        exif.film = xmp.hasFilm ? xmp.film : null;
+        if (xmp.hasRating) { exif.hasRating = true; exif.rating = xmp.rating; }
+        if (xmp.hasTags) exif.tags = xmp.tags;
         return exif;
     }
 
@@ -751,7 +782,10 @@ final class Images {
     private static Exif exifOfBytes(byte[] data) {
         Exif exif = readExif(new ByteArrayInputStream(data));
         if (exif.lens == null) exif.lens = lensFromExif(data);
-        exif.film = PhotoMetadata.readJpegXmpFilm(data);
+        PhotoMetadata.XmpGear xmp = PhotoMetadata.readJpegXmp(data);
+        exif.film = xmp.hasFilm ? xmp.film : null;
+        if (xmp.hasRating) { exif.hasRating = true; exif.rating = xmp.rating; }
+        if (xmp.hasTags) exif.tags = xmp.tags;
         return exif;
     }
 
