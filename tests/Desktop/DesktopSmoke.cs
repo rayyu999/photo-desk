@@ -128,9 +128,12 @@ internal static class DesktopSmoke
                             !db.Photos.Values.Any(p => Path.GetFileName(p.Path) == lastEdit && p.Stars == 2))
                             throw new Exception("Incorrect persisted state");
                         cached = db.Photos.Values.Single(p => Path.GetFileName(p.Path) == rated);
-                        thumbOnly = db.Photos.Values.Where(p => p.Stars == 0)
+                        var uncached = db.Photos.Values.Where(p => p.Stars == 0)
                             .OrderByDescending(p => p.Info.Date)
-                            .First(p => !File.Exists(Path.Combine(PreviewCache.DirectoryFor(home), PreviewCache.Name(p,3072))));
+                            .Where(p => !File.Exists(Path.Combine(PreviewCache.DirectoryFor(home), PreviewCache.Name(p,3072))))
+                            .ToList();
+                        // Prefer a portrait photo so detail upgrade (edge*scale > 512) triggers even on 1024x768 1x DPI CI runners.
+                        thumbOnly = uncached.FirstOrDefault(p => p.Info.Height > p.Info.Width) ?? uncached.First();
                         await new Assets(db,new PreviewCache(home)).Preview(thumbOnly,512);
                     }
                     VerifyFiles(photos, hashes, 116);
@@ -456,7 +459,8 @@ internal static class DesktopSmoke
                    "Array.from(document.querySelectorAll('.tile')).filter(t=>t.offsetTop===q('.tile.current').offsetTop).length===2 && " +
                    "q('#name').textContent==='DSC_8420.RAF' && q('.tile.current img').naturalHeight===1200 && q('#size').style.getPropertyValue('--fill')==='100%'");
         await Eval("key('ArrowRight')");
-        await Wait("q('#name').textContent==='DSC_8417.JPG' && q('.tile.current img').naturalWidth>512 && " +
+        await Wait("q('#name').textContent==='DSC_8417.JPG' && " +
+                   "q('.tile.current img').naturalWidth>(Math.max(q('.tile.current .frame').getBoundingClientRect().width,q('.tile.current .frame').getBoundingClientRect().height)*devicePixelRatio>512?512:400) && " +
                    "q('.tile.current').getBoundingClientRect().top<q('#gridView').getBoundingClientRect().bottom && " +
                    "q('.tile.current').getBoundingClientRect().bottom>q('#gridView').getBoundingClientRect().top");
         await Eval("key('ArrowLeft');zoomGrid(43)");

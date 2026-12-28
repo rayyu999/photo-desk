@@ -94,7 +94,7 @@ jobs:
 
   macos:
     name: macOS arm64 (Build + SelfTest + DMG)
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Build macOS app & DMG
