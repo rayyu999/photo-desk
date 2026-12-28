@@ -420,7 +420,10 @@ internal static class DesktopSmoke
         await Wait("document.querySelectorAll('.tile').length < 60 && document.querySelectorAll('.tile').length > 2");
         await Eval("hit('#settings');key('5');key('Delete');key('ArrowRight')");
         await Wait("q('#settingsDialog').open && !q('#checkUpdate').disabled && q('#appVersion').textContent==='当前版本 v" + Updates.Current + "'");
-        await Wait("!q('#keys') && q('#shortcutsTitle').textContent==='选片快捷键' && document.querySelectorAll('#shortcutList kbd').length===14");
+        await Wait("!q('#keys') && q('#shortcutsTitle').textContent==='选片快捷键' && document.querySelectorAll('#shortcutList kbd').length===15 && q('#metaSyncFile')?.checked===true");
+        // Keep DesktopSmoke's original sample copies byte-identical for VerifyFiles(); XMP writeback is covered by MetadataWriteTests.
+        await Eval("hit('#metaSyncFile')");
+        await Wait("q('#metaSyncFile')?.checked===false");
         await Shot("settings");
         await Eval("key('Escape');key('?')");
         await Wait("q('#settingsDialog').open && document.activeElement.id==='shortcutsTitle'");
