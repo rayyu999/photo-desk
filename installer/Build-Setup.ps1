@@ -69,6 +69,22 @@ function Invoke-PhotoDeskWizardTest([string]$File, [string]$Scenario, [int]$Expe
     } finally { $env:PHOTO_DESK_WIZARD_TEST = $before; $env:PHOTO_DESK_WIZARD_ROOT = $oldRoot }
 }
 
+function Get-PhotoDeskShortcutTarget([string]$LinkPath) {
+    $shell = New-Object -ComObject Shell.Application
+    $dir = $shell.NameSpace((Split-Path -LiteralPath $LinkPath))
+    $item = if ($dir) { $dir.ParseName((Split-Path -LiteralPath $LinkPath -Leaf)) } else { $null }
+    if ($item -and $item.IsLink) {
+        $target = $item.GetLink.Path
+        if ($target) {
+            if (Test-Path -LiteralPath $target) { return (Get-Item -LiteralPath $target).FullName }
+            return $target
+        }
+    }
+    $raw = (New-Object -ComObject WScript.Shell).CreateShortcut($LinkPath).TargetPath
+    if ($raw -and (Test-Path -LiteralPath $raw)) { return (Get-Item -LiteralPath $raw).FullName }
+    return $raw
+}
+
 try {
     $mutex = [Threading.Mutex]::new($true, "Local\PhotoDesk.Test.$id")
     try { Invoke-PhotoDeskInstallTest $setup '/S' 2 }
@@ -90,11 +106,11 @@ try {
     $uninstall = "$folder\Uninstall.exe"
     Write-Host 'PASS interactive cancel, invalid path, existing files and custom Unicode install location'
     $registration = Get-ItemProperty -LiteralPath $key
-    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+    $shortcutTarget = Get-PhotoDeskShortcutTarget $link
     if ($registration.DisplayVersion -ne $version -or $registration.InstallLocation -ne $folder -or
-        $registration.UninstallString -ne ('"' + $uninstall + '"') -or $shortcut.TargetPath -ne $exe -or
+        $registration.UninstallString -ne ('"' + $uninstall + '"') -or $shortcutTarget -ne $exe -or
         (Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath $AppExe).Hash) {
-        throw 'Invalid installation, shortcut or uninstall registration.'
+        throw "Invalid installation, shortcut or uninstall registration (ver=$($registration.DisplayVersion), loc=$($registration.InstallLocation), target=$shortcutTarget)."
     }
     Write-Host 'PASS per-user setup, app-in-use guard, Start menu shortcut and uninstall registration'
     Set-Content -LiteralPath "$folder\keep.txt" -Value 'untouched'
@@ -116,8 +132,8 @@ try {
     $folder = Join-Path $Stage 'Moved'
     $exe = "$folder\PhotoDesk.exe"
     $uninstall = "$folder\Uninstall.exe"
-    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
-    if ((Get-ItemProperty -LiteralPath $key).InstallLocation -ne $folder -or $shortcut.TargetPath -ne $exe) {
+    $shortcutTarget = Get-PhotoDeskShortcutTarget $link
+    if ((Get-ItemProperty -LiteralPath $key).InstallLocation -ne $folder -or $shortcutTarget -ne $exe) {
         throw 'Relocation did not update the registered path and shortcut.'
     }
     Set-Content -LiteralPath "$folder\keep.txt" -Value 'untouched'
