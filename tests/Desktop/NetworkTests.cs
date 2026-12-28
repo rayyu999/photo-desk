@@ -421,7 +421,13 @@ internal static partial class NetworkTests
             catch (OperationCanceledException) { }
             Check(db.Finish(root, cancelled).Count == 0 && db.Photos.Values.All(p => !p.Offline),
                 "stopping scan never marks unvisited files offline");
-            Directory.Move(root.Path, root.Path + "-offline");
+            // Wait briefly for the detached cancelled Produce task to close any in-flight file handle on Windows.
+            for (int attempt = 0; ; attempt++)
+            {
+                try { Directory.Move(root.Path, root.Path + "-offline"); break; }
+                catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 40)
+                { await Task.Delay(25); }
+            }
             await Rescan(db, root);
             Check(db.Photos[photo.Id] is { Stars: 5, Offline: true }, "offline retains read-only rating");
             Directory.Move(root.Path + "-offline", root.Path);
