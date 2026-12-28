@@ -454,7 +454,8 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
 .frameDesk{display:grid;grid-template-columns:minmax(0,1fr) clamp(282px,24vw,344px);flex:1;min-height:0}
 .frameLeft{display:flex;flex-direction:column;padding:22px var(--pad) 14px;min-width:0;min-height:0}
 #frameStage{flex:1;container-type:size;display:grid;place-items:center;min-height:0;background:var(--stage);border-radius:14px}
-.framePaper{width:min(90cqw,90cqh);aspect-ratio:1;position:relative;display:grid;place-items:center;background:white;box-shadow:0 1px 3px #00000014,0 12px 32px #00000013;container-type:inline-size}
+.framePaper{--paper-ar:1;width:min(90cqw,calc(90cqh * var(--paper-ar)));aspect-ratio:var(--paper-ar);position:relative;display:grid;place-items:center;background:white;box-shadow:0 1px 3px #00000014,0 12px 32px #00000013;container-type:inline-size}
+.framePaper.filmRaw{background:transparent;box-shadow:0 2px 10px #00000024,0 14px 36px #00000028}
 #frameCanvas{position:absolute;inset:0;width:100%;height:100%}
 #frameEmpty{text-align:center;display:grid;justify-items:center;gap:5px;font-size:13px;color:var(--faint)}
 #frameEmpty strong{color:var(--text);font-size:16px;font-weight:600}
@@ -477,7 +478,17 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
 .frameSection{padding:17px 0 24px;font-size:13px}
 .frameLine label{font-weight:500;white-space:nowrap}
 .frameLine output{font-size:12px;color:var(--faint)}
-.frameSection .frameLine:not(:first-child),#frameStroke{margin-top:24px}
+.frameSection .frameLine:not(:first-child),#frameStroke,#frameFilmControls,#frameMatControls{margin-top:20px}
+#frameFilmControls[hidden],#frameMatControls[hidden],#frameFilmFallbackWrap[hidden],#frameFilmStartWrap[hidden],#frameFilmNotchWrap[hidden]{display:none}
+#frameFilmControls .frameLine:first-child,#frameMatControls .frameLine:first-child{margin-top:0}
+#frameFilmFallbackWrap{margin-top:14px}
+.frameSelect{display:block;width:100%;height:36px;margin-top:8px;padding:0 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--text);font-size:13px}
+.frameSelect:focus-visible{outline:1px solid var(--faint);outline-offset:-1px;border-color:var(--muted-icon)}
+#frameFilmMatchHint{font-size:12px;line-height:1.5;color:var(--faint);margin:6px 0 0}
+#frameFilmMatchHint.matched{color:var(--text);font-weight:500}
+#frameFilmStart{width:68px;height:31px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font-size:13px;text-align:center;font-variant-numeric:tabular-nums;cursor:text}
+.frameCheck{display:flex;align-items:center;gap:8px;margin-top:16px;font-size:13px;color:var(--sub);cursor:pointer;user-select:none}
+.frameCheck input{width:15px;height:15px;margin:0;accent-color:var(--text);cursor:pointer}
 .segments{display:flex;gap:3px;padding:3px;background:var(--hover);border-radius:10px}
 .segments button{flex:1;font-size:13px;border-radius:7px;height:31px;gap:6px;padding:0 8px;color:var(--faint)}
 .segments button:hover{background:#e8e8e8}
@@ -729,16 +740,16 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
 .gearEditBtn:hover:not(:disabled){background:var(--hover);color:var(--text)}
 .gearEditBtn:disabled{opacity:.45;cursor:default}
 .gearEditBtn svg{width:13px;height:13px}
-#gearDialog{width:min(500px,calc(100vw - 32px))}
+#gearDialog{width:min(540px,calc(100vw - 32px))}
 #gearDialog h3{gap:10px;margin-bottom:12px}
 #gearDialog #gearClose{width:32px;height:32px;color:var(--faint);flex:none;margin-right:-6px}
-.gearSummary{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
-.gearSumCard{display:grid;grid-template-columns:46px minmax(0,1fr);gap:8px;align-items:center;padding:6px 10px 6px 6px;border:1px solid var(--line);border-radius:10px;background:var(--bg);text-align:left}
+.gearSummary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-bottom:12px}
+.gearSumCard{display:grid;grid-template-columns:38px minmax(0,1fr);gap:6px;align-items:center;padding:6px 8px 6px 5px;border:1px solid var(--line);border-radius:10px;background:var(--bg);text-align:left}
 .gearSumCard.active{background:var(--surface);border-color:var(--text)}
-.gearSumCard .gearImg{width:44px;height:34px;border-radius:6px;background:var(--surface);padding:2px;justify-self:center}
-.gearSumCard small{display:block;font-size:11px;color:var(--faint);line-height:1.3}
-.gearSumCard b{display:block;font-size:13px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.35}
-.gearTabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border-radius:10px;background:var(--hover);margin-bottom:10px}
+.gearSumCard .gearImg{width:36px;height:28px;border-radius:6px;background:var(--surface);padding:2px;justify-self:center}
+.gearSumCard small{display:block;font-size:11px;color:var(--faint);line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gearSumCard b{display:block;font-size:12.5px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.35}
+.gearTabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:3px;border-radius:10px;background:var(--hover);margin-bottom:10px}
 .gearTabs button{height:32px;border-radius:8px;font-size:13px;color:var(--sub);font-weight:500}
 .gearTabs button.active{background:var(--surface);color:var(--text);font-weight:600;box-shadow:0 1px 2px #00000012}
 #gearSearch{display:block;width:100%;height:38px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:13.5px;cursor:text;user-select:text;-webkit-user-select:text}
@@ -769,4 +780,4 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
 .gearSync.readonly{opacity:.72;cursor:default}
 .gearSync.readonly input{cursor:default}
 #gearDialog #toast{position:fixed;bottom:24px;z-index:10}
-@media(max-width:460px){.gearSummary{grid-template-columns:1fr}}
+@media(max-width:500px){.gearSummary{grid-template-columns:1fr}}

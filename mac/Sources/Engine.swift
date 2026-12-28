@@ -194,6 +194,7 @@ final class Engine {
             "date": d.date,
             "camera": d.camera ?? NSNull(),
             "lens": d.lens ?? NSNull(),
+            "film": d.film ?? NSNull(),
             "fromExif": d.fromExif,
             "location": d.location.map { ["lat": $0.lat, "lon": $0.lon] } ?? NSNull(),
             "locationChecked": d.locationChecked,
@@ -217,6 +218,7 @@ final class Engine {
         var info = infoDict(p.info)
         if let cam = p.cameraOverride { info["camera"] = cam.isEmpty ? NSNull() : cam }
         if let lens = p.lensOverride { info["lens"] = lens.isEmpty ? NSNull() : lens }
+        if let film = p.filmOverride { info["film"] = film.isEmpty ? NSNull() : film }
         return [
             "id": p.id,
             "path": p.path,
@@ -225,8 +227,10 @@ final class Engine {
             "tags": p.tags,
             "exifCamera": p.info.camera ?? NSNull(),
             "exifLens": p.info.lens ?? NSNull(),
+            "exifFilm": p.info.film ?? NSNull(),
             "cameraOverride": p.cameraOverride ?? NSNull(),
             "lensOverride": p.lensOverride ?? NSNull(),
+            "filmOverride": p.filmOverride ?? NSNull(),
             "trashed": p.trashed,
             "trashRoot": p.trashRoot ?? NSNull(),
             "trashPath": p.trashPath ?? NSNull(),
@@ -403,7 +407,7 @@ final class Engine {
         return 0
     }
 
-    private func parseEditFields(_ dict: [String: Any]) throws -> (stars: Int?, tags: [String]?, hasCamera: Bool, camera: String?, hasLens: Bool, lens: String?) {
+    private func parseEditFields(_ dict: [String: Any]) throws -> (stars: Int?, tags: [String]?, hasCamera: Bool, camera: String?, hasLens: Bool, lens: String?, hasFilm: Bool, film: String?) {
         var stars: Int?
         if dict["stars"] != nil && !(dict["stars"] is NSNull) {
             guard let n = intValue(dict["stars"]) else { throw fail("无效的评分") }
@@ -432,7 +436,16 @@ final class Engine {
                 lens = text
             }
         }
-        return (stars, tags, hasCamera, camera, hasLens, lens)
+        var hasFilm = false
+        var film: String? = nil
+        if let rawFilm = dict["film"] {
+            hasFilm = true
+            if !(rawFilm is NSNull) {
+                guard let text = rawFilm as? String else { throw fail("无效的胶片名称") }
+                film = text
+            }
+        }
+        return (stars, tags, hasCamera, camera, hasLens, lens, hasFilm, film)
     }
 
     private func handleEdit(_ message: [String: Any]) {
@@ -457,7 +470,8 @@ final class Engine {
                     let fields = try parseEditFields(dict)
                     edits.append(PhotoEdit(id: id, version: version, stars: fields.stars, tags: fields.tags,
                                            hasCamera: fields.hasCamera, camera: fields.camera,
-                                           hasLens: fields.hasLens, lens: fields.lens))
+                                           hasLens: fields.hasLens, lens: fields.lens,
+                                           hasFilm: fields.hasFilm, film: fields.film))
                 }
                 var prepared: [(edit: PhotoEdit, photo: Photo)] = []
                 for e in edits {
@@ -467,20 +481,22 @@ final class Engine {
                                                         stars: e.stars, tags: e.tags,
                                                         hasStars: hasStars, hasTags: hasTags,
                                                         hasCamera: e.hasCamera, camera: e.camera,
-                                                        hasLens: e.hasLens, lens: e.lens)
-                    if writeFile && (e.hasCamera || e.hasLens) {
+                                                        hasLens: e.hasLens, lens: e.lens,
+                                                        hasFilm: e.hasFilm, film: e.film)
+                    if writeFile && (e.hasCamera || e.hasLens || e.hasFilm) {
                         try PhotoMetadata.verifyWritable(photoPath: photo.path)
                     }
                     prepared.append((e, photo))
                 }
-                if writeFile && prepared.contains(where: { $0.edit.hasCamera || $0.edit.hasLens }) {
+                if writeFile && prepared.contains(where: { $0.edit.hasCamera || $0.edit.hasLens || $0.edit.hasFilm }) {
                     var summary = FileWriteSummary()
                     var written: [Photo] = []
                     for (e, photo) in prepared {
-                        if e.hasCamera || e.hasLens {
+                        if e.hasCamera || e.hasLens || e.hasFilm {
                             let res = try PhotoMetadata.writePhotoGear(photo: photo,
                                                                        hasCamera: e.hasCamera, camera: e.camera,
-                                                                       hasLens: e.hasLens, lens: e.lens)
+                                                                       hasLens: e.hasLens, lens: e.lens,
+                                                                       hasFilm: e.hasFilm, film: e.film)
                             written.append(res.photo)
                             if res.kind == "exif" { summary.exif += 1 } else { summary.xmp += 1 }
                             try catalog.commitEdits([res.photo])
@@ -522,12 +538,14 @@ final class Engine {
                                                       stars: fields.stars, tags: fields.tags,
                                                       hasStars: hasStars, hasTags: hasTags,
                                                       hasCamera: fields.hasCamera, camera: fields.camera,
-                                                      hasLens: fields.hasLens, lens: fields.lens)
-                if writeFile && (fields.hasCamera || fields.hasLens) {
+                                                      hasLens: fields.hasLens, lens: fields.lens,
+                                                      hasFilm: fields.hasFilm, film: fields.film)
+                if writeFile && (fields.hasCamera || fields.hasLens || fields.hasFilm) {
                     try PhotoMetadata.verifyWritable(photoPath: changed.path)
                     let res = try PhotoMetadata.writePhotoGear(photo: changed,
                                                                hasCamera: fields.hasCamera, camera: fields.camera,
-                                                               hasLens: fields.hasLens, lens: fields.lens)
+                                                               hasLens: fields.hasLens, lens: fields.lens,
+                                                               hasFilm: fields.hasFilm, film: fields.film)
                     try catalog.commitEdits([res.photo])
                     syncPreviewHub()
                     var summary = FileWriteSummary()
@@ -1066,8 +1084,17 @@ final class Engine {
                       let borderAt = dict["borderAt"] as? String, let format = dict["format"] as? String else {
                     throw fail("无效的相框设置，请重新选择")
                 }
-                options = FrameOptions(size: size, margin: margin, border: border, background: background,
-                                       borderAt: borderAt, format: format, quality: intValue(dict["quality"]))
+                options = FrameOptions(
+                    size: size, margin: margin, border: border, background: background,
+                    borderAt: borderAt, format: format, quality: intValue(dict["quality"]),
+                    frameMode: (dict["frameMode"] as? String) ?? "classic",
+                    filmStock: (dict["filmStock"] as? String) ?? "auto",
+                    filmFallback: (dict["filmFallback"] as? String) ?? "kodak-portra-400",
+                    filmMount: (dict["filmMount"] as? String) ?? "mounted",
+                    filmNumbers: (dict["filmNumbers"] as? String) ?? "auto",
+                    filmStart: intValue(dict["filmStart"]) ?? 14,
+                    filmNotch: (dict["filmNotch"] as? Bool) ?? false
+                )
                 try options.validate()
                 let rawItems = message["items"] as? [Any] ?? []
                 let parsed = rawItems.compactMap(parseTicket)
@@ -1128,7 +1155,7 @@ final class Engine {
                 } else if let photo = item.photo {
                     do {
                         let output = try FrameExport.write(photo: photo, directory: directory,
-                                                           options: options, cancel: { job.cancelled })
+                                                           options: options, frameIndex: i, cancel: { job.cancelled })
                         saved.append(output)
                     } catch {
                         if job.cancelled { break }

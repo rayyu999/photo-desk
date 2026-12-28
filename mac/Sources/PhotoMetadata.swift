@@ -6,6 +6,8 @@ struct XmpGear: Equatable {
     var camera: String? = nil
     var hasLens: Bool = false
     var lens: String? = nil
+    var hasFilm: Bool = false
+    var film: String? = nil
 }
 
 struct FileWriteSummary {
@@ -28,6 +30,7 @@ enum PhotoMetadata {
     static let nsTiff = "http://ns.adobe.com/tiff/1.0/"
     static let nsExifEx = "http://cipa.jp/exif/1.0/"
     static let nsAux = "http://ns.adobe.com/exif/1.0/aux/"
+    static let nsPhotoDesk = "https://photodesk.app/ns/1.0/"
     static let xmpApp1Prefix = Data("http://ns.adobe.com/xap/1.0/\0".utf8)
     static let exifApp1Prefix = Data("Exif\0\0".utf8)
 
@@ -379,8 +382,41 @@ enum PhotoMetadata {
         var payload: Data
     }
 
+    static func readJpegXmpFilm(data: Data) -> String? {
+        guard data.count >= 4, data[0] == 0xFF, data[1] == 0xD8 else { return nil }
+        var pos = 2
+        while pos + 1 < data.count {
+            while pos < data.count && data[pos] == 0xFF { pos += 1 }
+            guard pos < data.count else { break }
+            let marker = data[pos]; pos += 1
+            if marker == 0xDA || marker == 0xD9 { break }
+            if marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7) { continue }
+            guard pos + 2 <= data.count else { break }
+            let segLen = (Int(data[pos]) << 8) | Int(data[pos + 1])
+            guard segLen >= 2, pos + segLen <= data.count else { break }
+            let payloadStart = pos + 2
+            let payloadLen = segLen - 2
+            if marker == 0xE1 && payloadLen > xmpApp1Prefix.count &&
+                data[payloadStart..<(payloadStart + xmpApp1Prefix.count)] == xmpApp1Prefix {
+                let xml = data.subdata(in: (payloadStart + xmpApp1Prefix.count)..<(payloadStart + payloadLen))
+                let xmp = readXmpData(xml)
+                if xmp.hasFilm { return xmp.film }
+            }
+            pos += segLen
+        }
+        return nil
+    }
+
+    static func readJpegXmpFilm(path: String) -> String? {
+        guard let fh = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? fh.close() }
+        let head = (try? fh.read(upToCount: 131_072)) ?? Data()
+        return readJpegXmpFilm(data: head)
+    }
+
     static func patchJpeg(data: Data, hasCamera: Bool, camera: String?,
-                          hasLens: Bool, lens: String?) throws -> Data {
+                          hasLens: Bool, lens: String?,
+                          hasFilm: Bool = false, film: String? = nil) throws -> Data {
         guard data.count >= 4, data[0] == 0xFF, data[1] == 0xD8 else {
             throw fail("不是有效的 JPEG 文件")
         }
@@ -414,9 +450,12 @@ enum PhotoMetadata {
         }
         guard let tailStart = sosOffset else { throw fail("JPEG 缺少图像扫描数据") }
 
+        let needExif = hasCamera || hasLens
         var patchedExif = false
+        var patchedXmp = false
+        var removeIndices: [Int] = []
         for i in segments.indices {
-            if segments[i].marker == 0xE1 && segments[i].payload.starts(with: exifApp1Prefix) && !patchedExif {
+            if needExif && segments[i].marker == 0xE1 && segments[i].payload.starts(with: exifApp1Prefix) && !patchedExif {
                 let oldTiff = segments[i].payload.subdata(in: 6..<segments[i].payload.count)
                 let newTiff = try patchTiff(oldTiff, hasCamera: hasCamera, camera: camera, hasLens: hasLens, lens: lens)
                 var newPayload = exifApp1Prefix
@@ -427,21 +466,44 @@ enum PhotoMetadata {
                 let oldXml = segments[i].payload.subdata(in: xmpApp1Prefix.count..<segments[i].payload.count)
                 if let merged = try? mergeXmpData(oldXml, hasCamera: hasCamera, camera: camera,
                                                   hasLens: hasLens, lens: lens,
-                                                  embeddedCamera: nil, embeddedLens: nil, allowDelete: false),
-                   xmpApp1Prefix.count + merged.count <= 65533 {
-                    var newPayload = xmpApp1Prefix
-                    newPayload.append(merged)
-                    segments[i].payload = newPayload
+                                                  hasFilm: hasFilm, film: film,
+                                                  embeddedCamera: nil, embeddedLens: nil, allowDelete: hasFilm && !needExif) {
+                    if xmpApp1Prefix.count + merged.count <= 65533 {
+                        var newPayload = xmpApp1Prefix
+                        newPayload.append(merged)
+                        segments[i].payload = newPayload
+                    }
+                    patchedXmp = true
+                } else if hasFilm && !needExif && Media.cleanMeta(film) == nil {
+                    removeIndices.append(i)
+                    patchedXmp = true
                 }
             }
         }
+        for idx in removeIndices.reversed() { segments.remove(at: idx) }
 
-        if !patchedExif {
+        if needExif && !patchedExif {
             let newTiff = try patchTiff(nil, hasCamera: hasCamera, camera: camera, hasLens: hasLens, lens: lens)
             var newPayload = exifApp1Prefix
             newPayload.append(newTiff)
             let insertAt = (segments.first?.marker == 0xE0) ? 1 : 0
             segments.insert(JpegSegment(marker: 0xE1, payload: newPayload), at: insertAt)
+        }
+
+        if hasFilm && !patchedXmp, let cleanFilm = Media.cleanMeta(film) {
+            if let xmpData = try mergeXmpData(nil, hasCamera: false, camera: nil,
+                                              hasLens: false, lens: nil,
+                                              hasFilm: true, film: cleanFilm,
+                                              embeddedCamera: nil, embeddedLens: nil, allowDelete: false),
+               xmpApp1Prefix.count + xmpData.count <= 65533 {
+                var newPayload = xmpApp1Prefix
+                newPayload.append(xmpData)
+                var insertAt = (segments.first?.marker == 0xE0) ? 1 : 0
+                if let exifIdx = segments.firstIndex(where: { $0.marker == 0xE1 && $0.payload.starts(with: exifApp1Prefix) }) {
+                    insertAt = exifIdx + 1
+                }
+                segments.insert(JpegSegment(marker: 0xE1, payload: newPayload), at: insertAt)
+            }
         }
 
         var out = Data()
@@ -459,41 +521,58 @@ enum PhotoMetadata {
         }
         out.append(data.subdata(in: tailStart..<data.count))
 
-        // Self-verify before returning so we never replace a user's original with broken EXIF.
-        let verify = readJpegExifGear(data: out)
-        if hasCamera && verify.camera != Media.cleanMeta(camera) {
-            throw fail("EXIF 机身信息写入校验失败，原图未修改")
+        // Self-verify before returning so we never replace a user's original with broken EXIF/XMP.
+        if needExif {
+            let verify = readJpegExifGear(data: out)
+            if hasCamera && verify.camera != Media.cleanMeta(camera) {
+                throw fail("EXIF 机身信息写入校验失败，原图未修改")
+            }
+            if hasLens && verify.lens != Media.cleanMeta(lens) {
+                throw fail("EXIF 镜头信息写入校验失败，原图未修改")
+            }
         }
-        if hasLens && verify.lens != Media.cleanMeta(lens) {
-            throw fail("EXIF 镜头信息写入校验失败，原图未修改")
+        if hasFilm {
+            if readJpegXmpFilm(data: out) != Media.cleanMeta(film) {
+                throw fail("胶片信息写入校验失败，原图未修改")
+            }
         }
         return out
     }
 
-    // Injects effective camera/lens/date/GPS into freshly exported framed JPEGs.
-    static func injectFrameExif(jpeg: Data, camera: String?, lens: String?,
+    // Injects effective camera/lens/film/date/GPS into freshly exported framed JPEGs.
+    static func injectFrameExif(jpeg: Data, camera: String?, lens: String?, film: String? = nil,
                                 date: String?, fromExif: Bool, location: GeoPoint?) -> Data {
         let cleanCam = Media.cleanMeta(camera)
         let cleanLens = Media.cleanMeta(lens)
+        let cleanFilm = Media.cleanMeta(film)
         let exifDate: String? = {
             guard fromExif, let date, date.count == 19 else { return nil }
             let parts = date.split(separator: " ")
             guard parts.count == 2 else { return nil }
             return parts[0].replacingOccurrences(of: ".", with: ":") + " " + parts[1]
         }()
-        if cleanCam == nil && cleanLens == nil && exifDate == nil && location == nil { return jpeg }
-        guard let patched = try? buildFrameExifJpeg(jpeg: jpeg, camera: cleanCam, lens: cleanLens,
+        if cleanCam == nil && cleanLens == nil && cleanFilm == nil && exifDate == nil && location == nil { return jpeg }
+        guard let patched = try? buildFrameExifJpeg(jpeg: jpeg, camera: cleanCam, lens: cleanLens, film: cleanFilm,
                                                     exifDate: exifDate, location: location) else {
             return jpeg
         }
         return patched
     }
 
-    private static func buildFrameExifJpeg(jpeg: Data, camera: String?, lens: String?,
+    private static func buildFrameExifJpeg(jpeg: Data, camera: String?, lens: String?, film: String?,
                                            exifDate: String?, location: GeoPoint?) throws -> Data {
-        let base = try patchJpeg(data: jpeg, hasCamera: camera != nil, camera: camera,
-                                 hasLens: lens != nil, lens: lens)
+        let needExifSegment = camera != nil || lens != nil || exifDate != nil || location != nil
+        var base = jpeg
+        if camera != nil || lens != nil || film != nil {
+            base = try patchJpeg(data: jpeg, hasCamera: camera != nil, camera: camera,
+                                 hasLens: lens != nil, lens: lens,
+                                 hasFilm: film != nil, film: film)
+        }
         if exifDate == nil && location == nil { return base }
+        if needExifSegment && camera == nil && lens == nil {
+            // Ensure an EXIF APP1 exists so DateTimeOriginal/GPS can be added below.
+            base = try patchJpeg(data: base, hasCamera: true, camera: "", hasLens: false, lens: nil)
+        }
         guard base.count >= 4, base[0] == 0xFF, base[1] == 0xD8 else { return base }
         // Enhance the EXIF APP1 we just inserted with DateTimeOriginal & GPS if present.
         var pos = 2
@@ -664,6 +743,9 @@ enum PhotoMetadata {
                     } else if uri == nsAux && local == "Lens" {
                         hasAuxLens = true
                         auxLens = Media.cleanMeta(a.stringValue)
+                    } else if uri == nsPhotoDesk && local == "Film" {
+                        out.hasFilm = true
+                        out.film = Media.cleanMeta(a.stringValue)
                     }
                 }
             }
@@ -682,6 +764,9 @@ enum PhotoMetadata {
                 } else if uri == nsAux && local == "Lens" {
                     hasAuxLens = true
                     auxLens = Media.cleanMeta(ce.stringValue)
+                } else if uri == nsPhotoDesk && local == "Film" {
+                    out.hasFilm = true
+                    out.film = Media.cleanMeta(ce.stringValue)
                 }
             }
         }
@@ -741,6 +826,7 @@ enum PhotoMetadata {
 
     static func mergeXmpData(_ existing: Data?, hasCamera: Bool, camera: String?,
                              hasLens: Bool, lens: String?,
+                             hasFilm: Bool = false, film: String? = nil,
                              embeddedCamera: String?, embeddedLens: String?,
                              allowDelete: Bool = true) throws -> Data? {
         let doc: XMLDocument
@@ -828,6 +914,14 @@ enum PhotoMetadata {
             }
         }
 
+        if hasFilm {
+            if let cleanFilm = Media.cleanMeta(film) {
+                setAttributeProperty(desc, prefix: "photodesk", uri: nsPhotoDesk, localName: "Film", value: cleanFilm)
+            } else {
+                removeProperty(desc, uri: nsPhotoDesk, localName: "Film")
+            }
+        }
+
         if allowDelete && isPhotoDeskOwned {
             let nonAboutAttrs = (desc.attributes ?? []).filter { !((($0.uri ?? "") == nsRdf) && (($0.localName ?? "") == "about")) }
             let elementChildren = (desc.children ?? []).filter { $0.kind == .element }
@@ -903,21 +997,24 @@ enum PhotoMetadata {
         }
     }
 
-    // Applies gear metadata write to one photo on disk and returns updated Photo + write kind ("exif" or "xmp").
+    // Applies gear & film metadata write to one photo on disk and returns updated Photo + write kind ("exif" or "xmp").
     static func writePhotoGear(photo: Photo, hasCamera: Bool, camera: String?,
-                               hasLens: Bool, lens: String?) throws -> (photo: Photo, kind: String) {
+                               hasLens: Bool, lens: String?,
+                               hasFilm: Bool = false, film: String? = nil) throws -> (photo: Photo, kind: String) {
         guard !photo.trashed, !photo.offline else { throw fail("文件离线，请刷新图库") }
         guard let liveStamp = fileStamp(photo.path), liveStamp.matches(photo.stamp) else {
             throw fail("照片已修改或被替换，请刷新图库")
         }
         let normCam = hasCamera ? try GearRules.normalize(camera) : nil
         let normLens = hasLens ? try GearRules.normalize(lens) : nil
+        let normFilm = hasFilm ? try GearRules.normalize(film) : nil
         var next = photo
 
         if isJpegPath(photo.path) {
             let original = try Data(contentsOf: URL(fileURLWithPath: photo.path))
             let patched = try patchJpeg(data: original, hasCamera: hasCamera, camera: normCam,
-                                        hasLens: hasLens, lens: normLens)
+                                        hasLens: hasLens, lens: normLens,
+                                        hasFilm: hasFilm, film: normFilm)
             try writeFileAtomic(patched, to: photo.path, preserveModeFrom: photo.path)
             guard let updatedStamp = fileStamp(photo.path) else {
                 throw fail("写入后无法核对文件状态")
@@ -931,6 +1028,10 @@ enum PhotoMetadata {
                 next.info.lens = Media.cleanMeta(normLens)
                 next.lensOverride = nil
             }
+            if hasFilm {
+                next.info.film = Media.cleanMeta(normFilm)
+                next.filmOverride = nil
+            }
             return (next, "exif")
         } else {
             let sidecarPath = findSidecar(for: photo.path) ?? defaultSidecarPath(for: photo.path)
@@ -940,6 +1041,7 @@ enum PhotoMetadata {
             let embedded = try? Media.readEmbeddedGear(path: photo.path)
             let merged = try mergeXmpData(existing, hasCamera: hasCamera, camera: normCam,
                                           hasLens: hasLens, lens: normLens,
+                                          hasFilm: hasFilm, film: normFilm,
                                           embeddedCamera: embedded?.camera, embeddedLens: embedded?.lens,
                                           allowDelete: true)
             if let merged {
@@ -958,6 +1060,10 @@ enum PhotoMetadata {
             if hasLens {
                 next.info.lens = normLens == nil ? embedded?.lens : Media.cleanMeta(normLens)
                 next.lensOverride = nil
+            }
+            if hasFilm {
+                next.info.film = normFilm == nil ? nil : Media.cleanMeta(normFilm)
+                next.filmOverride = nil
             }
             return (next, "xmp")
         }

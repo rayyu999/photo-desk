@@ -19,14 +19,31 @@ static class MetadataWriteTests
         int sosBefore = FindSos(originalBytes);
         Check(sosBefore > 0, "fixture JPEG has SOS marker");
 
-        // 1. Lossless JPEG EXIF patch preserves entropy scan bytes bit-for-bit
-        var patched = PhotoMetadata.PatchJpeg(originalBytes, true, "FUJIFILM GFX 50R", true, "Mitakon Speedmaster 65mm F1.4");
+        // 1. Lossless JPEG EXIF + XMP film patch preserves entropy scan bytes bit-for-bit
+        var patched = PhotoMetadata.PatchJpeg(originalBytes, true, "FUJIFILM GFX 50R", true, "Mitakon Speedmaster 65mm F1.4",
+            hasFilm: true, film: "Kodak Portra 400 (120)");
         int sosAfter = FindSos(patched);
         Check(sosAfter > 0 && originalBytes.AsSpan(sosBefore).SequenceEqual(patched.AsSpan(sosAfter)),
-            "lossless JPEG EXIF patch preserves entropy scan verbatim");
+            "lossless JPEG EXIF+film patch preserves entropy scan verbatim");
         var readBack = PhotoMetadata.ReadJpegExifGear(patched);
         Check(readBack.Camera == "FUJIFILM GFX 50R" && readBack.Lens == "Mitakon Speedmaster 65mm F1.4",
             "patched JPEG EXIF reads back camera and lens");
+        Check(PhotoMetadata.ReadJpegXmpFilm(patched) == "Kodak Portra 400 (120)",
+            "patched JPEG XMP reads back photodesk:Film");
+
+        // Film-only write & clear on JPEG
+        var filmOnly = PhotoMetadata.PatchJpeg(originalBytes, false, null, false, null, hasFilm: true, film: "Ilford HP5 Plus 400");
+        Check(PhotoMetadata.ReadJpegXmpFilm(filmOnly) == "Ilford HP5 Plus 400", "film-only JPEG XMP write works");
+        var filmCleared = PhotoMetadata.PatchJpeg(filmOnly, false, null, false, null, hasFilm: true, film: "");
+        Check(PhotoMetadata.ReadJpegXmpFilm(filmCleared) == null, "film-only JPEG XMP clear works");
+
+        // FilmCatalog auto-matching & geometry checks
+        var mfStock = FilmCatalog.ResolveStock("Kodak Portra 400", "Rolleiflex 3.5E2", 4000, 4000, "auto", "kodak-portra-400");
+        Check(mfStock.Id == "kodak-portra-400-120", "FilmCatalog resolves medium-format 120 stock");
+        var customStock = FilmCatalog.ResolveStock("Lucky C200", "Leica M6", 3000, 2000, "auto", "kodak-portra-400");
+        Check(customStock.TopBrand == "LUCKY C200" && customStock.Format == "135", "FilmCatalog builds custom 135 stock");
+        var portLayout = FilmCatalog.MeasureCanvas(2000, 3000, FilmCatalog.FindById("ilford-hp5-400")!, 1080, 6, "raw");
+        Check(portLayout is { Valid: true } pl && pl.OutH > pl.OutW && pl.Metrics.IsPortrait, "FilmCatalog portrait raw geometry");
 
         // 2. XMP non-destructive merge preserves Lightroom crs:* attributes
         var lrXmp = Encoding.UTF8.GetBytes("""

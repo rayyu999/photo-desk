@@ -42,6 +42,7 @@ final class PhotoMetadata {
     static final String NS_TIFF = "http://ns.adobe.com/tiff/1.0/";
     static final String NS_EXIF_EX = "http://cipa.jp/exif/1.0/";
     static final String NS_AUX = "http://ns.adobe.com/exif/1.0/aux/";
+    static final String NS_PHOTODESK = "https://photodesk.app/ns/1.0/";
     private static final byte[] EXIF_PREFIX = "Exif\0\0".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] XMP_PREFIX = "http://ns.adobe.com/xap/1.0/\0".getBytes(StandardCharsets.US_ASCII);
 
@@ -50,6 +51,8 @@ final class PhotoMetadata {
         String camera;
         boolean hasLens;
         String lens;
+        boolean hasFilm;
+        String film;
     }
 
     static final class GearPair {
@@ -458,8 +461,41 @@ final class PhotoMetadata {
         }
     }
 
+    static String readJpegXmpFilm(byte[] data) {
+        if (data == null || data.length < 4 || (data[0] & 0xFF) != 0xFF || (data[1] & 0xFF) != 0xD8) {
+            return null;
+        }
+        int pos = 2;
+        while (pos + 1 < data.length) {
+            while (pos < data.length && (data[pos] & 0xFF) == 0xFF) pos++;
+            if (pos >= data.length) break;
+            int marker = data[pos++] & 0xFF;
+            if (marker == 0xDA || marker == 0xD9) break;
+            if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+            if (pos + 2 > data.length) break;
+            int segLen = ((data[pos] & 0xFF) << 8) | (data[pos + 1] & 0xFF);
+            if (segLen < 2 || pos + segLen > data.length) break;
+            int payloadStart = pos + 2;
+            int payloadLen = segLen - 2;
+            if (marker == 0xE1 && payloadLen > XMP_PREFIX.length
+                    && startsWith(data, payloadStart, payloadLen, XMP_PREFIX)) {
+                byte[] xml = Arrays.copyOfRange(data, payloadStart + XMP_PREFIX.length, payloadStart + payloadLen);
+                XmpGear xmp = readXmpData(xml);
+                if (xmp.hasFilm) return xmp.film;
+            }
+            pos += segLen;
+        }
+        return null;
+    }
+
     static byte[] patchJpeg(byte[] data, boolean hasCamera, String camera,
                             boolean hasLens, String lens) throws IOException {
+        return patchJpeg(data, hasCamera, camera, hasLens, lens, false, null);
+    }
+
+    static byte[] patchJpeg(byte[] data, boolean hasCamera, String camera,
+                            boolean hasLens, String lens,
+                            boolean hasFilm, String film) throws IOException {
         if (data == null || data.length < 4 || (data[0] & 0xFF) != 0xFF || (data[1] & 0xFF) != 0xD8) {
             throw new IOException("不是有效的 JPEG 文件");
         }
@@ -486,9 +522,13 @@ final class PhotoMetadata {
         }
         if (sosOffset < 0) throw new IOException("JPEG 缺少图像扫描数据");
 
+        boolean needExif = hasCamera || hasLens;
         boolean patchedExif = false;
-        for (JpegSegment seg : segments) {
-            if (seg.marker == 0xE1 && !patchedExif && startsWith(seg.payload, 0, seg.payload.length, EXIF_PREFIX)) {
+        boolean patchedXmp = false;
+        List<Integer> removeIndices = new ArrayList<>();
+        for (int i = 0; i < segments.size(); i++) {
+            JpegSegment seg = segments.get(i);
+            if (needExif && seg.marker == 0xE1 && !patchedExif && startsWith(seg.payload, 0, seg.payload.length, EXIF_PREFIX)) {
                 byte[] oldTiff = Arrays.copyOfRange(seg.payload, 6, seg.payload.length);
                 byte[] newTiff = patchTiff(oldTiff, hasCamera, camera, hasLens, lens);
                 byte[] next = new byte[6 + newTiff.length];
@@ -499,24 +539,51 @@ final class PhotoMetadata {
             } else if (seg.marker == 0xE1 && startsWith(seg.payload, 0, seg.payload.length, XMP_PREFIX)) {
                 try {
                     byte[] oldXml = Arrays.copyOfRange(seg.payload, XMP_PREFIX.length, seg.payload.length);
-                    byte[] merged = mergeXmpData(oldXml, hasCamera, camera, hasLens, lens, null, null, false);
-                    if (merged != null && XMP_PREFIX.length + merged.length <= 65533) {
-                        byte[] next = new byte[XMP_PREFIX.length + merged.length];
-                        System.arraycopy(XMP_PREFIX, 0, next, 0, XMP_PREFIX.length);
-                        System.arraycopy(merged, 0, next, XMP_PREFIX.length, merged.length);
-                        seg.payload = next;
+                    byte[] merged = mergeXmpData(oldXml, hasCamera, camera, hasLens, lens, null, null,
+                            hasFilm && !needExif, hasFilm, film);
+                    if (merged != null) {
+                        if (XMP_PREFIX.length + merged.length <= 65533) {
+                            byte[] next = new byte[XMP_PREFIX.length + merged.length];
+                            System.arraycopy(XMP_PREFIX, 0, next, 0, XMP_PREFIX.length);
+                            System.arraycopy(merged, 0, next, XMP_PREFIX.length, merged.length);
+                            seg.payload = next;
+                        }
+                        patchedXmp = true;
+                    } else if (hasFilm && !needExif && cleanMeta(film) == null) {
+                        removeIndices.add(i);
+                        patchedXmp = true;
                     }
                 } catch (Exception ignored) { }
             }
         }
+        for (int i = removeIndices.size() - 1; i >= 0; i--) segments.remove((int) removeIndices.get(i));
 
-        if (!patchedExif) {
+        if (needExif && !patchedExif) {
             byte[] newTiff = patchTiff(null, hasCamera, camera, hasLens, lens);
             byte[] next = new byte[6 + newTiff.length];
             System.arraycopy(EXIF_PREFIX, 0, next, 0, 6);
             System.arraycopy(newTiff, 0, next, 6, newTiff.length);
             int insertAt = (!segments.isEmpty() && segments.get(0).marker == 0xE0) ? 1 : 0;
             segments.add(insertAt, new JpegSegment(0xE1, next));
+        }
+
+        String cleanFilm = hasFilm ? cleanMeta(film) : null;
+        if (hasFilm && !patchedXmp && cleanFilm != null) {
+            byte[] xmpData = mergeXmpData(null, false, null, false, null, null, null, false, true, cleanFilm);
+            if (xmpData != null && XMP_PREFIX.length + xmpData.length <= 65533) {
+                byte[] next = new byte[XMP_PREFIX.length + xmpData.length];
+                System.arraycopy(XMP_PREFIX, 0, next, 0, XMP_PREFIX.length);
+                System.arraycopy(xmpData, 0, next, XMP_PREFIX.length, xmpData.length);
+                int insertAt = (!segments.isEmpty() && segments.get(0).marker == 0xE0) ? 1 : 0;
+                for (int i = 0; i < segments.size(); i++) {
+                    JpegSegment s = segments.get(i);
+                    if (s.marker == 0xE1 && startsWith(s.payload, 0, s.payload.length, EXIF_PREFIX)) {
+                        insertAt = i + 1;
+                        break;
+                    }
+                }
+                segments.add(insertAt, new JpegSegment(0xE1, next));
+            }
         }
 
         ByteArrayOutputStream out = new ByteArrayOutputStream(data.length + 512);
@@ -533,14 +600,19 @@ final class PhotoMetadata {
         out.write(data, sosOffset, data.length - sosOffset);
         byte[] result = out.toByteArray();
 
-        GearPair verify = readJpegExifGear(result);
-        String expectCam = cleanMeta(camera);
-        String expectLens = cleanMeta(lens);
-        if (hasCamera && !eq(verify.camera, expectCam)) {
-            throw new IOException("EXIF 机身信息写入校验失败，原图未修改");
+        if (needExif) {
+            GearPair verify = readJpegExifGear(result);
+            String expectCam = cleanMeta(camera);
+            String expectLens = cleanMeta(lens);
+            if (hasCamera && !eq(verify.camera, expectCam)) {
+                throw new IOException("EXIF 机身信息写入校验失败，原图未修改");
+            }
+            if (hasLens && !eq(verify.lens, expectLens)) {
+                throw new IOException("EXIF 镜头信息写入校验失败，原图未修改");
+            }
         }
-        if (hasLens && !eq(verify.lens, expectLens)) {
-            throw new IOException("EXIF 镜头信息写入校验失败，原图未修改");
+        if (hasFilm && !eq(readJpegXmpFilm(result), cleanFilm)) {
+            throw new IOException("胶片信息写入校验失败，原图未修改");
         }
         return result;
     }
@@ -551,18 +623,30 @@ final class PhotoMetadata {
 
     static byte[] injectFrameExif(byte[] jpeg, String camera, String lens, String date, boolean fromExif,
                                   Double lat, Double lon) {
+        return injectFrameExif(jpeg, camera, lens, null, date, fromExif, lat, lon);
+    }
+
+    static byte[] injectFrameExif(byte[] jpeg, String camera, String lens, String film, String date, boolean fromExif,
+                                  Double lat, Double lon) {
         String cleanCam = cleanMeta(camera);
         String cleanLens = cleanMeta(lens);
+        String cleanFilm = cleanMeta(film);
         String exifDate = null;
         if (fromExif && date != null && date.length() == 19) {
             String[] parts = date.split(" ");
             if (parts.length == 2) exifDate = parts[0].replace('.', ':') + " " + parts[1];
         }
         boolean hasGps = lat != null && lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat == 0 && lon == 0);
-        if (cleanCam == null && cleanLens == null && exifDate == null && !hasGps) return jpeg;
+        if (cleanCam == null && cleanLens == null && cleanFilm == null && exifDate == null && !hasGps) return jpeg;
         try {
-            byte[] result = patchJpeg(jpeg, cleanCam != null, cleanCam, cleanLens != null, cleanLens);
+            byte[] result = jpeg;
+            if (cleanCam != null || cleanLens != null || cleanFilm != null) {
+                result = patchJpeg(jpeg, cleanCam != null, cleanCam, cleanLens != null, cleanLens, cleanFilm != null, cleanFilm);
+            }
             if (exifDate == null && !hasGps) return result;
+            if (cleanCam == null && cleanLens == null) {
+                result = patchJpeg(result, true, "", false, null);
+            }
             int pos = 2;
             while (pos + 4 <= result.length && (result[pos] & 0xFF) == 0xFF) {
                 int marker = result[pos + 1] & 0xFF;
@@ -696,6 +780,8 @@ final class PhotoMetadata {
                         lensMake = cleanMeta(a.getValue());
                     } else if (NS_AUX.equals(ns) && "Lens".equals(local)) {
                         hasAuxLens = true; auxLens = cleanMeta(a.getValue());
+                    } else if (NS_PHOTODESK.equals(ns) && "Film".equals(local)) {
+                        out.hasFilm = true; out.film = cleanMeta(a.getValue());
                     }
                 }
                 NodeList children = desc.getChildNodes();
@@ -712,6 +798,8 @@ final class PhotoMetadata {
                         lensMake = cleanMeta(child.getTextContent());
                     } else if (NS_AUX.equals(ns) && "Lens".equals(local)) {
                         hasAuxLens = true; auxLens = cleanMeta(child.getTextContent());
+                    } else if (NS_PHOTODESK.equals(ns) && "Film".equals(local)) {
+                        out.hasFilm = true; out.film = cleanMeta(child.getTextContent());
                     }
                 }
             }
@@ -775,6 +863,14 @@ final class PhotoMetadata {
                                boolean hasLens, String lens,
                                String embeddedCamera, String embeddedLens,
                                boolean allowDelete) throws IOException {
+        return mergeXmpData(existing, hasCamera, camera, hasLens, lens, embeddedCamera, embeddedLens, allowDelete, false, null);
+    }
+
+    static byte[] mergeXmpData(byte[] existing, boolean hasCamera, String camera,
+                               boolean hasLens, String lens,
+                               String embeddedCamera, String embeddedLens,
+                               boolean allowDelete,
+                               boolean hasFilm, String film) throws IOException {
         try {
             Document doc;
             Element desc;
@@ -851,6 +947,12 @@ final class PhotoMetadata {
                     removeProp(desc, NS_AUX, "Lens");
                     removeProp(desc, NS_EXIF_EX, "LensMake");
                 }
+            }
+
+            if (hasFilm) {
+                String cleanFilm = cleanMeta(film);
+                if (cleanFilm != null) setProp(desc, "photodesk", NS_PHOTODESK, "Film", cleanFilm);
+                else removeProp(desc, NS_PHOTODESK, "Film");
             }
 
             if (allowDelete && isPhotoDeskOwned) {

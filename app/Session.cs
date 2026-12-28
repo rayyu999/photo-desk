@@ -36,19 +36,20 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
 
     object Show(Photo p)
     {
-        var info = p.CameraOverride != null || p.LensOverride != null
+        var info = p.CameraOverride != null || p.LensOverride != null || p.FilmOverride != null
             ? p.Info with
             {
                 Camera = p.CameraOverride != null ? (p.CameraOverride.Length == 0 ? null : p.CameraOverride) : p.Info.Camera,
-                Lens = p.LensOverride != null ? (p.LensOverride.Length == 0 ? null : p.LensOverride) : p.Info.Lens
+                Lens = p.LensOverride != null ? (p.LensOverride.Length == 0 ? null : p.LensOverride) : p.Info.Lens,
+                Film = p.FilmOverride != null ? (p.FilmOverride.Length == 0 ? null : p.FilmOverride) : p.Info.Film
             }
             : p.Info;
         return new
         {
             p.Id, p.Path, p.Version, p.Stars, tags = PhotoTags.Split(p.Tags), p.Trashed, p.TrashRoot, p.TrashPath, p.TrashBatch, p.TrashAt,
             binStatus = db.BinStatus(p), offline = db.Offline(p), info,
-            exifCamera = p.Info.Camera, exifLens = p.Info.Lens,
-            cameraOverride = p.CameraOverride, lensOverride = p.LensOverride,
+            exifCamera = p.Info.Camera, exifLens = p.Info.Lens, exifFilm = p.Info.Film,
+            cameraOverride = p.CameraOverride, lensOverride = p.LensOverride, filmOverride = p.FilmOverride,
             p.Stamp.Bytes, file = Path.GetFileName(p.Path), directory = Path.GetDirectoryName(p.Path)
         };
     }
@@ -69,7 +70,9 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         string? camera = hasCamera ? (cam.ValueKind == JsonValueKind.Null ? null : cam.GetString()) : null;
         bool hasLens = item.TryGetProperty("lens", out var len);
         string? lens = hasLens ? (len.ValueKind == JsonValueKind.Null ? null : len.GetString()) : null;
-        return new PhotoEdit(key.Id, key.Version, stars, tags, hasCamera, camera, hasLens, lens);
+        bool hasFilm = item.TryGetProperty("film", out var flm);
+        string? film = hasFilm ? (flm.ValueKind == JsonValueKind.Null ? null : flm.GetString()) : null;
+        return new PhotoEdit(key.Id, key.Version, stars, tags, hasCamera, camera, hasLens, lens, hasFilm, film);
     }
 
     async Task Edit(JsonElement message)
@@ -79,7 +82,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         if (message.TryGetProperty("items", out var items))
         {
             var edits = items.EnumerateArray().Select(ParseEdit).ToArray();
-            if (writeFile && edits.Any(e => e.HasCamera || e.HasLens))
+            if (writeFile && edits.Any(e => e.HasCamera || e.HasLens || e.HasFilm))
             {
                 try
                 {
@@ -106,7 +109,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             return;
         }
         var edit = ParseEdit(message);
-        if (writeFile && (edit.HasCamera || edit.HasLens))
+        if (writeFile && (edit.HasCamera || edit.HasLens || edit.HasFilm))
         {
             try
             {
@@ -124,7 +127,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         try
         {
             await db.EditAsync(new Ticket(edit.Id, edit.Version), edit.Stars, edit.Tags,
-                edit.HasCamera, edit.Camera, edit.HasLens, edit.Lens, lifetime);
+                edit.HasCamera, edit.Camera, edit.HasLens, edit.Lens, edit.HasFilm, edit.Film, lifetime);
         }
         catch (Exception ex)
         {

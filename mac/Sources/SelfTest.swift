@@ -861,21 +861,110 @@ private func testPhotoMetadata() {
         check(undoRes?["error"] == nil, "undo writeFile succeeds", "\(String(describing: undoRes))")
         check(!fm.fileExists(atPath: xmpFile), "clearing Photo Desk XMP deletes empty sidecar cleanly")
 
-        // FrameExport carries updated camera & lens into exported framed JPEG
+        // FrameExport carries updated camera, lens & film into exported framed JPEG
         let exportDir = root + "/export"
         try fm.createDirectory(atPath: exportDir, withIntermediateDirectories: true)
         var exportPhoto = engine.catalog.photos[pJpg.id]!
         exportPhoto.cameraOverride = "Rolleiflex 3.5E2"
         exportPhoto.lensOverride = "Planar 75mm F3.5"
+        exportPhoto.filmOverride = "Kodak Portra 400 (120)"
         let exportedPath = try FrameExport.write(photo: exportPhoto, directory: exportDir,
                                                  options: FrameOptions(size: 1080, margin: 6, border: 0,
                                                                        background: "white", borderAt: "photo",
                                                                        format: "jpg", quality: 92),
                                                  cancel: { false })
         let exportedInfo = try Media.readInfo(path: exportedPath, stamp: fileStamp(exportedPath)!)
-        check(exportedInfo.camera == "Rolleiflex 3.5E2" && exportedInfo.lens == "Planar 75mm F3.5",
-              "FrameExport JPEG carries effective camera and lens EXIF",
-              "cam=\(String(describing: exportedInfo.camera)) lens=\(String(describing: exportedInfo.lens))")
+        check(exportedInfo.camera == "Rolleiflex 3.5E2" && exportedInfo.lens == "Planar 75mm F3.5" &&
+              exportedInfo.film == "Kodak Portra 400 (120)",
+              "FrameExport JPEG carries effective camera, lens and film metadata",
+              "cam=\(String(describing: exportedInfo.camera)) lens=\(String(describing: exportedInfo.lens)) film=\(String(describing: exportedInfo.film))")
+
+        // 5. Film stock JPEG XMP + RAW .xmp roundtrip + FilmBorder native rendering
+        let filmJpgPath = libDir + "/film-shot.jpg"
+        let filmPngPath = libDir + "/film-shot.png"
+        check(writeImage(path: filmJpgPath, image: makeImage(width: 180, height: 120, r: 0.5, g: 0.4, b: 0.3)), "film jpg sample")
+        check(writeImage(path: filmPngPath, image: makeImage(width: 120, height: 180, r: 0.3, g: 0.5, b: 0.6), format: "png"), "film portrait png sample")
+        let filmJpgBytes = try Data(contentsOf: URL(fileURLWithPath: filmJpgPath))
+        let filmSosBefore = filmJpgBytes.range(of: Data([0xFF, 0xDA]))!.lowerBound
+        let filmPatched = try PhotoMetadata.patchJpeg(data: filmJpgBytes, hasCamera: false, camera: nil,
+                                                      hasLens: false, lens: nil, hasFilm: true, film: "Kodak Portra 400")
+        let filmSosAfter = filmPatched.range(of: Data([0xFF, 0xDA]))!.lowerBound
+        check(filmJpgBytes.subdata(in: filmSosBefore..<filmJpgBytes.count) == filmPatched.subdata(in: filmSosAfter..<filmPatched.count),
+              "film-only JPEG XMP write preserves entropy scan verbatim")
+        try filmPatched.write(to: URL(fileURLWithPath: filmJpgPath))
+        let filmJpgInfo = try Media.readInfo(path: filmJpgPath, stamp: fileStamp(filmJpgPath)!)
+        check(filmJpgInfo.film == "Kodak Portra 400", "JPEG XMP film roundtrip", "\(String(describing: filmJpgInfo.film))")
+
+        // Film-only PNG .xmp roundtrip & delete on clear
+        let filmPngObj = Photo(id: "fp1", path: canonicalPath(filmPngPath), stamp: fileStamp(filmPngPath)!,
+                               info: try Media.readInfo(path: filmPngPath, stamp: fileStamp(filmPngPath)!), version: "1")
+        let writtenFilmPng = try PhotoMetadata.writePhotoGear(photo: filmPngObj, hasCamera: false, camera: nil,
+                                                              hasLens: false, lens: nil, hasFilm: true, film: "Ilford HP5 Plus 400")
+        check(writtenFilmPng.kind == "xmp" && writtenFilmPng.photo.info.film == "Ilford HP5 Plus 400", "PNG film .xmp write")
+        let readBackFilmPng = try Media.readInfo(path: filmPngPath, stamp: fileStamp(filmPngPath)!)
+        check(readBackFilmPng.film == "Ilford HP5 Plus 400", "PNG film .xmp readback", "\(String(describing: readBackFilmPng.film))")
+        _ = try PhotoMetadata.writePhotoGear(photo: writtenFilmPng.photo, hasCamera: false, camera: nil,
+                                             hasLens: false, lens: nil, hasFilm: true, film: "")
+        check(!fm.fileExists(atPath: libDir + "/film-shot.xmp"), "clearing film deletes empty Photo Desk .xmp")
+
+        // FilmBorder auto-matching & rendering (135 landscape mounted, 135 portrait raw, 120 Hasselblad notch, custom stock)
+        let film135Opts = FrameOptions(size: 1080, margin: 6, border: 0, background: "white", borderAt: "photo",
+                                       format: "jpg", quality: 92, frameMode: "film", filmStock: "auto",
+                                       filmFallback: "kodak-portra-400", filmMount: "mounted", filmNumbers: "auto",
+                                       filmStart: 14, filmNotch: false)
+        let filmPhoto135 = Photo(id: "fb1", path: canonicalPath(filmJpgPath), stamp: fileStamp(filmJpgPath)!,
+                                 info: filmJpgInfo, version: "1")
+        let outFilm135 = try FrameExport.write(photo: filmPhoto135, directory: exportDir, options: film135Opts, frameIndex: 0, cancel: { false })
+        check(outFilm135.hasSuffix("-胶片.jpg") && fm.fileExists(atPath: outFilm135), "film 135 export filename & output", outFilm135)
+        if let bytes = fm.contents(atPath: outFilm135), let sz = imageSize(of: bytes) {
+            check(sz.0 == 1080 && sz.1 == 1080, "film 135 mounted square size", "\(sz)")
+        }
+        let outFilm135Info = try Media.readInfo(path: outFilm135, stamp: fileStamp(outFilm135)!)
+        check(outFilm135Info.film == "Kodak Portra 400", "film border export preserves photodesk:Film", "\(String(describing: outFilm135Info.film))")
+
+        // Portrait 135 raw aspect ratio
+        let filmRawOpts = FrameOptions(size: 1080, margin: 6, border: 0, background: "white", borderAt: "photo",
+                                       format: "png", quality: nil, frameMode: "film", filmStock: "ilford-hp5-400",
+                                       filmFallback: "kodak-portra-400", filmMount: "raw", filmNumbers: "auto",
+                                       filmStart: 22, filmNotch: false)
+        let outFilmPort = try FrameExport.write(photo: filmPngObj, directory: exportDir, options: filmRawOpts, frameIndex: 1, cancel: { false })
+        if let bytes = fm.contents(atPath: outFilmPort), let sz = imageSize(of: bytes) {
+            check(sz.1 > sz.0 && max(sz.0, sz.1) >= 1070 && max(sz.0, sz.1) <= 1090, "film 135 portrait raw preserves portrait ratio", "\(sz)")
+        } else {
+            check(false, "film 135 portrait raw readable")
+        }
+
+        // 120 auto-match + Hasselblad V-notch
+        let film120Opts = FrameOptions(size: 1080, margin: 6, border: 0, background: "black", borderAt: "photo",
+                                       format: "jpg", quality: 92, frameMode: "film", filmStock: "auto",
+                                       filmFallback: "kodak-portra-400", filmMount: "mounted", filmNumbers: "auto",
+                                       filmStart: 7, filmNotch: true)
+        let resolved120 = FilmBorder.resolveStock(photo: exportPhoto, options: film120Opts)
+        check(resolved120.id == "kodak-portra-400-120", "auto-match resolves 120 stock", resolved120.id)
+        let outFilm120 = try FrameExport.write(photo: exportPhoto, directory: exportDir, options: film120Opts, frameIndex: 0, cancel: { false })
+        check(fm.fileExists(atPath: outFilm120), "film 120 with Hasselblad notch exported")
+
+        // Custom film stock fallback & format precedence (120 vs 135)
+        var mfBareFilm = filmPhoto135
+        mfBareFilm.cameraOverride = "Rolleiflex 3.5E2"
+        mfBareFilm.filmOverride = "Kodak Portra 400"
+        let resolvedMfBare = FilmBorder.resolveStock(photo: mfBareFilm, options: film135Opts)
+        check(resolvedMfBare.id == "kodak-portra-400-120", "bare stock name + MF camera prefers 120", resolvedMfBare.id)
+
+        var mfExplicit135 = mfBareFilm
+        mfExplicit135.filmOverride = "Kodak Portra 400 (135)"
+        let resolvedMfExplicit135 = FilmBorder.resolveStock(photo: mfExplicit135, options: film135Opts)
+        check(resolvedMfExplicit135.id == "kodak-portra-400", "explicit (135) overrides MF camera", resolvedMfExplicit135.id)
+
+        var customPhoto = filmPhoto135
+        customPhoto.filmOverride = "Lucky C200"
+        let resolvedCustom = FilmBorder.resolveStock(photo: customPhoto, options: film135Opts)
+        check(resolvedCustom.topBrand == "LUCKY C200" && resolvedCustom.format == "135", "custom film prints user name on 135 rebate", resolvedCustom.topBrand)
+
+        var custom120Photo = filmPhoto135
+        custom120Photo.filmOverride = "Lucky SHD 100 (120)"
+        let resolvedCustom120 = FilmBorder.resolveStock(photo: custom120Photo, options: film135Opts)
+        check(resolvedCustom120.format == "120", "custom film with explicit (120) uses 120 format", resolvedCustom120.format)
 
         engine.shutdown()
     } catch {

@@ -206,18 +206,52 @@
     <div class="framePanel">
       <div class="framePanelTitle"><h2>画布设置</h2><button id="frameReset"><svg class="ico"><use href="#reset"/></svg>恢复默认</button></div>
       <div class="frameSection">
-        <div class="frameLine"><label>画布尺寸</label><output id="frameDimensions"></output></div>
+        <div class="frameLine"><label>边框样式</label>
+          <div class="segments" id="frameMode" role="group" aria-label="边框样式">
+            <button data-value="classic">纯色相框</button><button data-value="film">胶片边框</button>
+          </div>
+        </div>
+        <div id="frameFilmControls" hidden>
+          <div class="frameLine"><label for="frameFilmStock">胶片型号</label><output id="frameFilmFormat"></output></div>
+          <select id="frameFilmStock" class="frameSelect" aria-label="选择胶片型号"></select>
+          <p id="frameFilmMatchHint"></p>
+          <div id="frameFilmFallbackWrap">
+            <div class="frameLine"><label for="frameFilmFallback">未记录胶片时默认</label></div>
+            <select id="frameFilmFallback" class="frameSelect" aria-label="未记录胶片时默认边框"></select>
+          </div>
+          <div class="frameLine"><label>输出构图</label>
+            <div class="segments" id="frameFilmMount" role="group" aria-label="输出构图">
+              <button data-value="mounted">方形装裱</button><button data-value="raw">纯胶片</button>
+            </div>
+          </div>
+          <div class="frameLine"><label>边码帧号</label>
+            <div class="segments" id="frameFilmNumbers" role="group" aria-label="边码帧号">
+              <button data-value="auto">显示帧号</button><button data-value="hide">隐藏</button>
+            </div>
+          </div>
+          <div class="frameLine" id="frameFilmStartWrap">
+            <label for="frameFilmStart">起始帧号</label>
+            <input type="number" id="frameFilmStart" min="0" max="99" value="14" aria-label="起始帧号">
+          </div>
+          <label class="frameCheck" id="frameFilmNotchWrap" hidden>
+            <input type="checkbox" id="frameFilmNotch">
+            <span>哈苏 A12 双 V 缺口</span>
+          </label>
+        </div>
+        <div class="frameLine"><label id="frameSizeLabel">画布尺寸</label><output id="frameDimensions"></output></div>
         <div class="segments" id="frameSize" role="group" aria-label="画布尺寸">
           <button data-value="1080">1080</button><button data-value="2048">2048</button><button data-value="4096">4096</button>
-          <button data-value="0" title="保留照片尺寸，自动扩展正方形画布">原图画质</button>
+          <button data-value="0" title="保留照片尺寸，自动扩展画布">原图画质</button>
         </div>
         <p id="framePhotoPixels" hidden></p>
         <p id="frameSizeHint" hidden></p>
-        <div class="frameLine"><label for="frameMargin">边距</label><output for="frameMargin" id="frameMarginText"></output></div>
-        <input type="range" min="0" max="25" value="6" id="frameMargin">
-        <div class="frameLine"><label>画布底色</label>
-          <div class="segments" id="frameBackground" role="group" aria-label="画布底色">
-            <button data-value="white"><i></i>白色</button><button data-value="black"><i></i>黑色</button>
+        <div id="frameMatControls">
+          <div class="frameLine"><label for="frameMargin">边距</label><output for="frameMargin" id="frameMarginText"></output></div>
+          <input type="range" min="0" max="25" value="6" id="frameMargin">
+          <div class="frameLine"><label>画布底色</label>
+            <div class="segments" id="frameBackground" role="group" aria-label="画布底色">
+              <button data-value="white"><i></i>白色</button><button data-value="black"><i></i>黑色</button>
+            </div>
           </div>
         </div>
         <div id="frameStroke">
@@ -359,9 +393,10 @@
 <dialog id="gearDialog" aria-labelledby="gearTitle">
   <h3 id="gearTitle"><span id="gearTitleText">设备与镜头</span><button class="iconbtn" id="gearClose" aria-label="关闭"><svg class="ico"><use href="#close"/></svg></button></h3>
   <div id="gearSummary" class="gearSummary"></div>
-  <div id="gearTabs" class="gearTabs" role="tablist" aria-label="切换编辑机身或镜头">
+  <div id="gearTabs" class="gearTabs" role="tablist" aria-label="切换编辑机身、镜头或胶片">
     <button type="button" role="tab" data-tab="camera" aria-selected="true" class="active">选择机身</button>
     <button type="button" role="tab" data-tab="lens" aria-selected="false">选择镜头</button>
+    <button type="button" role="tab" data-tab="film" aria-selected="false">选择胶片</button>
   </div>
   <input id="gearSearch" type="search" autocomplete="off" spellcheck="false" enterkeyhint="done" placeholder="筛选机身型号，或输入自定义机身后回车" aria-describedby="gearHint" aria-controls="gearChoices">
   <p id="gearHint" role="status"></p>
@@ -411,6 +446,8 @@
 <script src="thumbnail-size.js"></script>
 <script src="selection.js"></script>
 <script src="gear-art.js"></script>
+<script src="film-art.js"></script>
+<script src="film.js"></script>
 <script src="gear.js"></script>
 <script src="map.js"></script>
 <script src="settings.js"></script>

@@ -108,7 +108,8 @@ internal sealed partial class Session
                         if (photo == null || photo.Version != ticket.Version ||
                             (!assets.FrameSources.ContainsKey(ticket.Id) && !db.Active(photo)))
                             throw new IOException("原图已变化或移出图库，请重新添加");
-                        saved.Add(await Task.Run(() => FrameExport.Write(photo, directory, options, job.Token), job.Token));
+                        int frameIndex = i;
+                        saved.Add(await Task.Run(() => FrameExport.Write(photo, directory, options, job.Token, frameIndex), job.Token));
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {

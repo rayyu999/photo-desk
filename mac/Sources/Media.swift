@@ -192,14 +192,18 @@ enum Media {
         var camera = cleanMeta(text(tiff?[kCGImagePropertyTIFFModel as String]))
         var lens = combineLens(make: cleanMeta(text(exif?[kCGImagePropertyExifLensMake as String])),
                                model: cleanMeta(text(exif?[kCGImagePropertyExifLensModel as String])))
+        var film: String? = nil
         var xmpStamp: String? = nil
-        if !PhotoMetadata.isJpegPath(path) {
+        if PhotoMetadata.isJpegPath(path) {
+            film = PhotoMetadata.readJpegXmpFilm(path: path)
+        } else {
             let xmpPath = sidecarPath ?? PhotoMetadata.findSidecar(for: path)
             if let xmpPath, let st = PhotoMetadata.sidecarStamp(xmpPath) {
                 xmpStamp = st
                 if let xmp = PhotoMetadata.readSidecar(at: xmpPath) {
                     if xmp.hasCamera { camera = xmp.camera }
                     if xmp.hasLens { lens = xmp.lens }
+                    if xmp.hasFilm { film = xmp.film }
                 }
             }
         }
@@ -230,7 +234,7 @@ enum Media {
         }
         if orientation >= 5 { swap(&width, &height) }
         return Details(width: width, height: height, orientation: orientation, date: formatDate(date),
-                       camera: camera, lens: lens, fromExif: fromExif, location: location,
+                       camera: camera, lens: lens, film: film, fromExif: fromExif, location: location,
                        locationChecked: true, metaVersion: metaVersion, xmpStamp: xmpStamp)
     }
 
@@ -321,7 +325,8 @@ enum FrameExport {
         return out.isEmpty ? "照片" : out
     }
 
-    static func write(photo: Photo, directory: String, options: FrameOptions, cancel: () -> Bool) throws -> String {
+    static func write(photo: Photo, directory: String, options: FrameOptions,
+                      frameIndex: Int = 0, cancel: () -> Bool) throws -> String {
         try options.validate()
         if cancel() { throw fail("已停止") }
         guard !photo.trashed, !photo.offline else { throw fail("原图已离线或已移入回收站") }
@@ -330,48 +335,64 @@ enum FrameExport {
             throw fail("原图已修改或被替换，请刷新图库")
         }
         let longest = max(photo.info.width, photo.info.height)
-        let size = try options.canvasSize(longEdge: longest)
-        let stroke = options.stroke
-        let edge = options.original ? longest : size - 2 * ((size * options.margin + 50) / 100 + stroke)
-        guard edge > 0 else { throw fail("无法按所选尺寸缩放图片") }
-        let w = options.original ? photo.info.width : max(1, Int((Double(photo.info.width) * Double(edge) / Double(longest)).rounded()))
-        let h = options.original ? photo.info.height : max(1, Int((Double(photo.info.height) * Double(edge) / Double(longest)).rounded()))
-        guard max(w, h) == edge else { throw fail("无法按所选尺寸缩放图片") }
-        let loadMax = min(longest, edge)
-        let image = try Media.loadOriented(path: sourcePath, maxPixel: loadMax)
-        if cancel() { throw fail("已停止") }
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            throw fail("画布过大，无法分配内存")
-        }
-        let full = CGRect(x: 0, y: 0, width: size, height: size)
-        let x = (size - w) / 2
-        let y = (size - h) / 2
-        let light = options.background == "white"
-        func fill(_ rect: CGRect, light: Bool) {
-            ctx.setFillColor(red: light ? 1 : 0, green: light ? 1 : 0, blue: light ? 1 : 0, alpha: 1)
-            ctx.fill(rect)
-        }
-        fill(full, light: light)
-        if stroke > 0 {
-            if options.borderAt == "photo" {
-                fill(CGRect(x: x - stroke, y: y - stroke, width: w + 2 * stroke, height: h + 2 * stroke), light: false)
-                fill(CGRect(x: x, y: y, width: w, height: h), light: light)
-            } else {
-                fill(full, light: false)
-                fill(CGRect(x: stroke, y: stroke, width: size - 2 * stroke, height: size - 2 * stroke), light: light)
+        let composed: CGImage
+        if options.isFilm {
+            let stock = FilmBorder.resolveStock(photo: photo, options: options)
+            guard let layout = FilmBorder.measureCanvas(srcW: photo.info.width, srcH: photo.info.height,
+                                                        stock: stock, options: options), layout.valid else {
+                throw fail("原图画布过大，请减小边距或选择固定尺寸")
             }
+            let loadMax = min(longest, max(layout.photoW, layout.photoH))
+            let image = try Media.loadOriented(path: sourcePath, maxPixel: loadMax)
+            if cancel() { throw fail("已停止") }
+            composed = try FilmBorder.render(image: image, layout: layout, stock: stock,
+                                             options: options, frameNumber: options.filmStart + frameIndex)
+        } else {
+            let size = try options.canvasSize(longEdge: longest)
+            let stroke = options.stroke
+            let edge = options.original ? longest : size - 2 * ((size * options.margin + 50) / 100 + stroke)
+            guard edge > 0 else { throw fail("无法按所选尺寸缩放图片") }
+            let w = options.original ? photo.info.width : max(1, Int((Double(photo.info.width) * Double(edge) / Double(longest)).rounded()))
+            let h = options.original ? photo.info.height : max(1, Int((Double(photo.info.height) * Double(edge) / Double(longest)).rounded()))
+            guard max(w, h) == edge else { throw fail("无法按所选尺寸缩放图片") }
+            let loadMax = min(longest, edge)
+            let image = try Media.loadOriented(path: sourcePath, maxPixel: loadMax)
+            if cancel() { throw fail("已停止") }
+            let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                throw fail("画布过大，无法分配内存")
+            }
+            let full = CGRect(x: 0, y: 0, width: size, height: size)
+            let x = (size - w) / 2
+            let y = (size - h) / 2
+            let light = options.background == "white"
+            func fill(_ rect: CGRect, light: Bool) {
+                ctx.setFillColor(red: light ? 1 : 0, green: light ? 1 : 0, blue: light ? 1 : 0, alpha: 1)
+                ctx.fill(rect)
+            }
+            fill(full, light: light)
+            if stroke > 0 {
+                if options.borderAt == "photo" {
+                    fill(CGRect(x: x - stroke, y: y - stroke, width: w + 2 * stroke, height: h + 2 * stroke), light: false)
+                    fill(CGRect(x: x, y: y, width: w, height: h), light: light)
+                } else {
+                    fill(full, light: false)
+                    fill(CGRect(x: stroke, y: stroke, width: size - 2 * stroke, height: size - 2 * stroke), light: light)
+                }
+            }
+            ctx.interpolationQuality = .high
+            ctx.draw(image, in: CGRect(x: x, y: y, width: w, height: h))
+            guard let img = ctx.makeImage() else { throw fail("无法生成相框图片") }
+            composed = img
         }
-        ctx.interpolationQuality = .high
-        ctx.draw(image, in: CGRect(x: x, y: y, width: w, height: h))
-        guard let composed = ctx.makeImage() else { throw fail("无法生成相框图片") }
         let quality = options.quality ?? (options.original ? 100 : 95)
         var data = try Media.encode(composed, format: options.format, quality: Double(quality) / 100.0)
         if options.format == "jpg" {
             let effCam = photo.cameraOverride != nil ? (photo.cameraOverride!.isEmpty ? nil : photo.cameraOverride) : photo.info.camera
             let effLens = photo.lensOverride != nil ? (photo.lensOverride!.isEmpty ? nil : photo.lensOverride) : photo.info.lens
-            data = PhotoMetadata.injectFrameExif(jpeg: data, camera: effCam, lens: effLens,
+            let effFilm = photo.filmOverride != nil ? (photo.filmOverride!.isEmpty ? nil : photo.filmOverride) : photo.info.film
+            data = PhotoMetadata.injectFrameExif(jpeg: data, camera: effCam, lens: effLens, film: effFilm,
                                                  date: photo.info.date, fromExif: photo.info.fromExif,
                                                  location: photo.info.location)
         }
@@ -387,10 +408,11 @@ enum FrameExport {
         }
         do {
             let stem = truncatedStem((fileName(photo.path) as NSString).deletingPathExtension)
+            let tag = options.isFilm ? "-胶片" : "-相框"
             for n in 1...10000 {
                 if cancel() { throw fail("已停止") }
                 let suffix = n == 1 ? "" : " (\(n))"
-                let target = directory + "/" + stem + "-相框" + suffix + "." + options.format
+                let target = directory + "/" + stem + tag + suffix + "." + options.format
                 do {
                     if try moveExclusive(from: scratch, to: target) { return target }
                 } catch {

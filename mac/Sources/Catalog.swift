@@ -163,7 +163,8 @@ final class Catalog {
                                      stars: same ? old.stars : 0, offline: false, trashed: false,
                                      tags: same ? old.tags : [],
                                      cameraOverride: same ? old.cameraOverride : nil,
-                                     lensOverride: same ? old.lensOverride : nil))
+                                     lensOverride: same ? old.lensOverride : nil,
+                                     filmOverride: same ? old.filmOverride : nil))
             } else {
                 updated.append(Photo(id: uuidHex(), path: file.path, stamp: file.stamp, info: file.info,
                                      version: uuidHex()))
@@ -193,12 +194,13 @@ final class Catalog {
 
     func prepareEdit(ticket: Ticket, stars: Int?, tags: [String]?, hasStars: Bool, hasTags: Bool,
                      hasCamera: Bool = false, camera: String? = nil,
-                     hasLens: Bool = false, lens: String? = nil) throws -> Photo {
+                     hasLens: Bool = false, lens: String? = nil,
+                     hasFilm: Bool = false, film: String? = nil) throws -> Photo {
         guard let photo = photos[ticket.id], photo.version == ticket.version, active(photo) else {
             throw fail("照片已变化，请刷新图库后重试")
         }
         if isReserved(photo.path) { throw fail("上次操作尚未核实，请刷新图库") }
-        if !hasStars && !hasTags && !hasCamera && !hasLens { throw fail("没有要保存的更改") }
+        if !hasStars && !hasTags && !hasCamera && !hasLens && !hasFilm { throw fail("没有要保存的更改") }
         if let stars, !(0...5).contains(stars) { throw fail("无效的评分") }
         if photo.offline { throw fail("文件离线，请刷新图库") }
         guard let stamp = fileStamp(photo.path) else { throw fail("文件离线，请刷新图库") }
@@ -208,6 +210,7 @@ final class Catalog {
         if hasTags { changed.tags = try TagRules.normalize(tags ?? []) }
         if hasCamera { changed.cameraOverride = try GearRules.normalize(camera) }
         if hasLens { changed.lensOverride = try GearRules.normalize(lens) }
+        if hasFilm { changed.filmOverride = try GearRules.normalize(film) }
         return changed
     }
 

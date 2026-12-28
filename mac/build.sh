@@ -31,7 +31,7 @@ SDK="$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineT
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$RES"
 
-for f in index.html desk.css map.css thumbnail-size.js selection.js gear-art.js gear.js map.js map-data.js settings.js frames.js editors.js tags.js; do
+for f in index.html desk.css map.css thumbnail-size.js selection.js gear-art.js film-art.js film.js gear.js map.js map-data.js settings.js frames.js editors.js tags.js; do
   cp "$ROOT/design/$f" "$RES/$f"
 done
 for f in home.html home.css home.js desktop.css desktop.js; do

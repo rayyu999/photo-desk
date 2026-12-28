@@ -245,18 +245,37 @@ window.PhotoGear=(()=>{
 
   function formatQty(n){return n>=1000?(n/1000).toFixed(1).replace(/\.0$/,'')+'k':String(n)}
 
-  function summarize(scopedPhotos,activeCamera,activeLens){
-    const camMap=new Map(), lensMap=new Map();
+  function filmKey(photo){
+    return window.PhotoFilm?window.PhotoFilm.filmKey(photo):NONE;
+  }
+  function filmSpec(raw){
+    if(window.PhotoFilm)return window.PhotoFilm.filmSpec(raw);
+    const full=clean(raw);
+    return full
+      ?{key:full.toUpperCase().replace(/\s+/g,' '),fullName:full,shortName:full,category:'胶片型号',unknown:false,format:'135',accent:'#e2a634'}
+      :{key:NONE,fullName:'未记录胶片',shortName:'未记录胶片',category:'胶片型号',unknown:true,format:'',accent:'#9a9ea6'};
+  }
+  function renderFilmSvg(spec,cls=''){
+    return window.PhotoFilm?window.PhotoFilm.renderFilmSvg(spec,cls):'';
+  }
+
+  function summarize(scopedPhotos,activeCamera,activeLens,activeFilm=null){
+    const camMap=new Map(), lensMap=new Map(), filmMap=new Map();
     for(const p of scopedPhotos){
-      const ck=cameraKey(p), lk=lensKey(p);
-      if(!activeLens||lk===activeLens){
+      const ck=cameraKey(p), lk=lensKey(p), fk=filmKey(p);
+      if((!activeLens||lk===activeLens)&&(!activeFilm||fk===activeFilm)){
         let entry=camMap.get(ck);
         if(!entry){entry={...cameraSpec(p.info?.camera),count:0};camMap.set(ck,entry)}
         entry.count++;
       }
-      if(!activeCamera||ck===activeCamera){
+      if((!activeCamera||ck===activeCamera)&&(!activeFilm||fk===activeFilm)){
         let entry=lensMap.get(lk);
         if(!entry){entry={...lensSpec(p.info?.lens,p.info?.camera),count:0};lensMap.set(lk,entry)}
+        entry.count++;
+      }
+      if((!activeCamera||ck===activeCamera)&&(!activeLens||lk===activeLens)){
+        let entry=filmMap.get(fk);
+        if(!entry){entry={...filmSpec(p.info?.film),count:0};filmMap.set(fk,entry)}
         entry.count++;
       }
     }
@@ -264,7 +283,7 @@ window.PhotoGear=(()=>{
       if(a.unknown!==b.unknown)return a.unknown?1:-1;
       return b.count-a.count||byZh.compare(a.shortName,b.shortName);
     });
-    return {cameras:sortList(camMap),lenses:sortList(lensMap)};
+    return {cameras:sortList(camMap),lenses:sortList(lensMap),films:sortList(filmMap)};
   }
 
   // Visual dropdown filter bar rendered at the top of the "设备与镜头" view.
@@ -274,49 +293,54 @@ window.PhotoGear=(()=>{
       '<div class="gearFilters">'+
         '<button type="button" id="cameraPick" class="gearPick" data-pick="camera" aria-haspopup="listbox" aria-expanded="false"></button>'+
         '<button type="button" id="lensPick" class="gearPick" data-pick="lens" aria-haspopup="listbox" aria-expanded="false"></button>'+
+        '<button type="button" id="filmPick" class="gearPick" data-pick="film" aria-haspopup="listbox" aria-expanded="false" hidden></button>'+
         '<button type="button" id="clearGearBar" class="gearReset" hidden>重置筛选</button>'+
       '</div>'+
       '<div id="gearMenu" class="gearMenu" role="listbox" hidden></div>';
     const camBtn=host.querySelector('#cameraPick');
     const lensBtn=host.querySelector('#lensPick');
+    const filmBtn=host.querySelector('#filmPick');
     const clearBtn=host.querySelector('#clearGearBar');
     const menu=host.querySelector('#gearMenu');
-    let openKind=null, state={visible:false,total:0,cameras:[],lenses:[],activeCamera:null,activeLens:null};
+    let openKind=null, state={visible:false,total:0,cameras:[],lenses:[],films:[],activeCamera:null,activeLens:null,activeFilm:null,hasAnyFilm:false};
     const dropIco='<svg class="ico drop" aria-hidden="true"><use href="#down"/></svg>';
     const checkIco='<svg class="ico tick" aria-hidden="true"><use href="#check"/></svg>';
 
+    function btnFor(kind){return kind==='camera'?camBtn:kind==='lens'?lensBtn:filmBtn}
+    function artFor(kind,spec){return kind==='camera'?renderCameraSvg(spec):kind==='lens'?renderLensSvg(spec):renderFilmSvg(spec)}
+    function emptySpec(kind){return kind==='camera'?cameraSpec(''):kind==='lens'?lensSpec(''):filmSpec('')}
+    function allLabel(kind){return kind==='camera'?'全部设备':kind==='lens'?'全部镜头':'全部胶片'}
+
     function triggerHtml(kind,items,activeKey){
       const active=activeKey?items.find(x=>x.key===activeKey):null;
-      const spec=active||(kind==='camera'?cameraSpec(''):lensSpec(''));
-      const art=kind==='camera'?renderCameraSvg(spec):renderLensSvg(spec);
-      const label=active?active.shortName:(kind==='camera'?'全部设备':'全部镜头');
+      const spec=active||emptySpec(kind);
+      const art=artFor(kind,spec);
+      const label=active?active.shortName:allLabel(kind);
       const scopeTotal=items.reduce((n,x)=>n+x.count,0);
       const count=active?active.count:scopeTotal;
       return art+'<span class="pickText"><b>'+esc(label)+'</b><small>'+formatQty(count)+'</small></span>'+dropIco;
     }
 
     function renderMenu(kind){
-      const isCam=kind==='camera';
-      const items=isCam?state.cameras:state.lenses;
-      const activeKey=isCam?state.activeCamera:state.activeLens;
+      const items=kind==='camera'?state.cameras:kind==='lens'?state.lenses:state.films;
+      const activeKey=kind==='camera'?state.activeCamera:kind==='lens'?state.activeLens:state.activeFilm;
       const scopeTotal=items.reduce((n,x)=>n+x.count,0);
-      const allSpec=isCam?cameraSpec(''):lensSpec('');
-      const allArt=isCam?renderCameraSvg(allSpec):renderLensSvg(allSpec);
+      const allArt=artFor(kind,emptySpec(kind));
       const allActive=!activeKey;
       const head='<button type="button" class="gearOpt'+(allActive?' active':'')+'" role="option" data-key="" aria-selected="'+allActive+'">'+
         '<span class="optArt">'+allArt+'</span>'+
-        '<span class="optMeta"><b>'+(isCam?'全部设备':'全部镜头')+'</b><small>共 '+items.length+' 项 · '+scopeTotal+' 张</small></span>'+
+        '<span class="optMeta"><b>'+allLabel(kind)+'</b><small>共 '+items.length+' 项 · '+scopeTotal+' 张</small></span>'+
         '<span class="optQty">'+formatQty(scopeTotal)+'</span>'+(allActive?checkIco:'')+'</button>';
       const body=items.map(item=>{
         const on=activeKey===item.key;
-        const art=isCam?renderCameraSvg(item):renderLensSvg(item);
+        const art=artFor(kind,item);
         return '<button type="button" class="gearOpt'+(on?' active':'')+(item.unknown?' unknown':'')+'" role="option" data-key="'+esc(item.key)+'" aria-selected="'+on+'" title="'+esc(item.fullName)+'">'+
           '<span class="optArt">'+art+'</span>'+
           '<span class="optMeta"><b>'+esc(item.shortName)+'</b><small>'+esc(item.category)+'</small></span>'+
           '<span class="optQty">'+formatQty(item.count)+'</span>'+(on?checkIco:'')+'</button>';
       }).join('');
       menu.innerHTML=head+body;
-      menu.setAttribute('aria-label',isCam?'选择设备':'选择镜头');
+      menu.setAttribute('aria-label',kind==='camera'?'选择设备':kind==='lens'?'选择镜头':'选择胶片');
       menu.dataset.kind=kind;
     }
 
@@ -338,6 +362,7 @@ window.PhotoGear=(()=>{
       menu.hidden=true;
       camBtn.setAttribute('aria-expanded','false');
       lensBtn.setAttribute('aria-expanded','false');
+      filmBtn.setAttribute('aria-expanded','false');
       return true;
     }
 
@@ -346,9 +371,10 @@ window.PhotoGear=(()=>{
       openKind=kind;
       camBtn.setAttribute('aria-expanded',String(kind==='camera'));
       lensBtn.setAttribute('aria-expanded',String(kind==='lens'));
+      filmBtn.setAttribute('aria-expanded',String(kind==='film'));
       renderMenu(kind);
       menu.hidden=false;
-      positionMenu(kind==='camera'?camBtn:lensBtn);
+      positionMenu(btnFor(kind));
       menu.querySelector('.gearOpt.active')?.scrollIntoView({block:'nearest'});
     }
 
@@ -362,12 +388,20 @@ window.PhotoGear=(()=>{
       lensBtn.innerHTML=triggerHtml('lens',state.lenses,state.activeLens);
       lensBtn.classList.toggle('active',!!state.activeLens);
       lensBtn.title=state.activeLens?(state.lenses.find(x=>x.key===state.activeLens)?.fullName||state.activeLens):'按镜头型号筛选';
-      clearBtn.hidden=!state.activeCamera&&!state.activeLens;
+      const showFilm=!!(state.hasAnyFilm||state.activeFilm);
+      filmBtn.hidden=!showFilm;
+      if(showFilm){
+        filmBtn.innerHTML=triggerHtml('film',state.films||[],state.activeFilm);
+        filmBtn.classList.toggle('active',!!state.activeFilm);
+        filmBtn.title=state.activeFilm?((state.films||[]).find(x=>x.key===state.activeFilm)?.fullName||state.activeFilm):'按胶片型号筛选';
+      }else if(openKind==='film'){close()}
+      clearBtn.hidden=!state.activeCamera&&!state.activeLens&&!state.activeFilm;
       if(openKind)renderMenu(openKind);
     }
 
     camBtn.addEventListener('click',()=>open('camera'));
     lensBtn.addEventListener('click',()=>open('lens'));
+    filmBtn.addEventListener('click',()=>open('film'));
     clearBtn.addEventListener('click',()=>{close();handlers.onClear?.()});
     menu.addEventListener('click',e=>{
       const opt=e.target.closest('.gearOpt');
@@ -381,7 +415,7 @@ window.PhotoGear=(()=>{
       if(openKind&&!host.contains(e.target))close();
     });
     window.addEventListener('resize',()=>{
-      if(openKind)positionMenu(openKind==='camera'?camBtn:lensBtn);
+      if(openKind)positionMenu(btnFor(openKind));
     });
     return {sync,close,isOpen:()=>!!openKind};
   }
@@ -545,11 +579,11 @@ window.PhotoGear=(()=>{
       const keys=new Set(), vals=[];
       let overridden=false;
       for(const p of ts){
-        const raw=kind==='camera'?p.info?.camera:p.info?.lens;
-        const k=kind==='camera'?cameraKey(p):lensKey(p);
+        const raw=kind==='camera'?p.info?.camera:kind==='lens'?p.info?.lens:p.info?.film;
+        const k=kind==='camera'?cameraKey(p):kind==='lens'?lensKey(p):filmKey(p);
         keys.add(k);
         vals.push(clean(raw));
-        const ov=kind==='camera'?p.cameraOverride:p.lensOverride;
+        const ov=kind==='camera'?p.cameraOverride:kind==='lens'?p.lensOverride:p.filmOverride;
         if(ov!==undefined&&ov!==null)overridden=true;
       }
       if(!ts.length)return {mixed:false,key:NONE,value:'',overridden:false};
@@ -561,12 +595,16 @@ window.PhotoGear=(()=>{
     function renderSummary(ts){
       const cam=currentFieldState(ts,'camera');
       const len=currentFieldState(ts,'lens');
+      const flm=currentFieldState(ts,'film');
       const cSpec=cam.mixed?null:cameraSpec(cam.value);
       const lSpec=len.mixed?null:lensSpec(len.value,cam.mixed?'':cam.value);
+      const fSpec=flm.mixed?null:filmSpec(flm.value);
       const camArt=cSpec?renderCameraSvg(cSpec):renderCameraSvg(cameraSpec(''));
       const lenArt=lSpec?renderLensSvg(lSpec):renderLensSvg(lensSpec(''));
-      const camTitle=cam.mixed?'多个机身型号':cSpec.shortName;
-      const lenTitle=len.mixed?'多个镜头型号':lSpec.shortName;
+      const flmArt=fSpec?renderFilmSvg(fSpec):renderFilmSvg(filmSpec(''));
+      const camTitle=cam.mixed?'多个机身':cSpec.shortName;
+      const lenTitle=len.mixed?'多个镜头':lSpec.shortName;
+      const flmTitle=flm.mixed?'多种胶片':fSpec.shortName;
       summary.innerHTML=
         '<button type="button" class="gearSumCard'+(tab==='camera'?' active':'')+'" data-tab="camera">'+
           camArt+
@@ -575,30 +613,34 @@ window.PhotoGear=(()=>{
         '<button type="button" class="gearSumCard'+(tab==='lens'?' active':'')+'" data-tab="lens">'+
           lenArt+
           '<span><small>镜头'+(len.overridden?' · 手动':'')+'</small><b>'+esc(lenTitle)+'</b></span>'+
+        '</button>'+
+        '<button type="button" class="gearSumCard'+(tab==='film'?' active':'')+'" data-tab="film">'+
+          flmArt+
+          '<span><small>胶片'+(flm.overridden?' · 手动':'')+'</small><b>'+esc(flmTitle)+'</b></span>'+
         '</button>';
     }
 
     function render(){
       const ts=targets(), n=ts.length;
-      titleText.textContent=n>1?'设备与镜头 · 已选 '+n+' 张':'设备与镜头';
+      titleText.textContent=n>1?'设备、镜头与胶片 · 已选 '+n+' 张':'设备、镜头与胶片';
       for(const btn of tabs.querySelectorAll('[data-tab]')){
         const on=btn.dataset.tab===tab;
         btn.setAttribute('aria-selected',String(on));
         btn.classList.toggle('active',on);
       }
       renderSummary(ts);
-      const isCam=tab==='camera';
-      search.placeholder=isCam?'筛选机身型号，或输入自定义机身后回车':'筛选镜头型号，或输入自定义镜头后回车';
+      const isCam=tab==='camera', isLens=tab==='lens', isFilm=tab==='film';
+      search.placeholder=isCam?'筛选机身型号，或输入自定义机身后回车':isLens?'筛选镜头型号，或输入自定义镜头后回车':'筛选胶片型号，或输入自定义胶片后回车';
 
       const fieldState=currentFieldState(ts,tab);
-      const anyOverridden=ts.some(p=>(isCam?p.cameraOverride:p.lensOverride)!=null);
+      const anyOverridden=ts.some(p=>(isCam?p.cameraOverride:isLens?p.lensOverride:p.filmOverride)!=null);
       restoreBtn.hidden=!anyOverridden;
-      restoreBtn.textContent=isCam?'恢复原始机身':'恢复原始镜头';
+      restoreBtn.textContent=isCam?'恢复原始机身':isLens?'恢复原始镜头':'恢复原始胶片';
       const {effectiveWrite}=updateSyncUi(ts);
 
       const q=normalizeInput(search.value).toLowerCase();
-      const libSummary=summarize(handlers.library(),null,null);
-      const libRaw=(isCam?libSummary.cameras:libSummary.lenses).filter(x=>!x.unknown);
+      const libSummary=summarize(handlers.library(),null,null,null);
+      const libRaw=(isCam?libSummary.cameras:isLens?libSummary.lenses:libSummary.films).filter(x=>!x.unknown);
       const libKeys=new Set(libRaw.map(x=>x.key));
 
       const matchQuery=(spec,kw='')=>{
@@ -608,15 +650,13 @@ window.PhotoGear=(()=>{
       };
 
       const libItems=libRaw.filter(spec=>matchQuery(spec));
-      const presets=(isCam?CAMERA_PRESETS:LENS_PRESETS).map(p=>{
-        const spec=isCam?cameraSpec(p.name):lensSpec(p.name);
-        return {...p,spec};
-      }).filter(p=>!libKeys.has(p.spec.key)&&matchQuery(p.spec,p.kw));
+      const specFor=v=>isCam?cameraSpec(v):isLens?lensSpec(v):filmSpec(v);
+      const artFor=s=>isCam?renderCameraSvg(s):isLens?renderLensSvg(s):renderFilmSvg(s);
 
       let html='';
       const renderRow=(spec,count,fixedLens)=>{
         const active=!fieldState.mixed&&fieldState.key===spec.key;
-        const art=isCam?renderCameraSvg(spec):renderLensSvg(spec);
+        const art=artFor(spec);
         const sub=fixedLens?spec.category+' · 配套 '+fixedLens:spec.category;
         return '<button type="button" class="gearChoice'+(active?' active':'')+'" role="option" data-value="'+esc(spec.fullName)+'"'+(fixedLens?' data-fixed-lens="'+esc(fixedLens)+'"':'')+' aria-selected="'+active+'" title="'+esc(spec.fullName)+'">'+
           '<span class="optArt">'+art+'</span>'+
@@ -629,18 +669,39 @@ window.PhotoGear=(()=>{
       if(libItems.length){
         html+='<div class="gearGroupTitle">图库已有</div>'+libItems.map(s=>renderRow(s,s.count)).join('');
       }
-      if(presets.length){
-        html+='<div class="gearGroupTitle">'+(isCam?'常用机身型号':'常用镜头型号')+'</div>'+
-          presets.map(p=>renderRow(p.spec,0,p.fixedLens)).join('');
+      let allPresetKeys=[];
+      if(isFilm){
+        const stocks=(window.PhotoFilm?.STOCKS||[]).filter(s=>s.format!=='darkroom');
+        const prefer120=ts.length>0&&ts.some(p=>window.PhotoFilm?.isMediumFormatCamera(p.info?.camera));
+        const s135=stocks.filter(s=>s.format==='135').map(s=>({name:s.name,kw:s.kw||'',spec:filmSpec(s.name)}));
+        const s120=stocks.filter(s=>s.format==='120').map(s=>({name:s.name,kw:s.kw||'',spec:filmSpec(s.name)}));
+        allPresetKeys=[...s135,...s120].map(p=>p.spec.key);
+        const groups=prefer120
+          ?[['常用 120 中画幅胶片',s120],['常用 135 胶片',s135]]
+          :[['常用 135 胶片',s135],['常用 120 中画幅胶片',s120]];
+        for(const [label,arr] of groups){
+          const filtered=arr.filter(p=>!libKeys.has(p.spec.key)&&matchQuery(p.spec,p.kw));
+          if(filtered.length){
+            html+='<div class="gearGroupTitle">'+label+'</div>'+filtered.map(p=>renderRow(p.spec,0)).join('');
+          }
+        }
+      }else{
+        const presets=(isCam?CAMERA_PRESETS:LENS_PRESETS).map(p=>({...p,spec:specFor(p.name)}))
+          .filter(p=>!libKeys.has(p.spec.key)&&matchQuery(p.spec,p.kw));
+        allPresetKeys=presets.map(p=>p.spec.key);
+        if(presets.length){
+          html+='<div class="gearGroupTitle">'+(isCam?'常用机身型号':'常用镜头型号')+'</div>'+
+            presets.map(p=>renderRow(p.spec,0,p.fixedLens)).join('');
+        }
       }
       // If the user typed something not matching an exact known name, offer direct custom apply
       const typed=normalizeInput(search.value);
       if(typed){
         const typedKey=isCam?typed.toUpperCase():typed.toUpperCase().replace(/\s+/g,' ');
-        const exists=libRaw.some(x=>x.key===typedKey)||presets.some(p=>p.spec.key===typedKey);
+        const exists=libRaw.some(x=>x.key===typedKey)||allPresetKeys.includes(typedKey);
         if(!exists){
-          const spec=isCam?cameraSpec(typed):lensSpec(typed);
-          const art=isCam?renderCameraSvg(spec):renderLensSvg(spec);
+          const spec=specFor(typed);
+          const art=artFor(spec);
           html+='<div class="gearGroupTitle">自定义输入</div>'+
             '<button type="button" class="gearChoice" role="option" data-value="'+esc(typed)+'" aria-selected="false">'+
               '<span class="optArt">'+art+'</span>'+
@@ -650,12 +711,12 @@ window.PhotoGear=(()=>{
       }
       if(!q){
         const noneActive=!fieldState.mixed&&fieldState.key===NONE;
-        const noneSpec=isCam?cameraSpec(''):lensSpec('');
-        const noneArt=isCam?renderCameraSvg(noneSpec):renderLensSvg(noneSpec);
+        const noneSpec=specFor('');
+        const noneArt=artFor(noneSpec);
         html+='<div class="gearGroupTitle">其他</div>'+
           '<button type="button" class="gearChoice'+(noneActive?' active':'')+'" role="option" data-value="" aria-selected="'+noneActive+'">'+
             '<span class="optArt">'+noneArt+'</span>'+
-            '<span class="optMeta"><b>'+(isCam?'设为未记录设备':'设为未记录镜头')+'</b><small>'+(effectiveWrite?'清空当前显示，并同步清空文件元数据':'清空当前显示，保留原图 EXIF')+'</small></span>'+
+            '<span class="optMeta"><b>'+(isCam?'设为未记录设备':isLens?'设为未记录镜头':'设为未记录胶片')+'</b><small>'+(effectiveWrite?'清空当前显示，并同步清空文件元数据':'清空当前显示，保留原图元数据')+'</small></span>'+
             (noneActive?checkIco:'')+
           '</button>';
       }
@@ -665,10 +726,11 @@ window.PhotoGear=(()=>{
     function applyChoice(value,fixedLens,allowWrite=true){
       const ts=targets();
       if(!ts.length)return;
-      const isCam=tab==='camera';
+      const isCam=tab==='camera', isLens=tab==='lens';
+      const fieldName=isCam?'机身':isLens?'镜头':'胶片';
       const cleaned=value===null?null:normalizeInput(value);
       if(cleaned!==null&&cleaned.length>MAX_LENGTH){
-        setError((isCam?'机身':'镜头')+'名称不能超过 '+MAX_LENGTH+' 个字',true);
+        setError(fieldName+'名称不能超过 '+MAX_LENGTH+' 个字',true);
         return;
       }
       const autoPairLens=!!(isCam&&fixedLens&&cleaned&&ts.every(p=>!clean(p.info?.lens)));
@@ -677,25 +739,27 @@ window.PhotoGear=(()=>{
         if(isCam){
           entry.camera=cleaned;
           if(autoPairLens)entry.lens=fixedLens;
-        }else{
+        }else if(isLens){
           entry.lens=cleaned;
+        }else{
+          entry.film=cleaned;
         }
         return entry;
       });
       let text;
       if(cleaned===null){
         text=ts.length>1
-          ?'已恢复 '+ts.length+' 张照片的原始'+(isCam?'机身':'镜头')+'信息'
-          :'已恢复原始'+(isCam?'机身':'镜头')+'信息';
+          ?'已恢复 '+ts.length+' 张照片的原始'+fieldName+'信息'
+          :'已恢复原始'+fieldName+'信息';
       }else if(cleaned===''){
         text=ts.length>1
-          ?'已清空 '+ts.length+' 张照片的'+(isCam?'机身':'镜头')+'信息'
-          :'已清空'+(isCam?'机身':'镜头')+'信息';
+          ?'已清空 '+ts.length+' 张照片的'+fieldName+'信息'
+          :'已清空'+fieldName+'信息';
       }else{
-        const label=isCam?cameraSpec(cleaned).shortName:lensSpec(cleaned).shortName;
+        const label=isCam?cameraSpec(cleaned).shortName:isLens?lensSpec(cleaned).shortName:filmSpec(cleaned).shortName;
         text=autoPairLens
           ?(ts.length>1?'已为 '+ts.length+' 张照片设为 '+label+' + '+fixedLens:'已设为 '+label+' + '+fixedLens)
-          :(ts.length>1?'已为 '+ts.length+' 张照片设置'+(isCam?'机身':'镜头')+'「'+label+'」':'已设置'+(isCam?'机身':'镜头')+'「'+label+'」');
+          :(ts.length>1?'已为 '+ts.length+' 张照片设置'+fieldName+'「'+label+'」':'已设置'+fieldName+'「'+label+'」');
       }
       setError('');
       const allReadOnly=ts.every(p=>p.mediaOnly);
@@ -709,7 +773,7 @@ window.PhotoGear=(()=>{
     }
 
     function switchTab(next){
-      if(next!=='camera'&&next!=='lens')return;
+      if(next!=='camera'&&next!=='lens'&&next!=='film')return;
       tab=next;
       search.value='';
       setError('');
@@ -764,7 +828,7 @@ window.PhotoGear=(()=>{
 
     function open(nextIds,initialTab='camera'){
       ids=Array.from(nextIds||[]);
-      tab=initialTab==='lens'?'lens':'camera';
+      tab=(initialTab==='lens'||initialTab==='film')?initialTab:'camera';
       syncFile=readSyncPref();
       search.value='';setError('');
       render();
@@ -798,8 +862,8 @@ window.PhotoGear=(()=>{
   }
 
   return {
-    NONE,MAX_LENGTH,clean,normalizeInput,cameraKey,lensKey,cameraSpec,lensSpec,
+    NONE,MAX_LENGTH,clean,normalizeInput,cameraKey,lensKey,filmKey,cameraSpec,lensSpec,filmSpec,
     CAMERA_PRESETS,LENS_PRESETS,
-    renderCameraSvg,renderLensSvg,formatQty,summarize,mountBar,mountEditDialog,esc
+    renderCameraSvg,renderLensSvg,renderFilmSvg,formatQty,summarize,mountBar,mountEditDialog,esc
   };
 })();

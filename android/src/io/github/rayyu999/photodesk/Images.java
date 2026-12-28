@@ -160,6 +160,7 @@ final class Images {
         String camera = clean(exif.camera);
         if (camera == null) camera = clean(headerCamera);
         String lens = clean(exif.lens);
+        String film = clean(exif.film);
         boolean fromExif = exif.taken != null;
         String date = formatDate(fromExif ? exif.taken : new Date(modifiedMs));
 
@@ -172,6 +173,7 @@ final class Images {
         json.put("fromExif", fromExif);
         json.put("camera", camera == null ? JSONObject.NULL : camera);
         json.put("lens", lens == null ? JSONObject.NULL : lens);
+        json.put("film", film == null ? JSONObject.NULL : film);
         json.put("location", exif.location == null ? JSONObject.NULL : exif.location);
         json.put("metaVersion", META_VERSION);
         return json;
@@ -209,6 +211,11 @@ final class Images {
 
     static void export(ImageSource src, String name, JSONObject options,
                        OutputStream out, JSONObject meta) throws Exception {
+        export(src, name, options, out, meta, 0);
+    }
+
+    static void export(ImageSource src, String name, JSONObject options,
+                       OutputStream out, JSONObject meta, int frameIndex) throws Exception {
         if (out == null) throw new IllegalArgumentException("缺少导出位置");
         if (options == null) options = new JSONObject();
 
@@ -220,6 +227,14 @@ final class Images {
         String background = optionText(options, "background", "white");
         String borderAt = optionText(options, "borderAt", "photo");
         String format = optionText(options, "format", "jpg");
+        String frameMode = optionText(options, "frameMode", "classic");
+        boolean isFilm = "film".equals(frameMode);
+        String filmStock = optionText(options, "filmStock", "auto");
+        String filmFallback = optionText(options, "filmFallback", FilmCatalog.DEFAULT_FALLBACK_ID);
+        String filmMount = optionText(options, "filmMount", "mounted");
+        String filmNumbers = optionText(options, "filmNumbers", "auto");
+        int filmStart = options.optInt("filmStart", 14);
+        boolean filmNotch = options.optBoolean("filmNotch", false);
 
         boolean light = "white".equals(background);
         if (!(original || size == 1080 || size == 2048 || size == 4096) ||
@@ -227,58 +242,90 @@ final class Images {
                 margin < 0 || margin > 25 || border < 0 || border > 80 ||
                 !(light || "black".equals(background)) ||
                 !("photo".equals(borderAt) || "canvas".equals(borderAt)) ||
-                !("jpg".equals(format) || "png".equals(format)))
+                !("jpg".equals(format) || "png".equals(format)) ||
+                !("classic".equals(frameMode) || isFilm) ||
+                !("mounted".equals(filmMount) || "raw".equals(filmMount)) ||
+                !("auto".equals(filmNumbers) || "hide".equals(filmNumbers)) ||
+                filmStart < 0 || filmStart > 99)
             throw new IllegalArgumentException("无效的相框设置，请重新选择");
+        if (isFilm && ((!"auto".equals(filmStock) && FilmCatalog.findById(filmStock) == null) ||
+                FilmCatalog.findById(filmFallback) == null))
+            throw new IllegalArgumentException("无效的胶片边框型号，请重新选择");
 
         // design/frames.js hides the stroke on a black canvas and sends 0.
-        if (!light) border = 0;
-        Bitmap photo;
-        int orientation = 1;
-        if (original) {
-            // MediaStore may omit orientation or report the sensor dimensions
-            // instead of the RAF preview. Use the selected file itself.
-            byte[] jpeg = "raf".equals(extension(name)) ? rafJpeg(src) : null;
-            BitmapFactory.Options bounds = jpeg == null ? boundsOfStream(src) : boundsOfBytes(jpeg);
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
-                throw new IOException("无法读取原图尺寸，请选择固定尺寸");
-            size = originalSize(Math.max(bounds.outWidth, bounds.outHeight), margin, border);
-            orientation = (jpeg == null ? exifOfStream(src) : exifOfBytes(jpeg)).orientation;
-            photo = originalBitmap(src, jpeg, bounds);
-        } else {
-            int gap = (size * margin + 50) / 100;
-            photo = decode(src, name, size - 2 * (gap + border), true);
-        }
+        if (!light || isFilm) border = 0;
+        Bitmap photo = null;
         Bitmap frame = null;
         try {
-            int width = orientation >= 5 ? photo.getHeight() : photo.getWidth();
-            int height = orientation >= 5 ? photo.getWidth() : photo.getHeight();
-            int x = (size - width) / 2;
-            int y = (size - height) / 2;
-
-            frame = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-            Canvas canvas = new Canvas(frame);
-            canvas.drawColor(light ? Color.WHITE : Color.BLACK);
-            if (border > 0 && light) {
-                Paint ink = new Paint();
-                ink.setColor(Color.BLACK);
-                if ("canvas".equals(borderAt)) {
-                    canvas.drawRect(0, 0, size, size, ink);
-                    ink.setColor(Color.WHITE);
-                    canvas.drawRect(border, border, size - border, size - border, ink);
+            if (isFilm) {
+                byte[] rafBytes = "raf".equals(extension(name)) ? rafJpeg(src) : null;
+                BitmapFactory.Options bounds = rafBytes == null ? boundsOfStream(src) : boundsOfBytes(rafBytes);
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
+                    throw new IOException("无法读取原图尺寸，请选择固定尺寸");
+                int rawOrient = normalizeOrientation((rafBytes == null ? exifOfStream(src) : exifOfBytes(rafBytes)).orientation);
+                int srcW = rawOrient >= 5 ? bounds.outHeight : bounds.outWidth;
+                int srcH = rawOrient >= 5 ? bounds.outWidth : bounds.outHeight;
+                String recFilm = meta != null && !meta.isNull("film") ? meta.optString("film", null) : null;
+                String recCam = meta != null && !meta.isNull("camera") ? meta.optString("camera", null) : null;
+                FilmCatalog.Stock stock = FilmCatalog.resolveStock(recFilm, recCam, srcW, srcH, filmStock, filmFallback);
+                FilmCatalog.Layout layout = FilmCatalog.measureCanvas(srcW, srcH, stock, size, margin, filmMount);
+                if (layout == null || !layout.valid)
+                    throw new IOException("原图画布过大，请减小边距或选择固定尺寸");
+                int decodeOrient;
+                if (original) {
+                    photo = originalBitmap(src, rafBytes, bounds);
+                    decodeOrient = rawOrient;
                 } else {
-                    canvas.drawRect(x - border, y - border, x + width + border,
-                            y + height + border, ink);
-                    ink.setColor(Color.WHITE);
-                    canvas.drawRect(x, y, x + width, y + height, ink);
+                    int targetEdge = Math.min(Math.max(srcW, srcH), Math.max(layout.photoW, layout.photoH));
+                    photo = decode(src, name, targetEdge, false);
+                    decodeOrient = 1;
                 }
+                frame = FilmBorder.compose(photo, decodeOrient, layout, stock, background, filmMount,
+                        !"hide".equals(filmNumbers), filmNotch, filmStart + frameIndex);
+                photo.recycle();
+                photo = null;
+            } else {
+                int orientation = 1;
+                if (original) {
+                    byte[] jpeg = "raf".equals(extension(name)) ? rafJpeg(src) : null;
+                    BitmapFactory.Options bounds = jpeg == null ? boundsOfStream(src) : boundsOfBytes(jpeg);
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
+                        throw new IOException("无法读取原图尺寸，请选择固定尺寸");
+                    size = originalSize(Math.max(bounds.outWidth, bounds.outHeight), margin, border);
+                    orientation = (jpeg == null ? exifOfStream(src) : exifOfBytes(jpeg)).orientation;
+                    photo = originalBitmap(src, jpeg, bounds);
+                } else {
+                    int gap = (size * margin + 50) / 100;
+                    photo = decode(src, name, size - 2 * (gap + border), true);
+                }
+                int width = orientation >= 5 ? photo.getHeight() : photo.getWidth();
+                int height = orientation >= 5 ? photo.getWidth() : photo.getHeight();
+                int x = (size - width) / 2;
+                int y = (size - height) / 2;
+
+                frame = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(frame);
+                canvas.drawColor(light ? Color.WHITE : Color.BLACK);
+                if (border > 0 && light) {
+                    Paint ink = new Paint();
+                    ink.setColor(Color.BLACK);
+                    if ("canvas".equals(borderAt)) {
+                        canvas.drawRect(0, 0, size, size, ink);
+                        ink.setColor(Color.WHITE);
+                        canvas.drawRect(border, border, size - border, size - border, ink);
+                    } else {
+                        canvas.drawRect(x - border, y - border, x + width + border,
+                                y + height + border, ink);
+                        ink.setColor(Color.WHITE);
+                        canvas.drawRect(x, y, x + width, y + height, ink);
+                    }
+                }
+                Matrix placement = orientationMatrix(orientation, photo.getWidth(), photo.getHeight());
+                placement.postTranslate(x, y);
+                canvas.drawBitmap(photo, placement, null);
+                photo.recycle();
+                photo = null;
             }
-            // Apply EXIF directly on the output canvas without allocating a
-            // second full-size photo or resampling a 1:1 pixel grid.
-            Matrix placement = orientationMatrix(orientation, photo.getWidth(), photo.getHeight());
-            placement.postTranslate(x, y);
-            canvas.drawBitmap(photo, placement, null);
-            photo.recycle();
-            photo = null;
 
             Bitmap.CompressFormat codec = "png".equals(format)
                     ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG;
@@ -288,12 +335,13 @@ final class Images {
                 if (!frame.compress(codec, quality, mem)) throw new IOException("无法编码相框图片");
                 String cam = meta.isNull("camera") ? null : meta.optString("camera", null);
                 String lens = meta.isNull("lens") ? null : meta.optString("lens", null);
+                String film = meta.isNull("film") ? null : meta.optString("film", null);
                 String date = meta.isNull("date") ? null : meta.optString("date", null);
                 boolean fromExif = meta.optBoolean("fromExif", false);
                 JSONObject loc = meta.optJSONObject("location");
                 Double lat = loc != null && loc.has("lat") ? loc.optDouble("lat") : null;
                 Double lon = loc != null && loc.has("lon") ? loc.optDouble("lon") : null;
-                byte[] bytes = PhotoMetadata.injectFrameExif(mem.toByteArray(), cam, lens, date, fromExif, lat, lon);
+                byte[] bytes = PhotoMetadata.injectFrameExif(mem.toByteArray(), cam, lens, film, date, fromExif, lat, lon);
                 out.write(bytes);
                 out.flush();
             } else {
@@ -413,7 +461,7 @@ final class Images {
     // Maps the stored pixel grid onto the upright image. Values are the three
     // rows of an android.graphics.Matrix, matching the WIC transforms used by
     // app/Photos.cs. Orientation 5..8 swap the output dimensions.
-    private static Matrix orientationMatrix(int orientation, int width, int height) {
+    static Matrix orientationMatrix(int orientation, int width, int height) {
         Matrix matrix = new Matrix();
         switch (orientation) {
             case 2: // mirror horizontally
@@ -522,6 +570,7 @@ final class Images {
         Date taken;
         String camera;
         String lens;
+        String film;
         JSONObject location;
         int pixelWidth;
         int pixelHeight;
@@ -576,7 +625,7 @@ final class Images {
             // the normal URI for camera/lens metadata.
             try (InputStream in = src.open()) { exif = readExifWithLens(in); }
         }
-        return Library.json("camera",exif.camera,"lens",exif.lens,"location",exif.location,"metaVersion",META_VERSION);
+        return Library.json("camera",exif.camera,"lens",exif.lens,"film",exif.film,"location",exif.location,"metaVersion",META_VERSION);
     }
 
     // android.media.ExifInterface does not expose LensMake/LensModel, so read
@@ -681,8 +730,9 @@ final class Images {
         try (InputStream full = new SequenceInputStream(new ByteArrayInputStream(prefix, 0, size), raw)) {
             exif = readExif(full);
         }
-        if (exif.lens == null)
-            exif.lens = lensFromExif(size == prefix.length ? prefix : Arrays.copyOf(prefix, size));
+        byte[] head = size == prefix.length ? prefix : Arrays.copyOf(prefix, size);
+        if (exif.lens == null) exif.lens = lensFromExif(head);
+        exif.film = PhotoMetadata.readJpegXmpFilm(head);
         return exif;
     }
 
@@ -701,6 +751,7 @@ final class Images {
     private static Exif exifOfBytes(byte[] data) {
         Exif exif = readExif(new ByteArrayInputStream(data));
         if (exif.lens == null) exif.lens = lensFromExif(data);
+        exif.film = PhotoMetadata.readJpegXmpFilm(data);
         return exif;
     }
 

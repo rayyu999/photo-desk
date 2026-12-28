@@ -117,6 +117,7 @@ final class SystemAlbum {
     private static void mergeMetadata(JSONObject info, JSONObject entry) throws Exception {
         info.put("camera", entry.opt("camera"));
         info.put("lens", entry.opt("lens"));
+        info.put("film", entry.opt("film"));
         info.put("location", entry.opt("location"));
         info.put("metaVersion", entry.optInt("metaVersion"));
     }
@@ -169,7 +170,8 @@ final class SystemAlbum {
                 && row.optString("version").equals(changed.optString("version"))
                 && tagsOf(row).toString().equals(tags.toString())
                 && Objects.equals(gearOverrideOf(row, "cameraOverride"), gearOverrideOf(changed, "cameraOverride"))
-                && Objects.equals(gearOverrideOf(row, "lensOverride"), gearOverrideOf(changed, "lensOverride"))) return;
+                && Objects.equals(gearOverrideOf(row, "lensOverride"), gearOverrideOf(changed, "lensOverride"))
+                && Objects.equals(gearOverrideOf(row, "filmOverride"), gearOverrideOf(changed, "filmOverride"))) return;
         try {
             JSONObject updated = copy(row).put("stars",changed.optInt("stars")).put("version",changed.getString("version")).put("tags",tags);
             copyGearOverrides(changed, updated);

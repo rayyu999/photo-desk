@@ -6,10 +6,43 @@ function setupFrames({library,source,send,getCurrent}) {
   const page=$('framePage'), picker=$('framePicker'), status=$('frameStatus');
   if(window.photoDeskMac&&$('frameFiles'))$('frameFiles').title='单独选择文件，不加入图库 · ⌘ + I';
   const canvas=$('frameCanvas'), ctx=canvas.getContext('2d');
-  const defaults={size:2048,margin:6,border:0,background:'white',borderAt:'photo',format:'jpg'};
-  const groups={frameSize:'size',frameBackground:'background',frameBorderAt:'borderAt',frameFormat:'format'};
+  const paperBox=document.querySelector('.framePaper');
+  const filmStockSel=$('frameFilmStock'), filmFallbackSel=$('frameFilmFallback');
+  const filmStartInput=$('frameFilmStart'), filmNotchInput=$('frameFilmNotch');
+  const defaults={
+    frameMode:'classic',filmStock:'auto',filmFallback:'kodak-portra-400',
+    filmMount:'mounted',filmNumbers:'auto',filmStart:14,filmNotch:false,
+    size:2048,margin:6,border:0,background:'white',borderAt:'photo',format:'jpg'
+  };
+  const groups={
+    frameMode:'frameMode',frameFilmMount:'filmMount',frameFilmNumbers:'filmNumbers',
+    frameSize:'size',frameBackground:'background',frameBorderAt:'borderAt',frameFormat:'format'
+  };
   const sliders={frameMargin:'margin',frameBorder:'border'};
   const settingsKey='photoDesk.frames.v1';
+
+  function populateFilmSelects(){
+    const stocks=window.PhotoFilm?.STOCKS||[];
+    const groupHtml=()=>{
+      const sections=[
+        ['135 / 35mm 胶片',stocks.filter(s=>s.format==='135')],
+        ['120 中画幅胶片',stocks.filter(s=>s.format==='120')],
+        ['暗房片门',stocks.filter(s=>s.format==='darkroom')]
+      ];
+      return sections.map(([label,arr])=>arr.length?
+        '<optgroup label="'+label+'">'+arr.map(s=>'<option value="'+s.id+'">'+s.name+'</option>').join('')+'</optgroup>':''
+      ).join('');
+    };
+    const opts=groupHtml();
+    if(filmStockSel)filmStockSel.innerHTML='<option value="auto">自动匹配照片胶片</option>'+opts;
+    if(filmFallbackSel)filmFallbackSel.innerHTML=opts;
+  }
+  populateFilmSelects();
+
+  function validStockId(id,allowAuto){
+    if(allowAuto&&id==='auto')return true;
+    return !!(window.PhotoFilm?.STOCKS||[]).some(s=>s.id===id);
+  }
 
   function readSettings(){
     const result={...defaults};
@@ -19,7 +52,7 @@ function setupFrames({library,source,send,getCurrent}) {
       if(!saved)return result;
       for(const [id,field] of Object.entries(groups)){
         const value=saved[field];
-        if(typeof value===typeof defaults[field]&&
+        if(typeof value===typeof defaults[field]&&$(id)&&
            Array.from($(id).children).some(b=>b.dataset.value===String(value)))result[field]=value;
       }
       for(const [id,field] of Object.entries(sliders)){
@@ -29,6 +62,10 @@ function setupFrames({library,source,send,getCurrent}) {
       for(const field of ['quality','originalQuality']){
         if(Number.isInteger(saved[field])&&saved[field]>=60&&saved[field]<=100)result[field]=saved[field];
       }
+      if(typeof saved.filmStock==='string'&&validStockId(saved.filmStock,true))result.filmStock=saved.filmStock;
+      if(typeof saved.filmFallback==='string'&&validStockId(saved.filmFallback,false))result.filmFallback=saved.filmFallback;
+      if(Number.isInteger(saved.filmStart)&&saved.filmStart>=0&&saved.filmStart<=99)result.filmStart=saved.filmStart;
+      if(typeof saved.filmNotch==='boolean')result.filmNotch=saved.filmNotch;
     }catch{ /* Missing storage or malformed data leaves the defaults usable. */ }
     return result;
   }
@@ -37,9 +74,23 @@ function setupFrames({library,source,send,getCurrent}) {
   const pathKey=p=>p.path.toUpperCase();
   const qualityField=()=>settings.size===0?'originalQuality':'quality';
   const quality=()=>settings[qualityField()]??(settings.size===0?100:95);
-  function options(){
-    const {size,margin,border,background,borderAt,format}=settings;
-    const result={size,margin,border:background==='black'?0:border,background,borderAt,format};
+  function options(startOverride){
+    const {frameMode,filmStock,filmFallback,filmMount,filmNumbers,filmStart,filmNotch,size,margin,border,background,borderAt,format}=settings;
+    const isFilm=frameMode==='film';
+    const result={
+      frameMode,size,
+      margin:isFilm&&filmMount==='raw'?0:margin,
+      border:isFilm||background==='black'?0:border,
+      background,borderAt,format
+    };
+    if(isFilm){
+      result.filmStock=filmStock;
+      result.filmFallback=filmFallback;
+      result.filmMount=filmMount;
+      result.filmNumbers=filmNumbers;
+      result.filmStart=startOverride!=null?startOverride:filmStart;
+      result.filmNotch=!!filmNotch;
+    }
     if(format==='jpg')result.quality=quality();
     return result;
   }
@@ -66,8 +117,24 @@ function setupFrames({library,source,send,getCurrent}) {
   };
 
   const importTitle=$('import').title;
+  function syncQueueMetadata(){
+    if(!queue.length)return;
+    const byId=new Map(library().map(p=>[p.id,p]));
+    let changed=false;
+    for(let i=0;i<queue.length;i++){
+      const fresh=byId.get(queue[i].id);
+      if(fresh&&fresh.info){
+        queue[i]={...queue[i],info:fresh.info};
+        changed=true;
+      }
+    }
+    if(changed&&current()){
+      photoInfo=current().info;
+    }
+  }
   function enter(){
     if($('modal').open)return;
+    syncQueueMetadata();
     $('layout').classList.remove('open');
     $('layout').classList.add('framing');
     $('import').title='导入目录到图库';
@@ -76,6 +143,7 @@ function setupFrames({library,source,send,getCurrent}) {
     $('galleryPage').hidden=true;
     page.hidden=false;
     $('frameLibrary').focus({preventScroll:true});
+    controls();
     if(current()&&!preview)load();
   }
   function leave(){
@@ -119,13 +187,82 @@ function setupFrames({library,source,send,getCurrent}) {
   // The queue carries one mode, not the previewed photo's output dimensions.
   // In original mode solve gap = margin% * (long edge + 2 * (border + gap)).
   function draw(){
-    const {margin,border,background,borderAt}=options();
+    const opts=options();
+    const {frameMode,margin,border,background,borderAt}=opts;
+    const isFilm=frameMode==='film'&&!!window.PhotoFilm;
     const photo=current(),original=settings.size===0;
-    const width=photoInfo?.width||preview?.naturalWidth;
-    const height=photoInfo?.height||preview?.naturalHeight;
+    const width=photoInfo?.width||preview?.naturalWidth||0;
+    const height=photoInfo?.height||preview?.naturalHeight||0;
     const longest=Math.max(width,height)||0;
     // Only the offline demo uses full-size images as its preview source.
     const dimensionsKnown=longest>0&&(!send||!!photoInfo);
+
+    if(isFilm){
+      const mounted=opts.filmMount!=='raw';
+      const photoForMatch=photo?{...photo,info:{...(photo.info||{}),...(photoInfo||{}),width:width||photoInfo?.width,height:height||photoInfo?.height}}:null;
+      const {stock,matched}=PhotoFilm.resolveBorderStock(photoForMatch,settings.filmStock,settings.filmFallback);
+      if($('frameFilmFormat'))$('frameFilmFormat').textContent=stock.kind;
+      const matchHint=$('frameFilmMatchHint');
+      if(matchHint){
+        if(!photo){
+          matchHint.classList.remove('matched');
+          matchHint.textContent=settings.filmStock==='auto'?'添加照片后自动匹配其记录的胶片型号':'已选样式：'+stock.name;
+        }else if(settings.filmStock==='auto'){
+          matchHint.classList.toggle('matched',matched);
+          matchHint.textContent=matched
+            ?'已自动匹配：'+photoForMatch.info.film+(stock.custom?'（自定义边码）':'')
+            :'当前照片未记录胶片，使用默认：'+stock.name;
+        }else{
+          matchHint.classList.remove('matched');
+          matchHint.textContent='全部照片统一使用：'+stock.name;
+        }
+      }
+      if($('frameFilmNotchWrap'))$('frameFilmNotchWrap').hidden=stock.format!=='120';
+      if($('frameFilmStartWrap')){
+        const hasNum=settings.filmNumbers!=='hide'&&stock.format!=='darkroom'&&!(stock.format==='120'&&!stock.showNum120);
+        $('frameFilmStartWrap').hidden=!hasNum;
+      }
+      if($('frameSizeLabel'))$('frameSizeLabel').textContent=mounted?'画布尺寸':'长边尺寸';
+
+      const layout=longest?PhotoFilm.measureFilmCanvas(width,height,stock,opts):null;
+      const known=!!layout&&(!original||dimensionsKnown);
+      if(paperBox){
+        paperBox.style.setProperty('--paper-ar',layout&&!mounted?String(layout.outW/layout.outH):'1');
+        paperBox.classList.toggle('filmRaw',!!layout&&!mounted);
+      }
+      $('frameDimensions').textContent=known?layout.outW+' × '+layout.outH+' px':(mounted&&!original?settings.size+' × '+settings.size+' px':'随照片调整');
+      $('frameMarginText').textContent=margin+'%'+(known&&mounted?' · '+layout.gap+' px':'');
+      const pixels=$('framePhotoPixels');
+      pixels.hidden=!dimensionsKnown||!layout;
+      if(dimensionsKnown&&layout){
+        const label=raw(photo)&&photoInfo?.preview?'RAW 内嵌预览':'照片';
+        const pLong=Math.max(layout.photoW,layout.photoH);
+        pixels.textContent=label+' '+layout.photoW+' × '+layout.photoH+' px · '+(pLong===longest?'原尺寸':pLong<longest?'已缩小':'已放大');
+      }
+      const hint=$('frameSizeHint');
+      hint.hidden=!original&&(!layout||layout.valid);
+      if(layout&&!layout.valid){
+        hint.textContent='画布过大，导出时将跳过此张。请减小边距或选择固定尺寸。';
+      }else if(original){
+        hint.textContent=queue.length>1?'逐张保留原尺寸，画布大小随照片变化。':'保留照片像素，自动扩展胶片边框。';
+      }
+      if(!layout||!preview?.complete||!preview.naturalWidth)return;
+      const maxPaper=1440;
+      const scale=Math.min(1,maxPaper/Math.max(layout.outW,layout.outH));
+      const cw=Math.max(1,Math.round(layout.outW*scale));
+      const ch=Math.max(1,Math.round(layout.outH*scale));
+      if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch}
+      ctx.setTransform(cw/layout.outW,0,0,ch/layout.outH,0,0);
+      ctx.clearRect(0,0,layout.outW,layout.outH);
+      PhotoFilm.drawFilmCanvas(ctx,preview,width,height,stock,opts,settings.filmStart+index);
+      return;
+    }
+
+    if(paperBox){
+      paperBox.style.setProperty('--paper-ar','1');
+      paperBox.classList.remove('filmRaw');
+    }
+    if($('frameSizeLabel'))$('frameSizeLabel').textContent='画布尺寸';
     const framed=longest+2*border;
     const gap=original?Math.round(framed*margin/(100-2*margin)):Math.round(settings.size*margin/100);
     const size=original?framed+2*gap:settings.size;
@@ -147,7 +284,7 @@ function setupFrames({library,source,send,getCurrent}) {
       queue.length>1?'逐张保留原尺寸，画布大小随照片变化。':'保留照片像素，自动扩展画布。';
     if(!longest||!preview?.complete||!preview.naturalWidth)return;
     const paper=Math.min(1440,size);
-    if(canvas.width!==paper)canvas.width=canvas.height=paper;
+    if(canvas.width!==paper||canvas.height!==paper)canvas.width=canvas.height=paper;
     ctx.setTransform(paper/size,0,0,paper/size,0,0);
     ctx.fillStyle=background;ctx.fillRect(0,0,size,size);
     const x=Math.floor((size-w)/2),y=Math.floor((size-h)/2);
@@ -164,19 +301,29 @@ function setupFrames({library,source,send,getCurrent}) {
   }
   function controls(){
     for(const [id,field] of Object.entries(groups)){
-      for(const button of $(id).children)pressed(button,String(settings[field])===button.dataset.value);
+      const el=$(id);
+      if(!el)continue;
+      for(const button of el.children)pressed(button,String(settings[field])===button.dataset.value);
     }
     for(const [id,field] of Object.entries(sliders)){
       $(id).value=settings[field];
       $(id).style.setProperty('--fill',settings[field]/$(id).max*100+'%');
     }
+    const isFilm=settings.frameMode==='film';
+    if($('frameFilmControls'))$('frameFilmControls').hidden=!isFilm;
+    if($('frameFilmFallbackWrap'))$('frameFilmFallbackWrap').hidden=!isFilm||settings.filmStock!=='auto';
+    if($('frameMatControls'))$('frameMatControls').hidden=isFilm&&settings.filmMount==='raw';
+    if(filmStockSel)filmStockSel.value=settings.filmStock;
+    if(filmFallbackSel)filmFallbackSel.value=settings.filmFallback;
+    if(filmStartInput)filmStartInput.value=settings.filmStart;
+    if(filmNotchInput)filmNotchInput.checked=!!settings.filmNotch;
     $('frameJpeg').hidden=settings.format!=='jpg';
     $('framePng').hidden=settings.format!=='png';
     $('frameQuality').value=quality();
     $('frameQuality').style.setProperty('--fill',(quality()-60)/40*100+'%');
     $('frameQualityText').textContent=quality();
     $('frameBorderText').textContent=settings.border?settings.border+' px':'无';
-    $('frameStroke').hidden=settings.background==='black';
+    $('frameStroke').hidden=isFilm||settings.background==='black';
     $('frameBorderAt').hidden=!settings.border;
     draw();
   }
@@ -191,7 +338,7 @@ function setupFrames({library,source,send,getCurrent}) {
     }catch{ /* Keep the session usable if storage is disabled or full. */ }
   }
   for(const [id,field] of Object.entries(groups)){
-    $(id).onclick=e=>{
+    if($(id))$(id).onclick=e=>{
       const value=e.target.closest('button')?.dataset.value;
       if(value)changeSettings({[field]:field==='size'?Number(value):value});
     };
@@ -199,6 +346,13 @@ function setupFrames({library,source,send,getCurrent}) {
   for(const [id,field] of Object.entries(sliders)){
     $(id).oninput=e=>changeSettings({[field]:+e.target.value});
   }
+  if(filmStockSel)filmStockSel.onchange=e=>changeSettings({filmStock:e.target.value});
+  if(filmFallbackSel)filmFallbackSel.onchange=e=>changeSettings({filmFallback:e.target.value});
+  if(filmStartInput)filmStartInput.oninput=e=>{
+    const v=Math.max(0,Math.min(99,Math.floor(Number(e.target.value)||0)));
+    changeSettings({filmStart:v});
+  };
+  if(filmNotchInput)filmNotchInput.onchange=e=>changeSettings({filmNotch:!!e.target.checked});
   $('frameQuality').oninput=e=>changeSettings({[qualityField()]:+e.target.value});
   $('frameReset').onclick=()=>changeSettings();
 
@@ -399,7 +553,8 @@ function setupFrames({library,source,send,getCurrent}) {
     status.showModal();
     retryItems=items?Array.from(items):null;
     if(items){
-      send(action,{items:items.map(p=>({id:p.id,version:p.version})),options:options(),chooseFolder:once||!!extra.chooseFolder});
+      const startOverride=extra.startOffset!=null?settings.filmStart+extra.startOffset:undefined;
+      send(action,{items:items.map(p=>({id:p.id,version:p.version})),options:options(startOverride),chooseFolder:once||!!extra.chooseFolder});
       once=false;showFolder();
     }else send(action,extra);
   }
@@ -434,7 +589,7 @@ function setupFrames({library,source,send,getCurrent}) {
   };
   if(send){
     $('frameFiles').onclick=()=>start('pickFrames');
-    $('frameOne').onclick=()=>start('exportFrames',[current()]);
+    $('frameOne').onclick=()=>start('exportFrames',[current()],{startOffset:index});
     $('frameExport').onclick=()=>start('exportFrames',queue);
     chrome.webview.addEventListener('message',({data:{type,data}})=>{
       if(type==='frameInfo'){

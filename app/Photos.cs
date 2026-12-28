@@ -45,7 +45,7 @@ internal record GeoPoint(double Lat, double Lon)
 }
 internal record Details(int Width, int Height, int Orientation, string Date, string? Camera, string? Lens, bool FromExif,
                         PreviewRegion? Preview = null, GeoPoint? Location = null, bool LocationChecked = false,
-                        int MetaVersion = 0, string? XmpStamp = null);
+                        int MetaVersion = 0, string? XmpStamp = null, string? Film = null);
 // Tags are stored newline-separated so Photo record equality stays value-based
 // across journal round trips; normalized tags never contain newlines.
 internal static class PhotoTags
@@ -93,7 +93,7 @@ internal record Photo(string Id, string Path, Stamp Stamp, Details Info, string 
                       int Stars = 0, bool Offline = false,
                       bool Trashed = false, string? TrashRoot = null, string? TrashPath = null,
                       string? TrashBatch = null, DateTimeOffset? TrashAt = null, string Tags = "",
-                      string? CameraOverride = null, string? LensOverride = null)
+                      string? CameraOverride = null, string? LensOverride = null, string? FilmOverride = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public string ReadPath => Trashed ? TrashPath ?? throw new IOException("回收路径缺失") : Path;
@@ -127,7 +127,7 @@ internal static class Imaging
         if (width <= 0 || height <= 0 || (long)width * height > 150_000_000)
             throw new InvalidDataException("无效尺寸或图片过大");
         int orientation = 1;
-        string? camera = null, lens = null;
+        string? camera = null, lens = null, film = null;
         GeoPoint? location = null;
         DateTime date = DateTime.FromFileTime(stamp.Written);
         bool fromExif = false;
@@ -157,10 +157,11 @@ internal static class Imaging
             var (utf8Cam, utf8Lens) = PhotoMetadata.ReadJpegExifGear(input);
             if (utf8Cam != null) camera = utf8Cam;
             if (utf8Lens != null) lens = utf8Lens;
+            film = PhotoMetadata.ReadJpegXmpFilm(input);
         }
         if (orientation >= 5) (width, height) = (height, width);
         return new Details(width, height, orientation, date.ToString("yyyy.MM.dd HH:mm:ss", CultureInfo.InvariantCulture),
-                           camera, lens, fromExif, Location: location, LocationChecked: true, MetaVersion: MetaVersion);
+                           camera, lens, fromExif, Location: location, LocationChecked: true, MetaVersion: MetaVersion, Film: film);
     }
 
     // WIC returns EXIF ASCII tags as string or, when a value is NUL padded, as a
@@ -381,6 +382,7 @@ internal sealed class Scan(bool? network = null, Func<string, Photo?, Found>? re
                 {
                     Camera = xmp.HasCamera ? xmp.Camera : info.Camera,
                     Lens = xmp.HasLens ? xmp.Lens : info.Lens,
+                    Film = xmp.HasFilm ? xmp.Film : info.Film,
                     XmpStamp = xmpStamp
                 };
             }

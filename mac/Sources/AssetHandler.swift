@@ -11,6 +11,8 @@ final class AssetHandler: NSObject, WKURLSchemeHandler {
         "home.js": "text/javascript; charset=utf-8",
         "selection.js": "text/javascript; charset=utf-8",
         "gear-art.js": "text/javascript; charset=utf-8",
+        "film-art.js": "text/javascript; charset=utf-8",
+        "film.js": "text/javascript; charset=utf-8",
         "gear.js": "text/javascript; charset=utf-8",
         "map.js": "text/javascript; charset=utf-8",
         "map-data.js": "text/javascript; charset=utf-8",

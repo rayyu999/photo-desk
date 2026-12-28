@@ -210,7 +210,7 @@ private final class SmokeRunner {
     }
 
     private func stepRateAndUndo() {
-        js("document.querySelector('#tiles [data-id]').click(); 'selected'") { _ in
+        js("(() => { const el = Array.from(document.querySelectorAll('#tiles [data-id]')).find(n => n.querySelector('.caption span')?.textContent === 'alpha.jpg') || document.querySelector('#tiles [data-id]'); el.click(); return el.querySelector('.caption span')?.textContent || 'selected'; })()") { _ in
             self.delay(0.15) {
                 self.js("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'4',bubbles:true})); 'rated'") { _ in
                     self.waitSwift("rating saved", condition: {
@@ -238,7 +238,9 @@ private final class SmokeRunner {
             self.waitJS("gear dialog sync checked by default",
                         "document.getElementById('gearDialog').open === true && " +
                         "document.getElementById('gearSyncFile').checked === true && " +
-                        "document.getElementById('gearSyncNote').textContent.includes('EXIF')") {
+                        "document.getElementById('gearSyncNote').textContent.includes('EXIF') && " +
+                        "!!window.PhotoFilm && !!window.PhotoFilmArt && Object.keys(window.PhotoFilmArt).length === 30 && " +
+                        "!!document.querySelector('#gearTabs [data-tab=\"film\"]')") {
                 self.js("document.querySelector('#gearTabs [data-tab=\"lens\"]').click(); 'tab'") { _ in
                     self.waitJS("lens choice visible",
                                 "!!document.querySelector('#gearChoices .gearChoice[data-value=\"Mitakon Speedmaster 65mm F1.4\"]')") {
@@ -257,14 +259,52 @@ private final class SmokeRunner {
                                                 return info.lens == nil && p.lensOverride == nil
                                             }
                                         }) {
-                                            self.js("const cb = document.getElementById('gearSyncFile'); cb.checked = false; cb.dispatchEvent(new Event('change')); document.getElementById('gearDone').click(); 'closed'") { _ in
-                                                self.waitJS("gear dialog closed", "document.getElementById('gearDialog').open === false") {
-                                                    self.js("document.getElementById('gearCurrent').click(); 'reopen'") { _ in
-                                                        self.waitJS("gear sync preference remembered as unchecked",
-                                                                    "document.getElementById('gearDialog').open === true && document.getElementById('gearSyncFile').checked === false") {
-                                                            self.js("localStorage.removeItem('photoDesk.gearSyncFile'); document.getElementById('gearDone').click(); 'done'") { _ in
-                                                                self.waitJS("gear dialog closed again", "document.getElementById('gearDialog').open === false") {
-                                                                    self.stepEditorDialog()
+                                            self.stepFilmAndBorderUi()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func stepFilmAndBorderUi() {
+        js("document.querySelector('#gearTabs [data-tab=\"film\"]').click(); 'film-tab'") { _ in
+            self.waitJS("film choice visible",
+                        "!!document.querySelector('#gearChoices .gearChoice[data-value=\"Kodak Portra 400\"]')") {
+                self.js("document.querySelector('#gearChoices .gearChoice[data-value=\"Kodak Portra 400\"]').click(); 'film-click'") { _ in
+                    self.waitSwift("film stock written to JPEG XMP on disk", condition: {
+                        guard let p = self.engine.catalog.photos.values.first(where: { $0.info.film == "Kodak Portra 400" && $0.filmOverride == nil }) else { return false }
+                        guard let st = fileStamp(p.path), let info = try? Media.readInfo(path: p.path, stamp: st) else { return false }
+                        return info.film == "Kodak Portra 400"
+                    }) {
+                        self.js("const cb = document.getElementById('gearSyncFile'); cb.checked = false; cb.dispatchEvent(new Event('change')); document.getElementById('gearDone').click(); 'closed'") { _ in
+                            self.waitJS("gear dialog closed", "document.getElementById('gearDialog').open === false") {
+                                self.js("document.getElementById('gearCurrent').click(); 'reopen'") { _ in
+                                    self.waitJS("gear sync preference remembered as unchecked",
+                                                "document.getElementById('gearDialog').open === true && document.getElementById('gearSyncFile').checked === false") {
+                                        self.js("localStorage.removeItem('photoDesk.gearSyncFile'); document.getElementById('gearDone').click(); 'done'") { _ in
+                                            self.waitJS("gear dialog closed again", "document.getElementById('gearDialog').open === false") {
+                                                self.js("document.getElementById('showFocus').click(); 'focus'") { _ in
+                                                    self.waitJS("big view opened", "document.getElementById('bigView').hidden === false && document.getElementById('frameCurrent').hidden === false") {
+                                                        self.js("document.getElementById('frameCurrent').click(); 'frame'") { _ in
+                                                            self.waitJS("frame page opened", "document.getElementById('framePage').hidden === false && !!document.querySelector('#frameMode [data-value=\"film\"]')") {
+                                                                self.js("document.querySelector('#frameMode [data-value=\"film\"]').click(); 'film-mode'") { _ in
+                                                                    self.waitJS("film border controls visible and auto-matched",
+                                                                                "document.getElementById('frameFilmControls').hidden === false && document.getElementById('frameFilmMatchHint').textContent.includes('Kodak Portra 400')") {
+                                                                        self.js("document.getElementById('frameBack').click(); 'back'") { _ in
+                                                                            self.waitJS("returned to gallery", "document.getElementById('framePage').hidden === true") {
+                                                                                self.js("document.getElementById('showGrid').click(); 'grid'") { _ in
+                                                                                    self.waitJS("grid view restored", "document.getElementById('gridView').hidden === false") {
+                                                                                        self.stepEditorDialog()
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }

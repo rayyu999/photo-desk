@@ -87,6 +87,7 @@ struct Details: Codable, Equatable {
     var date: String
     var camera: String?
     var lens: String?
+    var film: String? = nil
     var fromExif: Bool
     var location: GeoPoint?
     var locationChecked: Bool
@@ -110,6 +111,7 @@ struct Photo: Codable, Equatable {
     var tags: [String] = []
     var cameraOverride: String? = nil
     var lensOverride: String? = nil
+    var filmOverride: String? = nil
 
     var readPath: String { trashed ? (trashPath ?? "") : path }
 }
@@ -167,6 +169,8 @@ struct PhotoEdit {
     var camera: String? = nil
     var hasLens: Bool = false
     var lens: String? = nil
+    var hasFilm: Bool = false
+    var film: String? = nil
 }
 
 enum GearRules {
@@ -214,9 +218,17 @@ struct FrameOptions {
     var borderAt: String
     var format: String
     var quality: Int?
+    var frameMode: String = "classic"
+    var filmStock: String = "auto"
+    var filmFallback: String = "kodak-portra-400"
+    var filmMount: String = "mounted"
+    var filmNumbers: String = "auto"
+    var filmStart: Int = 14
+    var filmNotch: Bool = false
 
     var original: Bool { size == 0 }
-    var stroke: Int { background == "white" ? border : 0 }
+    var isFilm: Bool { frameMode == "film" }
+    var stroke: Int { !isFilm && background == "white" ? border : 0 }
 
     func canvasSize(longEdge: Int) throws -> Int {
         if !original { return size }
@@ -233,8 +245,18 @@ struct FrameOptions {
     func validate() throws {
         guard [0, 1080, 2048, 4096].contains(size), (0...25).contains(margin), (0...80).contains(border),
               quality == nil || (60...100).contains(quality!), ["white", "black"].contains(background),
-              ["photo", "canvas"].contains(borderAt), ["jpg", "png"].contains(format) else {
+              ["photo", "canvas"].contains(borderAt), ["jpg", "png"].contains(format),
+              ["classic", "film"].contains(frameMode),
+              ["mounted", "raw"].contains(filmMount),
+              ["auto", "hide"].contains(filmNumbers),
+              (0...99).contains(filmStart) else {
             throw fail("无效的相框设置，请重新选择")
+        }
+        if isFilm {
+            guard (filmStock == "auto" || FilmBorder.stock(id: filmStock) != nil),
+                  FilmBorder.stock(id: filmFallback) != nil else {
+                throw fail("无效的胶片边框型号，请重新选择")
+            }
         }
     }
 }

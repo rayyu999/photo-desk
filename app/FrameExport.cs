@@ -7,11 +7,15 @@ using System.Windows.Media.Imaging;
 namespace PhotoDesk;
 
 internal sealed record FrameOptions([property: JsonRequired] int Size, int Margin, int Border, string Background,
-                                    string BorderAt, string Format, int? Quality = null)
+                                    string BorderAt, string Format, int? Quality = null,
+                                    string FrameMode = "classic", string FilmStock = "auto",
+                                    string FilmFallback = "kodak-portra-400", string FilmMount = "mounted",
+                                    string FilmNumbers = "auto", int FilmStart = 14, bool FilmNotch = false)
 {
     // Zero means keep the decoded photo at 1:1, with a different square for each file.
     public bool Original => Size == 0;
-    public int Stroke => Background == "white" ? Border : 0;
+    public bool IsFilm => FrameMode == "film";
+    public int Stroke => !IsFilm && Background == "white" ? Border : 0;
 
     public int CanvasSize(int longEdge)
     {
@@ -32,8 +36,18 @@ internal sealed record FrameOptions([property: JsonRequired] int Size, int Margi
         if (Size is not (0 or 1080 or 2048 or 4096) || Margin is < 0 or > 25 || Border is < 0 or > 80 ||
             Quality is < 60 or > 100 ||
             Background is not ("white" or "black") || BorderAt is not ("photo" or "canvas") ||
-            Format is not ("jpg" or "png"))
+            Format is not ("jpg" or "png") ||
+            FrameMode is not ("classic" or "film") ||
+            FilmMount is not ("mounted" or "raw") ||
+            FilmNumbers is not ("auto" or "hide") ||
+            FilmStart is < 0 or > 99)
             throw new InvalidOperationException("无效的相框设置，请重新选择");
+        if (IsFilm)
+        {
+            if ((FilmStock != "auto" && FilmCatalog.FindById(FilmStock) == null) ||
+                FilmCatalog.FindById(FilmFallback) == null)
+                throw new InvalidOperationException("无效的胶片边框型号，请重新选择");
+        }
     }
 }
 
@@ -111,12 +125,14 @@ internal static class FrameExport
         return canvas;
     }
 
-    public static string Write(Photo photo, string directory, FrameOptions options, CancellationToken cancel)
+    public static string Write(Photo photo, string directory, FrameOptions options, CancellationToken cancel, int frameIndex = 0)
     {
         options.Validate();
         cancel.ThrowIfCancellationRequested();
         if (photo.Trashed || photo.Offline) throw new IOException("原图已离线或已移入回收站");
-        var image = Compose(photo, options, cancel);
+        var image = options.IsFilm
+            ? FilmBorder.Compose(photo, options, frameIndex, cancel)
+            : Compose(photo, options, cancel);
         cancel.ThrowIfCancellationRequested();
         BitmapEncoder encoder = options.Format == "jpg"
             ? new JpegBitmapEncoder { QualityLevel = options.Quality ?? (options.Original ? 100 : 95) } : new PngBitmapEncoder();
@@ -142,7 +158,8 @@ internal static class FrameExport
                     encoder.Save(mem);
                     var effCam = photo.CameraOverride != null ? (photo.CameraOverride.Length == 0 ? null : photo.CameraOverride) : photo.Info.Camera;
                     var effLens = photo.LensOverride != null ? (photo.LensOverride.Length == 0 ? null : photo.LensOverride) : photo.Info.Lens;
-                    var bytes = PhotoMetadata.InjectFrameExif(mem.ToArray(), effCam, effLens, photo.Info.Date, photo.Info.FromExif, photo.Info.Location);
+                    var effFilm = photo.FilmOverride != null ? (photo.FilmOverride.Length == 0 ? null : photo.FilmOverride) : photo.Info.Film;
+                    var bytes = PhotoMetadata.InjectFrameExif(mem.ToArray(), effCam, effLens, photo.Info.Date, photo.Info.FromExif, photo.Info.Location, effFilm);
                     stream.Write(bytes, 0, bytes.Length);
                 }
                 else
@@ -153,11 +170,12 @@ internal static class FrameExport
             // Publish only complete files. Never overwrite a source or a previous export.
             string stem = Path.GetFileNameWithoutExtension(photo.Path);
             if (stem.Length > 220) stem = stem[..(char.IsHighSurrogate(stem[219]) ? 219 : 220)];
+            string tag = options.IsFilm ? "-胶片" : "-相框";
             for (int n = 1; ; n++)
             {
                 cancel.ThrowIfCancellationRequested();
                 var suffix = n == 1 ? "" : $" ({n})";
-                var path = Path.Combine(directory, $"{stem}-相框{suffix}.{options.Format}");
+                var path = Path.Combine(directory, $"{stem}{tag}{suffix}.{options.Format}");
                 try { File.Move(scratch, path, overwrite: false); return path; }
                 catch (IOException) when (File.Exists(path) && n < 10000) { }
             }
