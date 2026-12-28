@@ -387,7 +387,7 @@ internal static partial class NetworkTests
             int calls = 0, first = 0;
             var stalled = new Scan(read: (path, old) =>
             {
-                if (Interlocked.Increment(ref calls) == 2) release.Wait(TimeSpan.FromSeconds(2));
+                if (Interlocked.Increment(ref calls) >= 2) release.Wait(TimeSpan.FromSeconds(2));
                 return Scan.Read(path, old);
             });
             await stalled.Run(root, new Dictionary<string, Photo>(), batch =>
