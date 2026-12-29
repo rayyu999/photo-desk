@@ -57,7 +57,7 @@ internal static class UpdateTests
         location = Releases + "tag/v" + Updates.Current.Split('-')[0];
         var sameBase = await updates.Check(default);
         if (Updates.Current.Contains('-'))
-            Check(sameBase == new UpdateResult("ahead", Updates.Current.Split('-')[0], false), "prerelease local ahead of stable base");
+            Check(sameBase == new UpdateResult("available", Updates.Current.Split('-')[0], true), "stable release available over prerelease");
         else
             Check(sameBase == new UpdateResult("current", Updates.Current, false), "same version");
         location = Releases + "tag/0.0.1";
