@@ -1,6 +1,6 @@
 # Photo Desk 工作区交接
 
-**2026-12-28 · Windows、macOS 与 Android v0.18.1**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
+**2026-12-29 · Windows、macOS 与 Android v0.19.0-rc1（预发布；最新正式版 v0.18.1）**　[使用及构建](README.md) · [RAW 选片设计](docs/superpowers/specs/2026-12-13-raw-preview-design.md) · [打开黑白版交互稿](design/index.html) · [NAS 与软件回收站设计](docs/superpowers/specs/2026-12-13-nas-smb-recycle-bin-design.md)
 
 桌面版支持真实目录导入、评分持久化、软件回收站和独立的相框导出。**单张按 Delete 会直接移动原文件，多选时只确认一次。彻底删除或清空需在回收站内另行确认，永久删除不经过 Windows 回收站。** 测试继续使用独立临时图库和一次性副本。浏览器设计稿只操作离线样片，刷新后重置。v0.1.0 发布版保持不变，新版本另行发布。
 

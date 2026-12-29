@@ -340,9 +340,11 @@ final class Updates {
     }
 
     static int compare(String a, String b) {
-        String[] left = a.split("\\."), right = b.split("\\.");
+        String[] left = a.split("-", 2)[0].split("\\."), right = b.split("-", 2)[0].split("\\.");
         for (int i=0; i<3; i++) {
-            int diff = Integer.parseInt(left[i])-Integer.parseInt(right[i]);
+            int lv = i < left.length ? Integer.parseInt(left[i]) : 0;
+            int rv = i < right.length ? Integer.parseInt(right[i]) : 0;
+            int diff = lv - rv;
             if (diff!=0) return diff;
         }
         return 0;

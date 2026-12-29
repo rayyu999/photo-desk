@@ -324,10 +324,12 @@ final class Updates {
     }
 
     static func compare(_ left: String, _ right: String) -> Int {
-        let a = left.split(separator: ".").compactMap { Int($0) }
-        let b = right.split(separator: ".").compactMap { Int($0) }
+        let a = left.split(separator: "-", maxSplits: 1)[0].split(separator: ".").compactMap { Int($0) }
+        let b = right.split(separator: "-", maxSplits: 1)[0].split(separator: ".").compactMap { Int($0) }
         for index in 0..<3 {
-            let diff = (a[index]) - (b[index])
+            let av = index < a.count ? a[index] : 0
+            let bv = index < b.count ? b[index] : 0
+            let diff = av - bv
             if diff != 0 { return diff }
         }
         return 0
