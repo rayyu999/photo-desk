@@ -674,6 +674,7 @@ try{
    assert.equal(await p.locator('#settingsDialog').isVisible(),true);
    assert.equal(await txt('#appVersion'),'离线设计稿');
    assert.equal(await p.locator('#checkUpdate').isVisible(),false);
+   assert.equal(await p.locator('#includePrereleaseWrap').isVisible(),false);
    assert.ok(await p.locator('#settingsDialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
     await key('Delete');await key('Escape');
     assert.equal(await count('.tile'),24);

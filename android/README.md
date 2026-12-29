@@ -2,7 +2,7 @@
 
 **[下载 v0.18.1 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.18.1/PhotoDesk-Android.apk)**　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/v0.18.1)
 
-**预发布尝鲜（v0.19.0-rc1 · 胶片卷与整卷全览图）**：[下载 v0.19.0-rc1 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.19.0-rc1/PhotoDesk-Android.apk)　·　[预发布说明](https://github.com/rayyu999/photo-desk/releases/tag/v0.19.0-rc1)
+**预发布尝鲜（v0.19.0-rc2 · 胶片卷、整卷全览图与预发布检查更新）**：[下载 v0.19.0-rc2 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.19.0-rc2/PhotoDesk-Android.apk)　·　[预发布说明](https://github.com/rayyu999/photo-desk/releases/tag/v0.19.0-rc2)
 
 支持 Android 8.0（API 26）及以上，需启用较新的 Android System WebView（建议 83 或更新）。APK 使用系统组件和 Java 字节码，不区分 ARM 与 x86。图库、星级和回收记录只保存在当前设备，和 Windows 版各自独立。
 
@@ -39,7 +39,7 @@
 3. 长按照片进入多选，点其他照片增减选区。「全选」只选当前结果。可以批量打星或回收。单张直接移入回收站，多张需要先确认。点提示条里的「撤销」可撤回本次操作。
 4. 在大图顶部点照片信息旁的相框图标，当前照片会加入相框导出列表并打开预览。再次点同一张会定位到原来的位置。也能从侧栏「相框导出」进入，从图库选择或临时添加多张文件。导出会新建带「-相框」后缀的正方形 JPEG 或 PNG，重名自动编号。临时列表不会写入图库。
 5. 网格单选、多选或大图顶部均提供 **去修图** 图标，可自动识别手机上已安装的 Lightroom、醒图、Snapseed、美图秀秀等修图软件并记住上次使用，也可通过「系统分享 / 更多应用」发送到任意修图软件。发送局域网 NAS 照片时会先临时复制到本机只读中转目录，不改动 NAS 原图。
-6. 侧栏「设置」可手动检查更新。识别带有 `PhotoDesk-Android.apk` 的正式版（`vX.Y.Z` 或旧版 `android-vX.Y.Z`），发现新版后可在应用内直接下载并校验 `SHA256SUMS.txt`，完成后唤起系统安装界面；仅当网络不通或直接下载失败时才提示跳转 GitHub 发布页。
+6. 侧栏「设置」可手动检查更新。默认只识别带有 `PhotoDesk-Android.apk` 的正式版（`vX.Y.Z` 或旧版 `android-vX.Y.Z`）；勾选「检查更新时包含预发布版本」后还会比较并安装 `vX.Y.Z-rcN` 预发布版本（如 `0.19.0-rc2`，排序遵循 `rc1 < rc2 < rc10 < 正式版`）。发现新版后可在应用内直接下载并校验 `SHA256SUMS.txt`，完成后唤起系统安装界面；仅当网络不通或直接下载失败时才提示跳转 GitHub 发布页。
 
 在「相框导出 → 画布尺寸」选 **原图画质**，每张照片保留原来的像素尺寸，按边距和黑边向外扩展正方形画布。批量导出时每张画布可有不同大小。富士 RAF 以相机内嵌 JPEG 为准。画布最长 12247 像素，较大照片也可能受手机内存限制。导出失败时可减小边距或选固定尺寸重试。
 

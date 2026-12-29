@@ -95,7 +95,7 @@ final class Updates {
         return new String(out);
     }
 
-    JSONObject check(Context context) {
+    JSONObject check(Context context, boolean includePrerelease) {
         link = RELEASES;
         downloadUrl = null;
         checksumUrl = null;
@@ -121,14 +121,19 @@ final class Updates {
             }
             JSONArray releases = new JSONArray(body.toString("UTF-8"));
             String latest = null, latestTag = null, bestAssetUrl = null, bestChecksumUrl = null;
+            String suffix = includePrerelease ? "(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?" : "";
+            String androidPattern = "android-v\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}" + suffix;
+            String plainPattern = "v\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}" + suffix;
             for (int i=0; i<releases.length(); i++) {
                 JSONObject release = releases.getJSONObject(i);
                 String tag = release.optString("tag_name");
-                if (release.optBoolean("draft") || release.optBoolean("prerelease")) continue;
+                if (release.optBoolean("draft")) continue;
+                if (!includePrerelease && release.optBoolean("prerelease")) continue;
                 String version;
-                if (tag.matches("android-v\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}")) version = tag.substring(9);
-                else if (tag.matches("v\\d{1,6}\\.\\d{1,6}\\.\\d{1,6}")) version = tag.substring(1);
+                if (tag.matches(androidPattern)) version = tag.substring(9);
+                else if (tag.matches(plainPattern)) version = tag.substring(1);
                 else continue;
+                if (parseVersion(version) == null) continue;
                 JSONArray assets = release.getJSONArray("assets");
                 String foundApk = null, foundSums = null;
                 String expectedPrefix = DOWNLOAD_PREFIX + tag + "/";
@@ -339,14 +344,80 @@ final class Updates {
         return intent;
     }
 
-    static int compare(String a, String b) {
-        String[] left = a.split("-", 2)[0].split("\\."), right = b.split("-", 2)[0].split("\\.");
-        for (int i=0; i<3; i++) {
-            int lv = i < left.length ? Integer.parseInt(left[i]) : 0;
-            int rv = i < right.length ? Integer.parseInt(right[i]) : 0;
-            int diff = lv - rv;
-            if (diff!=0) return diff;
+    static final class Version {
+        final int[] core;
+        final String[] pre;
+        Version(int[] core, String[] pre) { this.core = core; this.pre = pre; }
+    }
+
+    static Version parseVersion(String text) {
+        if (text == null || text.isEmpty() || text.length() > 64) return null;
+        int dash = text.indexOf('-');
+        String head = dash < 0 ? text : text.substring(0, dash);
+        String[] parts = head.split("\\.", -1);
+        if (parts.length != 3) return null;
+        int[] core = new int[3];
+        for (int i = 0; i < 3; i++) {
+            if (!parts[i].matches("(?:0|[1-9][0-9]{0,5})")) return null;
+            core[i] = Integer.parseInt(parts[i]);
         }
-        return 0;
+        String[] pre = null;
+        if (dash >= 0) {
+            String raw = text.substring(dash + 1);
+            if (raw.isEmpty() || raw.length() > 32 || !raw.matches("[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*")) return null;
+            pre = raw.split("\\.", -1);
+        }
+        return new Version(core, pre);
+    }
+
+    static boolean isDigit(char c) { return c >= '0' && c <= '9'; }
+
+    static int compareDigits(String a, String b) {
+        int ai = 0, bi = 0;
+        while (ai < a.length() - 1 && a.charAt(ai) == '0') ai++;
+        while (bi < b.length() - 1 && b.charAt(bi) == '0') bi++;
+        int al = a.length() - ai, bl = b.length() - bi;
+        if (al != bl) return al < bl ? -1 : 1;
+        int diff = a.substring(ai).compareTo(b.substring(bi));
+        return diff == 0 ? 0 : diff < 0 ? -1 : 1;
+    }
+
+    static int compareIdentifiers(String a, String b) {
+        int i = 0, j = 0;
+        while (i < a.length() && j < b.length()) {
+            boolean ad = isDigit(a.charAt(i)), bd = isDigit(b.charAt(j));
+            int ai = i, bj = j;
+            while (i < a.length() && isDigit(a.charAt(i)) == ad) i++;
+            while (j < b.length() && isDigit(b.charAt(j)) == bd) j++;
+            String ar = a.substring(ai, i), br = b.substring(bj, j);
+            if (ad && bd) {
+                int diff = compareDigits(ar, br);
+                if (diff != 0) return diff;
+            } else if (ad != bd) {
+                return ad ? -1 : 1;
+            } else {
+                int diff = ar.compareTo(br);
+                if (diff != 0) return diff < 0 ? -1 : 1;
+            }
+        }
+        if (i == a.length() && j == b.length()) return 0;
+        return i == a.length() ? -1 : 1;
+    }
+
+    static int compare(String a, String b) {
+        Version left = parseVersion(a), right = parseVersion(b);
+        if (left == null || right == null) return 0;
+        for (int i = 0; i < 3; i++) {
+            if (left.core[i] != right.core[i]) return left.core[i] < right.core[i] ? -1 : 1;
+        }
+        if (left.pre == null || right.pre == null) {
+            return left.pre == right.pre ? 0 : (left.pre == null ? 1 : -1);
+        }
+        int count = Math.min(left.pre.length, right.pre.length);
+        for (int i = 0; i < count; i++) {
+            int diff = compareIdentifiers(left.pre[i], right.pre[i]);
+            if (diff != 0) return diff;
+        }
+        return Integer.compare(left.pre.length, right.pre.length);
     }
 }

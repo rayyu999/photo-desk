@@ -428,6 +428,10 @@
     <div><strong>Photo Desk</strong><small id="appVersion">当前版本读取中…</small></div>
     <button class="secondary" id="checkUpdate" autofocus>检查更新</button>
   </div>
+  <label class="checkRow updatePref" id="includePrereleaseWrap" hidden>
+    <input type="checkbox" id="includePrerelease">
+    <span><b>检查更新时包含预发布版本</b><small>开启后可检测并直接安装如 v0.19.0-rc2 的预发布版本，关闭时仅检查正式版</small></span>
+  </label>
   <div role="status" aria-live="polite">
     <p id="updateStatus">点击检查更新可检测并直接下载新版本。</p>
     <div id="updateProgressBox" class="updateProgress" hidden>

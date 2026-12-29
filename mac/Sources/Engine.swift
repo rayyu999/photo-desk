@@ -88,7 +88,10 @@ final class Engine {
 
     private func handle(_ message: [String: Any]) {
         guard !closed, let action = message["action"] as? String else { return }
-        if action == "checkUpdate" { startUpdateCheck(); return }
+        if action == "checkUpdate" {
+            startUpdateCheck(includePrerelease: message["includePrerelease"] as? Bool ?? false)
+            return
+        }
         if action == "downloadUpdate" { startUpdateDownload(); return }
         if action == "cancelDownload" { updates.cancelDownload(); return }
         if action == "installUpdate" {
@@ -1505,10 +1508,10 @@ final class Engine {
 
     // MARK: - Updates
 
-    private func startUpdateCheck() {
+    private func startUpdateCheck(includePrerelease: Bool = false) {
         if checkingUpdate || downloadingUpdate || closed { return }
         checkingUpdate = true
-        updates.check { [weak self] result in
+        updates.check(includePrerelease: includePrerelease) { [weak self] result in
             guard let self else { return }
             self.checkingUpdate = false
             guard !self.closed else { return }

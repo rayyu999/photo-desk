@@ -189,7 +189,7 @@ public final class MainActivity extends Activity {
                     if (!checking && !downloadingUpdate) {
                         checking = true;
                         network.execute(() -> {
-                            JSONObject result = updates.check(getApplicationContext());
+                            JSONObject result = updates.check(getApplicationContext(), msg.optBoolean("includePrerelease", false));
                             runOnUiThread(() -> { checking = false; post("updateResult", result); });
                         });
                     }

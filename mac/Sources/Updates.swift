@@ -13,11 +13,13 @@ final class Updates {
     static let latest = releases + "latest"
     static let tags = releases + "tag/"
     static let downloads = releases + "download/"
+    static let releasesApi = "https://api.github.com/repos/rayyu999/photo-desk/releases?per_page=30"
     static let assetName = "PhotoDesk-macOS-arm64.dmg"
     static let assetCandidates = ["PhotoDesk-macOS-arm64.dmg", "PhotoDesk-macOS-arm64.zip"]
     static let checksumAsset = "SHA256SUMS.txt"
     static let maxDownloadBytes: Int64 = 256 * 1024 * 1024
     static let maxChecksumBytes = 65536
+    static let maxReleasesBytes = 2 * 1024 * 1024
     static let maxRedirects = 5
 
     static var current: String {
@@ -323,16 +325,87 @@ final class Updates {
         }
     }
 
+    struct ParsedVersion {
+        let core: [Int]
+        let pre: [String]
+    }
+
+    static func isDigit(_ c: Character) -> Bool { c >= "0" && c <= "9" }
+
+    static func isPreChar(_ c: Character) -> Bool {
+        isDigit(c) || (c >= "A" && c <= "Z") || (c >= "a" && c <= "z") || c == "-"
+    }
+
+    static func splitVersion(_ text: String) -> ParsedVersion? {
+        guard !text.isEmpty, text.count <= 64 else { return nil }
+        let sections = text.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        let coreParts = sections[0].split(separator: ".", omittingEmptySubsequences: false)
+        guard coreParts.count == 3 else { return nil }
+        var core: [Int] = []
+        for part in coreParts {
+            guard !part.isEmpty, part.count <= 6, part.allSatisfy(isDigit),
+                  part == "0" || part.first != "0", let value = Int(part) else { return nil }
+            core.append(value)
+        }
+        var pre: [String] = []
+        if sections.count == 2 {
+            let raw = sections[1]
+            guard !raw.isEmpty, raw.count <= 32 else { return nil }
+            let ids = raw.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+            guard ids.allSatisfy({ !$0.isEmpty && $0.allSatisfy(isPreChar) }) else { return nil }
+            pre = ids
+        }
+        return ParsedVersion(core: core, pre: pre)
+    }
+
+    static func isValidVersion(_ text: String) -> Bool { splitVersion(text) != nil }
+
+    static func compareDigits(_ left: String, _ right: String) -> Int {
+        let a = String(left.drop(while: { $0 == "0" }))
+        let b = String(right.drop(while: { $0 == "0" }))
+        if a.count != b.count { return a.count < b.count ? -1 : 1 }
+        if a == b { return 0 }
+        return a < b ? -1 : 1
+    }
+
+    static func compareIdentifiers(_ left: String, _ right: String) -> Int {
+        let a = Array(left), b = Array(right)
+        var i = 0, j = 0
+        while i < a.count && j < b.count {
+            let ad = isDigit(a[i]), bd = isDigit(b[j])
+            var ae = i, be = j
+            while ae < a.count && isDigit(a[ae]) == ad { ae += 1 }
+            while be < b.count && isDigit(b[be]) == bd { be += 1 }
+            let ar = String(a[i..<ae]), br = String(b[j..<be])
+            if ad && bd {
+                let diff = compareDigits(ar, br)
+                if diff != 0 { return diff }
+            } else if ad != bd {
+                return ad ? -1 : 1
+            } else if ar != br {
+                return ar < br ? -1 : 1
+            }
+            i = ae
+            j = be
+        }
+        if i == a.count && j == b.count { return 0 }
+        return i == a.count ? -1 : 1
+    }
+
     static func compare(_ left: String, _ right: String) -> Int {
-        let a = left.split(separator: "-", maxSplits: 1)[0].split(separator: ".").compactMap { Int($0) }
-        let b = right.split(separator: "-", maxSplits: 1)[0].split(separator: ".").compactMap { Int($0) }
-        for index in 0..<3 {
-            let av = index < a.count ? a[index] : 0
-            let bv = index < b.count ? b[index] : 0
-            let diff = av - bv
+        guard let a = splitVersion(left), let b = splitVersion(right) else { return 0 }
+        for index in 0..<3 where a.core[index] != b.core[index] {
+            return a.core[index] < b.core[index] ? -1 : 1
+        }
+        if a.pre.isEmpty || b.pre.isEmpty {
+            return a.pre.isEmpty == b.pre.isEmpty ? 0 : (a.pre.isEmpty ? 1 : -1)
+        }
+        for index in 0..<min(a.pre.count, b.pre.count) {
+            let diff = compareIdentifiers(a.pre[index], b.pre[index])
             if diff != 0 { return diff }
         }
-        return 0
+        if a.pre.count == b.pre.count { return 0 }
+        return a.pre.count < b.pre.count ? -1 : 1
     }
 
     static func parse(status: Int?, location: String?, current: String) -> (result: UpdateResult, page: String?, tag: String?) {
@@ -340,8 +413,7 @@ final class Updates {
             if let location, location.hasPrefix(Updates.tags) {
                 let tag = String(location.dropFirst(Updates.tags.count))
                 let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-                let parts = version.split(separator: ".", omittingEmptySubsequences: false)
-                if parts.count == 3, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) && Int($0) != nil }) {
+                if Updates.isValidVersion(version), !version.contains("-") {
                     let diff = Updates.compare(version, current)
                     let state = diff > 0 ? "available" : diff == 0 ? "current" : "ahead"
                     let page = state == "available" ? Updates.tags + tag : nil
@@ -355,17 +427,73 @@ final class Updates {
         return (UpdateResult(state: "unavailable", latest: nil), nil, nil)
     }
 
+    static func parseReleases(data: Data, current: String) -> (result: UpdateResult, page: String?, tag: String?) {
+        guard data.count <= Updates.maxReleasesBytes,
+              let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return (UpdateResult(state: "invalid", latest: nil), nil, nil)
+        }
+        var best: (version: String, tag: String)?
+        for release in list {
+            if (release["draft"] as? Bool) == true { continue }
+            guard let tag = release["tag_name"] as? String else { continue }
+            let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+            guard Updates.isValidVersion(version) else { continue }
+            let names = (release["assets"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? []
+            guard names.contains(where: { Updates.assetCandidates.contains($0) }) else { continue }
+            if let best, Updates.compare(version, best.version) <= 0 { continue }
+            best = (version, tag)
+        }
+        guard let best else { return (UpdateResult(state: "invalid", latest: nil), nil, nil) }
+        let diff = Updates.compare(best.version, current)
+        let state = diff > 0 ? "available" : diff == 0 ? "current" : "ahead"
+        let avail = state == "available"
+        return (UpdateResult(state: state, latest: best.version, canDownload: avail),
+                avail ? Updates.tags + best.tag : nil, avail ? best.tag : nil)
+    }
+
     func setAvailableForTesting(tag: String, version: String) {
         latestTag = tag
         latestVersion = version
         downloadPage = Updates.tags + tag
     }
 
-    func check(completion: @escaping (UpdateResult) -> Void) {
+    func check(includePrerelease: Bool = false, completion: @escaping (UpdateResult) -> Void) {
         downloadPage = Updates.latest
         latestTag = nil
         latestVersion = nil
         downloadedFile = nil
+        if includePrerelease {
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 10
+            config.timeoutIntervalForResource = 10
+            config.httpShouldSetCookies = false
+            let session = URLSession(configuration: config)
+            var request = URLRequest(url: URL(string: Updates.releasesApi)!)
+            request.httpMethod = "GET"
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("PhotoDesk/\(Updates.current)", forHTTPHeaderField: "User-Agent")
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            session.dataTask(with: request) { [weak self] data, response, error in
+                session.invalidateAndCancel()
+                var result = UpdateResult(state: "offline", latest: nil)
+                if let http = response as? HTTPURLResponse, error == nil {
+                    if http.statusCode == 200, let data {
+                        let parsed = Updates.parseReleases(data: data, current: Updates.current)
+                        result = parsed.result
+                        if let page = parsed.page { self?.downloadPage = page }
+                        if let tag = parsed.tag {
+                            self?.latestTag = tag
+                            self?.latestVersion = parsed.result.latest
+                        }
+                    } else {
+                        result = UpdateResult(state: "unavailable", latest: nil)
+                    }
+                }
+                DispatchQueue.main.async { completion(result) }
+            }.resume()
+            return
+        }
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 10

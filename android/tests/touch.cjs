@@ -336,6 +336,20 @@ const assert=require('node:assert/strict');
     await tap('#checkUpdate');
     await p.waitForFunction(()=>document.getElementById('updateStatus').textContent.includes('Android'));
     assert.ok(await visible('#openRelease'),'fallback GitHub link on noAndroid');
+    // Pre-release opt-in is forwarded and labelled
+    await tap('#includePrerelease');
+    await p.evaluate(()=>{window.nextUpdateResult={state:'available',latest:'0.19.0-rc2',canDownload:true};});
+    await tap('#checkUpdate');
+    await p.waitForFunction(()=>{
+      const t=document.getElementById('updateStatus').textContent;
+      return t.includes('v0.19.0-rc2')&&t.includes('预发布');
+    });
+    assert.ok(await p.evaluate(()=>window.sent.some(m=>m.action==='checkUpdate'&&m.includePrerelease===true)));
+    await p.evaluate(()=>{window.nextUpdateResult={state:'noAndroid'};window.sent.length=0;});
+    await tap('#includePrerelease');
+    await tap('#checkUpdate');
+    await p.waitForFunction(()=>document.getElementById('updateStatus').textContent.includes('Android'));
+    assert.ok(await p.evaluate(()=>window.sent.some(m=>m.action==='checkUpdate'&&m.includePrerelease===false)));
     // Up-to-date hides GitHub link
     await p.evaluate(()=>{window.nextUpdateResult={state:'current',latest:'0.14.0',canDownload:false};});
     await tap('#checkUpdate');

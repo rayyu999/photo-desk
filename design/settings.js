@@ -5,6 +5,10 @@
   const dl=$('downloadUpdate'),cancelDl=$('cancelDownload'),install=$('installUpdate'),later=$('later');
   const progressBox=$('updateProgressBox'),progressBar=$('updateProgress'),progressText=$('updateProgressText');
   const metaSyncBox=$('metaSyncFile'),metaSyncNote=$('metaSyncNote');
+  const prereleaseWrap=$('includePrereleaseWrap'),prereleaseBox=$('includePrerelease');
+  const PRE_KEY='photoDesk.includePrerelease';
+  const readPrerelease=()=>{try{return localStorage.getItem(PRE_KEY)==='1'}catch{return false}};
+  const savePrerelease=on=>{try{localStorage.setItem(PRE_KEY,on?'1':'0')}catch{}};
   const host=window.chrome?.webview;
   const mac=!!window.photoDeskMac;
   const mod=mac?'⌘':'Ctrl';
@@ -109,6 +113,20 @@
     status.textContent='请在桌面版或 Android 版中检查并下载更新。';
     return;
   }
+  prereleaseWrap.hidden=false;
+  prereleaseBox.checked=readPrerelease();
+  prereleaseBox.onchange=()=>{
+    savePrerelease(!!prereleaseBox.checked);
+    if(downloading)return;
+    check.disabled=false;
+    check.textContent='检查更新';
+    progressBox.hidden=true;
+    $('releaseError').hidden=true;
+    $('updateTime').textContent='';
+    status.classList.remove('available','note');
+    status.textContent=prereleaseBox.checked?'将同时检查预发布版本，点击「检查更新」开始。':'点击检查更新可检测并直接下载新版本。';
+    setActions();
+  };
   check.onclick=()=>{
     if(downloading)return;
     check.disabled=true;
@@ -119,7 +137,7 @@
     $('releaseError').hidden=true;
     setActions();
     $('updateTime').textContent='';
-    host.postMessage({action:'checkUpdate'});
+    host.postMessage({action:'checkUpdate',includePrerelease:!!prereleaseBox.checked});
   };
   dl.onclick=()=>{
     if(downloading)return;
@@ -237,11 +255,12 @@
     status.classList.toggle('available',newer);
     status.classList.toggle('note',!ok);
     const direct=newer&&canDownload!==false;
+    const pre=/-/.test(latest||'')?'（预发布）':'';
     status.textContent={
-      available:direct?'发现新版本 v'+latest+'，可直接下载并安装。':'发现新版本 v'+latest+'，当前平台暂无直链安装包，可前往 GitHub 查看。',
+      available:direct?'发现新版本 v'+latest+pre+'，可直接下载并安装。':'发现新版本 v'+latest+pre+'，当前平台暂无直链安装包，可前往 GitHub 查看。',
       current:'当前已是最新版本。',
       ahead:'当前版本高于已发布的 v'+latest+'，无需更新。',
-      noAndroid:'暂无可下载的 Android 正式版本，可前往 GitHub 查看。',
+      noAndroid:'暂无可下载的 Android '+(prereleaseBox.checked?'版本':'正式版本')+'，可前往 GitHub 查看。',
       offline:'无法连接更新服务器，请检查网络后重试，或前往 GitHub 查看。',
       invalid:'无法识别最新版本，请前往 GitHub 发布页核对。'
     }[state]||'暂时无法获取版本信息，请稍后重试，或前往 GitHub 查看。';

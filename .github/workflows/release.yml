@@ -54,9 +54,8 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
             SHOULD_PUBLISH="true"
             EXPECTED_TAG="v${WIN_VER}"
-            TAG_BASE="${TAG%%-*}"
-            if [[ "$TAG" != "$EXPECTED_TAG" && "$TAG_BASE" != "$EXPECTED_TAG" ]]; then
-              echo "::error::Tag ${TAG} (base ${TAG_BASE}) does not match project version ${EXPECTED_TAG}!"
+            if [[ "$TAG" != "$EXPECTED_TAG" ]]; then
+              echo "::error::Tag ${TAG} does not match project version ${EXPECTED_TAG}!"
               exit 1
             fi
           else

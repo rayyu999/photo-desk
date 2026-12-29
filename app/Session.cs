@@ -214,7 +214,11 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             {
                 if (checkingUpdate || downloadingUpdate != null) return;
                 checkingUpdate = true;
-                try { Post("updateResult", await releases.Check(lifetime)); }
+                try
+                {
+                    var include = m.TryGetProperty("includePrerelease", out var flag) && flag.ValueKind == JsonValueKind.True;
+                    Post("updateResult", await releases.Check(lifetime, include));
+                }
                 finally { checkingUpdate = false; }
                 return;
             }

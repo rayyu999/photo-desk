@@ -3,7 +3,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace PhotoDesk;
 
@@ -28,12 +31,30 @@ internal sealed class Updates(
     const string Latest = Releases + "latest";
     const string Tags = Releases + "tag/";
     const string Downloads = Releases + "download/";
+    const string ReleasesApi = "https://api.github.com/repos/rayyu999/photo-desk/releases?per_page=30";
     const string ChecksumAsset = "SHA256SUMS.txt";
     const long MaxDownloadBytes = 256L * 1024 * 1024;
     const int MaxChecksumBytes = 65536;
+    const int MaxReleasesBytes = 2 * 1024 * 1024;
     const int MaxRedirects = 5;
+    static readonly string[] AssetNames = ["PhotoDesk-Windows-x64-Setup.exe", "PhotoDesk-Setup.exe", "PhotoDesk-Windows-x64.exe", "PhotoDesk.exe"];
+    static readonly Regex VersionPattern = new(
+        @"^(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$",
+        RegexOptions.CultureInvariant);
 
-    public static string Current => typeof(Updates).Assembly.GetName().Version!.ToString(3);
+    public static string Current { get; } = ResolveCurrent();
+
+    static string ResolveCurrent()
+    {
+        var info = typeof(Updates).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrEmpty(info))
+        {
+            var plus = info.IndexOf('+');
+            var version = plus >= 0 ? info[..plus] : info;
+            if (IsValidVersion(version)) return version;
+        }
+        return typeof(Updates).Assembly.GetName().Version!.ToString(3);
+    }
 
     static readonly HttpClient Http = new(new SocketsHttpHandler
     {
@@ -61,11 +82,145 @@ internal sealed class Updates(
     string? downloadedPath;
     bool downloadedIsInstaller;
 
+    internal static bool IsValidVersion(string version) =>
+        version.Length is > 0 and <= 64 && VersionPattern.IsMatch(version);
+
+    static bool TrySplitVersion(string version, out int[] core, out string[]? pre)
+    {
+        core = [0, 0, 0];
+        pre = null;
+        if (!IsValidVersion(version)) return false;
+        var dash = version.IndexOf('-');
+        var head = dash < 0 ? version : version[..dash];
+        var parts = head.Split('.');
+        for (int i = 0; i < 3; i++) core[i] = int.Parse(parts[i]);
+        if (dash >= 0) pre = version[(dash + 1)..].Split('.');
+        return true;
+    }
+
+    static int CompareDigits(string a, string b)
+    {
+        a = a.TrimStart('0');
+        b = b.TrimStart('0');
+        if (a.Length != b.Length) return a.Length < b.Length ? -1 : 1;
+        var diff = string.CompareOrdinal(a, b);
+        return diff == 0 ? 0 : diff < 0 ? -1 : 1;
+    }
+
+    static int CompareIdentifiers(string a, string b)
+    {
+        int i = 0, j = 0;
+        while (i < a.Length && j < b.Length)
+        {
+            var ad = char.IsAsciiDigit(a[i]);
+            var bd = char.IsAsciiDigit(b[j]);
+            var ai = i;
+            var bj = j;
+            while (i < a.Length && char.IsAsciiDigit(a[i]) == ad) i++;
+            while (j < b.Length && char.IsAsciiDigit(b[j]) == bd) j++;
+            var ar = a[ai..i];
+            var br = b[bj..j];
+            if (ad && bd)
+            {
+                var diff = CompareDigits(ar, br);
+                if (diff != 0) return diff;
+            }
+            else if (ad != bd) return ad ? -1 : 1;
+            else
+            {
+                var diff = string.CompareOrdinal(ar, br);
+                if (diff != 0) return diff < 0 ? -1 : 1;
+            }
+        }
+        if (i == a.Length && j == b.Length) return 0;
+        return i == a.Length ? -1 : 1;
+    }
+
+    internal static int CompareVersions(string left, string right)
+    {
+        if (!TrySplitVersion(left, out var lc, out var lp) || !TrySplitVersion(right, out var rc, out var rp))
+            return string.CompareOrdinal(left, right) switch { 0 => 0, < 0 => -1, _ => 1 };
+        for (int i = 0; i < 3; i++)
+            if (lc[i] != rc[i]) return lc[i] < rc[i] ? -1 : 1;
+        if (lp == null || rp == null)
+            return lp == rp ? 0 : lp == null ? 1 : -1;
+        for (int i = 0; i < Math.Min(lp.Length, rp.Length); i++)
+        {
+            var diff = CompareIdentifiers(lp[i], rp[i]);
+            if (diff != 0) return diff;
+        }
+        return lp.Length == rp.Length ? 0 : lp.Length < rp.Length ? -1 : 1;
+    }
+
     internal static string Compare(string latest, string current) =>
-        Version.Parse(latest).CompareTo(Version.Parse(current)) switch
+        CompareVersions(latest, current) switch
         {
             > 0 => "available", < 0 => "ahead", _ => "current"
         };
+
+    static bool HasWindowsAsset(JsonElement release)
+    {
+        if (!release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return false;
+        foreach (var asset in assets.EnumerateArray())
+        {
+            if (asset.ValueKind != JsonValueKind.Object) continue;
+            var name = asset.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String ? nameEl.GetString() : null;
+            if (name != null && Array.IndexOf(AssetNames, name) >= 0) return true;
+        }
+        return false;
+    }
+
+    async Task<UpdateResult> CheckReleases(CancellationToken ct)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, ReleasesApi);
+            request.Headers.UserAgent.ParseAdd("PhotoDesk/" + Current);
+            request.Headers.Accept.ParseAdd("application/vnd.github+json");
+            request.Headers.CacheControl = new() { NoCache = true };
+            using var response = await (client ?? Http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!response.IsSuccessStatusCode) return new("unavailable");
+            if ((response.Content.Headers.ContentLength ?? 0) > MaxReleasesBytes) return new("invalid");
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[16384];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, ct)) > 0)
+            {
+                if (buffer.Length + read > MaxReleasesBytes) return new("invalid");
+                buffer.Write(chunk, 0, read);
+            }
+            using var doc = JsonDocument.Parse(buffer.ToArray());
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return new("invalid");
+            string? bestVersion = null, bestTag = null;
+            foreach (var release in doc.RootElement.EnumerateArray())
+            {
+                if (release.ValueKind != JsonValueKind.Object) continue;
+                if (release.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True) continue;
+                var tag = release.TryGetProperty("tag_name", out var tagEl) && tagEl.ValueKind == JsonValueKind.String ? tagEl.GetString() : null;
+                if (string.IsNullOrEmpty(tag)) continue;
+                var version = tag.StartsWith('v') ? tag[1..] : tag;
+                if (!IsValidVersion(version) || !HasWindowsAsset(release)) continue;
+                if (bestVersion == null || CompareVersions(version, bestVersion) > 0)
+                {
+                    bestVersion = version;
+                    bestTag = tag;
+                }
+            }
+            if (bestVersion == null || bestTag == null) return new("invalid");
+            var state = Compare(bestVersion, Current);
+            if (state != "available") return new(state, bestVersion);
+            downloadPage = Tags + bestTag;
+            latestTag = bestTag;
+            latestVersion = bestVersion;
+            return new(state, bestVersion, CanDownload: true);
+        }
+        catch (JsonException) { return new("invalid"); }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+        {
+            return new("offline");
+        }
+    }
 
     internal static bool IsAllowedDownloadUri(Uri? uri)
     {
@@ -118,12 +273,13 @@ internal sealed class Updates(
         return fallback;
     }
 
-    public async Task<UpdateResult> Check(CancellationToken ct)
+    public async Task<UpdateResult> Check(CancellationToken ct, bool includePrerelease = false)
     {
         downloadPage = Latest;
         latestTag = null;
         latestVersion = null;
         downloadedPath = null;
+        if (includePrerelease) return await CheckReleases(ct);
         try
         {
             // GitHub's latest release page redirects to the tag.
@@ -138,7 +294,7 @@ internal sealed class Updates(
             if (location == null || !location.StartsWith(Tags, StringComparison.Ordinal)) return new("invalid");
             var tag = location[Tags.Length..];
             var version = tag.StartsWith('v') ? tag[1..] : tag;
-            if (!Version.TryParse(version, out var parsed) || parsed.Build < 0 || parsed.ToString(3) != version)
+            if (!IsValidVersion(version) || version.Contains('-'))
                 return new("invalid");
             var state = Compare(version, Current);
             if (state == "available")

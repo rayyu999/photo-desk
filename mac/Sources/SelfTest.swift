@@ -374,6 +374,28 @@ private func testCore() {
         check(invalid.result.state == "invalid", "update invalid tag")
         let unavailable = Updates.parse(status: 200, location: nil, current: "0.14.0")
         check(unavailable.result.state == "unavailable", "update unavailable")
+        let preStable = Updates.parse(status: 302, location: "https://github.com/rayyu999/photo-desk/releases/tag/v0.19.0-rc2", current: "0.18.1")
+        check(preStable.result.state == "invalid", "stable channel rejects prerelease tag")
+        check(Updates.compare("0.19.0-rc1", "0.19.0-rc2") < 0, "prerelease order")
+        check(Updates.compare("0.19.0-rc10", "0.19.0-rc2") > 0, "prerelease numeric order")
+        check(Updates.compare("0.19.0-rc2", "0.19.0") < 0, "prerelease below stable")
+        check(Updates.compare("0.19.0", "0.19.0-rc2") > 0, "stable above prerelease")
+        check(Updates.compare("0.19.0-rc2", "0.18.1") > 0, "prerelease above older stable")
+        let releasesJSON = """
+        [
+          {"tag_name":"v0.19.0-rc1","draft":false,"prerelease":true,"assets":[{"name":"PhotoDesk-macOS-arm64.dmg"}]},
+          {"tag_name":"v0.19.0-rc2","draft":false,"prerelease":true,"assets":[{"name":"PhotoDesk-macOS-arm64.zip"}]},
+          {"tag_name":"v0.19.0-rc3","draft":true,"prerelease":true,"assets":[{"name":"PhotoDesk-macOS-arm64.dmg"}]},
+          {"tag_name":"v0.19.1-rc1","draft":false,"prerelease":true,"assets":[{"name":"Other.dmg"}]},
+          {"tag_name":"v0.18.1","draft":false,"prerelease":false,"assets":[{"name":"PhotoDesk-macOS-arm64.dmg"}]}
+        ]
+        """.data(using: .utf8)!
+        let preList = Updates.parseReleases(data: releasesJSON, current: "0.18.1")
+        check(preList.result.state == "available" && preList.result.latest == "0.19.0-rc2" && preList.result.canDownload &&
+              preList.page?.hasSuffix("/v0.19.0-rc2") == true, "prerelease list picks highest with asset")
+        let preCurrent = Updates.parseReleases(data: releasesJSON, current: "0.19.0-rc2")
+        check(preCurrent.result.state == "current" && !preCurrent.result.canDownload && preCurrent.tag == nil, "prerelease current")
+        check(Updates.parseReleases(data: Data("{}".utf8), current: "0.18.1").result.state == "invalid", "reject malformed release list")
         check(Updates.isAllowedDownloadURL(URL(string: "https://github.com/rayyu999/photo-desk/releases/download/v0.15.0/PhotoDesk-macOS-arm64.dmg")), "allow github.com https")
         check(Updates.isAllowedDownloadURL(URL(string: "https://objects.githubusercontent.com/file")), "allow objects.githubusercontent.com")
         check(Updates.isAllowedDownloadURL(URL(string: "https://release-assets.githubusercontent.com/file")), "allow release-assets.githubusercontent.com")

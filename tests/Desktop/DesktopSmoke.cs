@@ -98,8 +98,8 @@ internal static class DesktopSmoke
                 await WaitFor(window.Browser, "!q('#settingsDialog').open");
                 response = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 await Evaluate(window.Browser, "hit('#settings');hit('#checkUpdate')");
-                response.SetResult(UpdateTests.Redirect(UpdateTests.Releases + "tag/v" + Updates.Current));
-                await WaitFor(window.Browser, "q('#updateStatus').textContent.includes('已是最新') && q('#updateTime').textContent && q('#releaseActions').hidden");
+                response.SetResult(UpdateTests.Redirect(UpdateTests.Releases + "tag/v0.0.1"));
+                await WaitFor(window.Browser, "q('#updateStatus').textContent.includes('无需更新') && q('#updateTime').textContent && q('#releaseActions').hidden");
                 await Evaluate(window.Browser, "hit('#closeSettings')");
                 if (handler.Calls != 3 || opened.Count != 1)
                     throw new Exception("Incorrect browser request");
@@ -423,7 +423,7 @@ internal static class DesktopSmoke
         await Wait("document.querySelectorAll('.tile').length < 60 && document.querySelectorAll('.tile').length > 2");
         await Eval("hit('#settings');key('5');key('Delete');key('ArrowRight')");
         await Wait("q('#settingsDialog').open && !q('#checkUpdate').disabled && q('#appVersion').textContent==='当前版本 v" + Updates.Current + "'");
-        await Wait("!q('#keys') && q('#shortcutsTitle').textContent==='选片快捷键' && document.querySelectorAll('#shortcutList kbd').length===16 && q('#metaSyncFile')?.checked===true");
+        await Wait("!q('#keys') && q('#shortcutsTitle').textContent==='选片快捷键' && document.querySelectorAll('#shortcutList kbd').length===16 && q('#metaSyncFile')?.checked===true && !q('#includePrereleaseWrap').hidden && q('#includePrerelease')?.checked===false");
         // Keep DesktopSmoke's original sample copies byte-identical for VerifyFiles(); XMP writeback is covered by MetadataWriteTests.
         await Eval("hit('#metaSyncFile')");
         await Wait("q('#metaSyncFile')?.checked===false");

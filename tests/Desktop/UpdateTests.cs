@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using PhotoDesk;
@@ -41,14 +42,24 @@ internal static class UpdateTests
         string location = Releases + "tag/v0.10.0";
         using var client = new HttpClient(new Stub(_ => Task.FromResult(Redirect(location))));
         var updates = new Updates(client, url => opened = url);
-        Check(Updates.Current == typeof(Updates).Assembly.GetName().Version!.ToString(3), "version from app");
+        var info = typeof(Updates).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
+        Check(info != null && Updates.Current == info, "version from app");
         Check(Updates.Compare("0.10.0", "0.9.9") == "available", "numeric version order");
+        Check(Updates.Compare("0.19.0-rc2", "0.19.0-rc1") == "available", "prerelease order");
+        Check(Updates.Compare("0.19.0-rc10", "0.19.0-rc2") == "available", "prerelease numeric order");
+        Check(Updates.Compare("0.19.0", "0.19.0-rc2") == "available", "stable above prerelease");
+        Check(Updates.Compare("0.19.0-rc2", "0.19.0") == "ahead", "prerelease below stable");
+        Check(Updates.Compare("0.19.0-rc2", "0.18.1") == "available", "prerelease above older stable");
         location = Releases + "tag/v99.1.2";
         var available = await updates.Check(default);
         Check(available == new UpdateResult("available", "99.1.2", true) && opened == null, "check never opens a browser");
         Check(updates.OpenRelease() && opened == location, "open specific release on request");
-        location = Releases + "tag/v" + Updates.Current;
-        Check((await updates.Check(default)) == new UpdateResult("current", Updates.Current, false), "same version");
+        location = Releases + "tag/v" + Updates.Current.Split('-')[0];
+        var sameBase = await updates.Check(default);
+        if (Updates.Current.Contains('-'))
+            Check(sameBase == new UpdateResult("ahead", Updates.Current.Split('-')[0], false), "prerelease local ahead of stable base");
+        else
+            Check(sameBase == new UpdateResult("current", Updates.Current, false), "same version");
         location = Releases + "tag/0.0.1";
         Check((await updates.Check(default)) == new UpdateResult("ahead", "0.0.1", false), "newer local build");
         foreach (var bad in new[] { "v9.2.3-rc.1", "9.0", "9.0.1.0", "v9.0.1/other", "v1.2.3?x", "01.2.3", "v999999999999.0.1" })
@@ -66,6 +77,37 @@ internal static class UpdateTests
         Check((await new Updates(slow).Check(default)).State == "offline", "timeout");
         using var error = new HttpClient(new Stub(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden))));
         Check((await new Updates(error).Check(default)).State == "unavailable", "HTTP failure");
+
+        // Release list including pre-releases
+        const string api = "https://api.github.com/repos/rayyu999/photo-desk/releases?per_page=30";
+        const string releasesJson = """
+        [
+          {"tag_name":"v99.1.1","draft":false,"prerelease":false,"assets":[{"name":"PhotoDesk-Windows-x64.exe"}]},
+          {"tag_name":"v99.1.2-rc2","draft":false,"prerelease":true,"assets":[{"name":"PhotoDesk-Windows-x64-Setup.exe"}]},
+          {"tag_name":"v99.1.2-rc10","draft":false,"prerelease":true,"assets":[{"name":"PhotoDesk-Windows-x64.exe"}]},
+          {"tag_name":"v99.1.9-rc1","draft":false,"prerelease":true,"assets":[{"name":"Other.dmg"}]},
+          {"tag_name":"v99.9.0","draft":true,"prerelease":false,"assets":[{"name":"PhotoDesk-Windows-x64.exe"}]}
+        ]
+        """;
+        string? preOpened = null;
+        using var preClient = new HttpClient(new RouterStub((req, _) =>
+        {
+            var u = req.RequestUri!.AbsoluteUri;
+            if (req.Method == HttpMethod.Head && u == Releases + "latest")
+                return Task.FromResult(Redirect(Releases + "tag/v99.1.1"));
+            if (req.Method == HttpMethod.Get && u == api)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(releasesJson) });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }));
+        var preUpdates = new Updates(preClient, url => preOpened = url);
+        var stableOnly = await preUpdates.Check(default);
+        Check(stableOnly == new UpdateResult("available", "99.1.1", true), "stable check ignores prereleases");
+        var latestPre = await preUpdates.Check(default, includePrerelease: true);
+        Check(latestPre == new UpdateResult("available", "99.1.2-rc10", true), "prerelease list picks highest with asset");
+        Check(preUpdates.OpenRelease() && preOpened == Releases + "tag/v99.1.2-rc10", "prerelease release page");
+        using var badApi = new HttpClient(new RouterStub((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") })));
+        Check((await new Updates(badApi).Check(default, includePrerelease: true)).State == "invalid", "reject malformed release list");
 
         // URL allowlist and SHA-256 parsing
         Check(Updates.IsAllowedDownloadUri(new Uri("https://github.com/rayyu999/photo-desk/releases/download/v99.1.2/PhotoDesk-Windows-x64-Setup.exe")), "allow github.com");

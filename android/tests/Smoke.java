@@ -81,6 +81,12 @@ public final class Smoke extends Activity implements Library.Host {
     private Uri tree(File dir){ return DocumentsContract.buildTreeDocumentUri(Fixtures.AUTH,dir.getName()); }
     private void runTests() throws Exception {
         if(!getPackageName().endsWith(".tests"))throw new AssertionError();
+        expect(Updates.compare("0.19.0-rc2","0.19.0-rc1")>0,"prerelease order");
+        expect(Updates.compare("0.19.0-rc10","0.19.0-rc2")>0,"prerelease numeric order");
+        expect(Updates.compare("0.19.0","0.19.0-rc2")>0,"stable above prerelease");
+        expect(Updates.compare("0.19.0-rc1","0.19.0")<0,"prerelease below stable");
+        expect(Updates.compare("0.20.0-rc1","0.19.0")>0,"next minor prerelease above stable");
+        expect(Updates.parseVersion("0.19.0-rc2")!=null&&Updates.parseVersion("01.2.3")==null,"version validation");
         deleteDatabase("photos.db");
         File folder=Files.createTempDirectory(getFilesDir().toPath(),"input").toFile();
         File output=Files.createTempDirectory(getFilesDir().toPath(),"output").toFile();

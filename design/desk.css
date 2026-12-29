@@ -288,6 +288,10 @@ dialog button{user-select:none}
 #settingsDialog strong{font-size:16px;font-weight:600}
 #appVersion{margin-top:3px}
 #updateStatus.available{font-weight:600;color:var(--text)}
+.updatePref{margin:-4px 0 12px;align-items:flex-start;cursor:pointer;user-select:none;-webkit-user-select:none}
+.updatePref[hidden]{display:none}
+.updatePref b{display:block;font-weight:600;color:var(--text);font-size:12.5px;line-height:1.35}
+.updatePref small{font-size:11.5px;line-height:1.4;margin-top:1px}
 .updateProgress{display:flex;flex-direction:column;gap:6px;margin:10px 0 6px}
 .updateProgress[hidden]{display:none}
 #updateProgress{width:100%;height:6px;accent-color:var(--ink)}
