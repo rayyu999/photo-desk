@@ -10,7 +10,7 @@
 ## 构建、校验与发版规范
 
 - **优先使用 GitHub Actions 远程编译与发版**（[ci.yml](.github/workflows/ci.yml)、[release.yml](.github/workflows/release.yml)），不要在本机交叉编译 Windows、从旧安装包提取 `Wizard.exe` 或手动上传大体积发布资产。
-- **日常验证**：改动推送到 `main` 或发起 PR 后，由 `ci.yml` 自动并行验证前端资源、`windows-latest` 原生编译 + 全量单测 + WebView2 / NSIS 安装测试、`macos-15` arm64 构建 + `--self-test` / `--smoke-test`，以及 Android APK 编译。本机开发可按需先跑 `node --check` 或 `./mac/build.sh` 快速自测。
+- **日常验证**：改动推送到 `main` 或发起 PR 后，由 `ci.yml` 自动并行验证前端资源、`windows-latest` 原生编译 + 全量单测 + WebView2 / NSIS 安装测试、`macos-26` arm64 构建 + `--self-test` / `--smoke-test`，以及 Android APK 编译。本机开发可按需先跑 `node --check` 或 `./mac/build.sh` 快速自测。
 - **标准发版流程**（仅在用户明确要求发版时执行，绝不覆盖既有 Release）：
   1. 同步更新三端版本号与文档链接：[app/PhotoDesk.csproj](app/PhotoDesk.csproj)（`<Version>`）、[mac/Info.plist](mac/Info.plist)（`CFBundleShortVersionString` 与 `CFBundleVersion`）、[android/AndroidManifest.xml](android/AndroidManifest.xml)（`versionName` 与递增 `versionCode`）、[README.md](README.md)、[android/README.md](android/README.md) 与 [CONTEXT.md](CONTEXT.md)。
   2. 提交推送 `main` 并确认 `ci.yml` 通过；随后打带注释的语义化标签并推送（`git tag -a vX.Y.Z -m "Photo Desk vX.Y.Z" && git push origin vX.Y.Z`）。

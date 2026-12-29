@@ -165,7 +165,7 @@ JPEG 质量可在 60–100 之间调节。原图档默认 100，固定档默认 
 
 仓库已配置三端云端 CI 与发布流水线，推荐优先通过 GitHub Actions 完成构建、测试与发版：
 
-- **日常 CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）**：推送 `main` 或发起 PR 时，自动并行运行前端资源与图标校验、Windows `windows-latest` 原生构建（`build.ps1 -Installer -Test`，含重编 WPF `Wizard.exe`、全量单测、WebView2 界面与 NSIS 安装测试）、macOS `macos-15` arm64 DMG 与自检，以及 Android APK 编译。
+- **日常 CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）**：推送 `main` 或发起 PR 时，自动并行运行前端资源与图标校验、Windows `windows-latest` 原生构建（`build.ps1 -Installer -Test`，含重编 WPF `Wizard.exe`、全量单测、WebView2 界面与 NSIS 安装测试）、macOS `macos-26` arm64 DMG 与自检，以及 Android APK 编译。
 - **自动发版（[.github/workflows/release.yml](.github/workflows/release.yml)）**：同步更新 [app/PhotoDesk.csproj](app/PhotoDesk.csproj)、[mac/Info.plist](mac/Info.plist)、[android/AndroidManifest.xml](android/AndroidManifest.xml) 版本号并推送 `vX.Y.Z` 标签后，云端自动校验三端版本一致、并行构建 4 个安装包、使用仓库 Secrets（`ANDROID_KEYSTORE_B64`、`ANDROID_KEYSTORE_PASS`）以正式证书签名并校验证书指纹、生成 `SHA256SUMS.txt` 并发布 GitHub Release。亦可在 Actions 页面手动触发 `workflow_dispatch`（默认 `publish=false` 仅演练出包）。
 
 ## 设计资料
