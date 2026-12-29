@@ -177,8 +177,10 @@ public final class MainActivity extends Activity {
                     else work.execute(()->library.configureOutput(msg,null));
                     break;
                 case "exportFrames":
+                case "exportContactSheet":
                     Uri output=library.outputs.current();
                     if (output==null || msg.optBoolean("chooseFolder")) chooseOutput(msg);
+                    else if ("exportContactSheet".equals(action)) work.execute(()->library.exportContactSheet(output,msg));
                     else work.execute(()->library.export(output,msg));
                     break;
                 case "stopFrames": library.stopFrames = true; break;
@@ -366,6 +368,7 @@ public final class MainActivity extends Activity {
             JSONObject job = exporting;
             exporting = null;
             if ("setFrameFolder".equals(job.optString("action"))) work.execute(()->library.configureOutput(job,uri));
+            else if ("exportContactSheet".equals(job.optString("action"))) work.execute(() -> library.exportContactSheet(uri, job));
             else work.execute(() -> library.export(uri, job));
         }
     }

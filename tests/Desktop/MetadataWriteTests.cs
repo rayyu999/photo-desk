@@ -188,6 +188,57 @@ static class MetadataWriteTests
             Check(frameRtXmp.Rating == 4 && frameRtXmp.Film == "Kodak Portra 400 (120)" &&
                   frameRtXmp.Tags is { Length: 2 } && frameRtXmp.Tags[0] == "胶片框" && frameRtXmp.Tags[1] == "人像",
                 "Windows InjectFrameExif preserves rating, tags and film");
+
+            // 7. Film Roll XMP dual-write (photodesk:Roll + dc:subject Roll:) & ContactSheet layout/export
+            var rollJpg = PhotoMetadata.PatchJpeg(originalBytes, true, "Konica Hexar AF", true, "Konica 35mm F2",
+                hasFilm: true, film: "Kodak Portra 400", hasRating: true, rating: 5,
+                hasTags: true, tags: ["京都"], hasRoll: true, roll: "2026.10 · 京都秋游");
+            var parsedRoll = PhotoMetadata.ReadJpegXmp(rollJpg);
+            Check(parsedRoll.HasRoll && parsedRoll.Roll == "2026.10 · 京都秋游" &&
+                  parsedRoll.Film == "Kodak Portra 400" && parsedRoll.Rating == 5 &&
+                  parsedRoll.Tags is { Length: 1 } && parsedRoll.Tags[0] == "京都",
+                "Windows JPEG XMP writes and reads photodesk:Roll without mixing Roll: into tags");
+            // Updating normal tags preserves Roll
+            var rollTagsUpdated = PhotoMetadata.PatchJpeg(rollJpg, false, null, false, null, hasTags: true, tags: ["扫街"]);
+            var parsedRoll2 = PhotoMetadata.ReadJpegXmp(rollTagsUpdated);
+            Check(parsedRoll2.Roll == "2026.10 · 京都秋游" && parsedRoll2.Film == "Kodak Portra 400" &&
+                  parsedRoll2.Tags is { Length: 1 } && parsedRoll2.Tags[0] == "扫街",
+                "Windows updating tags preserves Roll and Film");
+            // Clearing Roll removes Roll: keyword while keeping Film & tags
+            var rollCleared = PhotoMetadata.PatchJpeg(rollTagsUpdated, false, null, false, null, hasRoll: true, roll: "");
+            var parsedRoll3 = PhotoMetadata.ReadJpegXmp(rollCleared);
+            Check(parsedRoll3.Roll == null && parsedRoll3.Film == "Kodak Portra 400" &&
+                  parsedRoll3.Tags is { Length: 1 } && parsedRoll3.Tags[0] == "扫街",
+                "Windows clearing Roll preserves Film and normal tags");
+            // Lightroom dc:subject Roll: fallback
+            var lrRollOnly = Encoding.UTF8.GetBytes("""
+                <?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+                <x:xmpmeta xmlns:x="adobe:ns:meta/">
+                  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+                    <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+                      <dc:subject><rdf:Bag><rdf:li>人像</rdf:li><rdf:li>Roll:京都 01</rdf:li></rdf:Bag></dc:subject>
+                    </rdf:Description>
+                  </rdf:RDF>
+                </x:xmpmeta>
+                <?xpacket end="w"?>
+                """);
+            var parsedLrRoll = PhotoMetadata.ReadXmpData(lrRollOnly);
+            Check(parsedLrRoll.HasRoll && parsedLrRoll.Roll == "京都 01" &&
+                  parsedLrRoll.Tags is { Length: 1 } && parsedLrRoll.Tags[0] == "人像",
+                "Windows reads dc:subject Roll: fallback without photodesk namespace");
+            // ContactSheet layout & actual WPF render export
+            var csOutDir = Directory.CreateDirectory(Path.Combine(dir, "contact-sheets")).FullName;
+            var csPhoto = catalog.Photos.Values.Single(p => p.Path == jpgCopy);
+            var csOpts = new ContactSheetOptions("2026.10 · 京都秋游", "Kodak Portra 400 · Hexar AF",
+                "auto", "kodak-portra-400", "black", 4, 2400, true, true, 1, false, "jpg", 92,
+                "Konica Hexar AF", "Konica 35mm F2", "Kodak Portra 400", "2026.10 · 京都秋游");
+            int csProg = 0;
+            var csFile = ContactSheet.Write([csPhoto], csOutDir, csOpts, (_, _) => csProg++, default);
+            Check(csProg == 1 && File.Exists(csFile) && csFile.EndsWith("-全览图.jpg", StringComparison.OrdinalIgnoreCase),
+                "Windows ContactSheet exports black-paper 135 sheet");
+            var csXmp = PhotoMetadata.ReadJpegXmp(File.ReadAllBytes(csFile));
+            Check(csXmp.Roll == "2026.10 · 京都秋游" && csXmp.Film == "Kodak Portra 400",
+                "Windows ContactSheet JPEG preserves roll & film XMP metadata");
         }
     }
 

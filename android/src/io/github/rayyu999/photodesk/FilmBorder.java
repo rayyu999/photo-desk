@@ -18,11 +18,11 @@ import java.util.Locale;
 final class FilmBorder {
     private FilmBorder() {}
 
-    private static int rgb(int hex) {
+    static int rgb(int hex) {
         return 0xFF000000 | (hex & 0x00FFFFFF);
     }
 
-    private static Typeface brandTypeface(String family) {
+    static Typeface brandTypeface(String family) {
         if ("kodak".equals(family) || "cine".equals(family)) {
             return Typeface.create("sans-serif-condensed", Typeface.BOLD);
         }
@@ -32,7 +32,7 @@ final class FilmBorder {
         return Typeface.create("sans-serif", Typeface.BOLD);
     }
 
-    private static void drawTriangle(Canvas canvas, float x, float cy, float size, Paint paint) {
+    static void drawTriangle(Canvas canvas, float x, float cy, float size, Paint paint) {
         Path p = new Path();
         p.moveTo(x, cy - size * 0.52f);
         p.lineTo(x + size, cy);
@@ -41,8 +41,8 @@ final class FilmBorder {
         canvas.drawPath(p, paint);
     }
 
-    private static void drawDxBarcode(Canvas canvas, String type, float startX, float yTop,
-                                      float unit, int inkColor) {
+    static void drawDxBarcode(Canvas canvas, String type, float startX, float yTop,
+                              float unit, int inkColor) {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         p.setStyle(Paint.Style.FILL);
         p.setColor(inkColor);

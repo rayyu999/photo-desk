@@ -508,14 +508,24 @@ function setupFrames({library,source,send,getCurrent}) {
 
   // Only the native host holds directory handles. A one-off choice lasts for
   // one export request and never changes the saved preference.
-  let folders={},once=false,retryItems=null;
+  let folders={},once=false,retryItems=null,retryAction='exportFrames',retryOptions=null;
+  const folderListeners=[];
   const pinned=()=>!!folders.pinned&&!folders.preferLast;
   const destination=()=>once?null:pinned()?folders.pinned:folders.last;
-  function showFolder(){
+  function getFolderSummary(){
     const name=destination();
-    $('frameFolderMode').textContent=once?'仅本次另选':pinned()?'固定默认':name?'上次导出':'选择';
-    $('frameFolderName').textContent=name||(once?'导出时选择文件夹':'首次导出时选择文件夹');
-    $('frameDestination').title=name||'设置导出位置';
+    return {
+      mode:once?'仅本次另选':pinned()?'固定默认':name?'上次导出':'选择',
+      name:name||(once?'导出时选择文件夹':'首次导出时选择文件夹'),
+      title:name||'设置导出位置',
+      once,folders
+    };
+  }
+  function showFolder(){
+    const info=getFolderSummary();
+    $('frameFolderMode').textContent=info.mode;
+    $('frameFolderName').textContent=info.name;
+    $('frameDestination').title=info.title;
     $('framePinned').querySelector('small').textContent=folders.pinned||'选择一个文件夹作为默认位置';
     $('frameLast').querySelector('small').textContent=folders.last||'首次导出后自动记住';
     pressed($('framePinned'),!once&&pinned());
@@ -523,6 +533,7 @@ function setupFrames({library,source,send,getCurrent}) {
     pressed($('frameOnce'),once);
     $('frameForget').hidden=!folders.pinned&&!folders.last;
     $('framePickFolder').hidden=!folders.pinned;
+    for(const fn of folderListeners)fn(info);
   }
   $('frameDestination').onclick=()=>folderDialog.showModal();
   $('frameFolderClose').onclick=()=>folderDialog.close();
@@ -543,30 +554,35 @@ function setupFrames({library,source,send,getCurrent}) {
   $('frameForget').onclick=()=>configure('clear');
   function start(action,items,extra={}){
     operation=action;
-    $('frameStatusTitle').textContent=action==='pickFrames'?'添加图片':action==='setFrameFolder'?'导出位置':'导出相框';
+    const isSheet=action==='exportContactSheet';
+    $('frameStatusTitle').textContent=action==='pickFrames'?'添加图片':action==='setFrameFolder'?'导出位置':isSheet?'导出胶片全览图':'导出相框';
     $('frameDetails').textContent=action==='pickFrames'?'请选择图片…':action==='setFrameFolder'?
       (extra.mode==='pick'?'请选择默认导出文件夹…':'正在更新导出位置…'):
-      destination()&&!extra.chooseFolder?'正在导出到 '+destination():'请选择导出文件夹…';
+      destination()&&!extra.chooseFolder?(isSheet?'正在生成全览图并导出到 '+destination():'正在导出到 '+destination()):'请选择导出文件夹…';
     $('frameProgress').hidden=false;$('frameProgress').removeAttribute('value');
     $('frameIssues').hidden=$('frameRetry').hidden=true;
     $('frameFinish').disabled=false;$('frameFinish').textContent='停止';
     status.showModal();
     retryItems=items?Array.from(items):null;
+    retryAction=action;
+    retryOptions=isSheet?(extra.contactOptions||null):null;
     if(items){
       const startOverride=extra.startOffset!=null?settings.filmStart+extra.startOffset:undefined;
-      send(action,{items:items.map(p=>({id:p.id,version:p.version})),options:options(startOverride),chooseFolder:once||!!extra.chooseFolder});
+      const exportOpts=isSheet?extra.contactOptions:options(startOverride);
+      send(action,{items:items.map(p=>({id:p.id,version:p.version})),options:exportOpts,chooseFolder:once||!!extra.chooseFolder});
       once=false;showFolder();
     }else send(action,extra);
   }
   function finish({added=[],saved=[],issues=[],directory,dismissed,cancelled,folderError,warning}){
-    const picking=operation==='pickFrames',configuring=operation==='setFrameFolder';
+    const picking=operation==='pickFrames',configuring=operation==='setFrameFolder',wasSheet=operation==='exportContactSheet';
     operation='';
     const retry=folderError&&!saved.length&&!cancelled&&retryItems;
-    if(!retry)retryItems=null;
+    if(!retry){retryItems=null;retryOptions=null}
     if(added.length)add(added);
     if(dismissed||(picking&&!issues.length&&!cancelled)){status.close();return}
     $('frameRetry').hidden=!retry;
     $('frameStatusTitle').textContent=retry?'导出目录不可用':configuring?'无法设置导出位置':
+      wasSheet?((cancelled?'已停止 · ':'')+(saved.length?'已导出胶片全览图':'未能导出全览图')+(issues.length?'，跳过 '+issues.length+' 项':'')):
       (cancelled?'已停止 · ':'')+(picking?'已读取 '+added.length:'已导出 '+saved.length)+' 张'+
       (issues.length?'，跳过 '+issues.length+' 项':'');
     $('frameDetails').textContent=[saved.length===1?saved[0]:directory,warning].filter(Boolean).join(' · ');
@@ -585,7 +601,10 @@ function setupFrames({library,source,send,getCurrent}) {
   $('frameFinish').onclick=stop;
   $('frameRetry').onclick=()=>{
     if(!retryItems)return;
-    status.close();start('exportFrames',retryItems,{chooseFolder:true});
+    const act=retryAction==='exportContactSheet'?'exportContactSheet':'exportFrames';
+    const opts=retryOptions;
+    status.close();
+    start(act,retryItems,{chooseFolder:true,contactOptions:opts});
   };
   if(send){
     $('frameFiles').onclick=()=>start('pickFrames');
@@ -620,7 +639,7 @@ function setupFrames({library,source,send,getCurrent}) {
       }else if(type==='frameProgress'){
         $('frameProgress').max=data.total;
         $('frameProgress').value=data.current;
-        $('frameDetails').textContent=(operation==='pickFrames'?'已读取 ':'已处理 ')+data.current+' / '+data.total;
+        $('frameDetails').textContent=(operation==='pickFrames'?'已读取 ':operation==='exportContactSheet'?'正在排版第 ':'已处理 ')+data.current+' / '+data.total+(operation==='exportContactSheet'?' 张…':'');
       }else if(type==='frameResult')finish(data);
     });
   }else{
@@ -639,5 +658,19 @@ function setupFrames({library,source,send,getCurrent}) {
     $('frameExport').onclick=()=>simulate(queue.length);
   }
   controls();render();showFolder();
+  syncShortcut.openFolderDialog=()=>folderDialog.showModal();
+  syncShortcut.getFolderSummary=getFolderSummary;
+  syncShortcut.onFolderChange=fn=>{if(typeof fn==='function')folderListeners.push(fn)};
+  syncShortcut.startContactSheet=(items,contactOptions)=>{
+    if(send)start('exportContactSheet',items,{contactOptions});
+  };
+  syncShortcut.simulateContactSheet=(n,title)=>{
+    folders.last=destination()||'示例图片 / 导出';
+    once=false;showFolder();
+    status.showModal();
+    operation='exportContactSheet';
+    finish({saved:[(title||'胶片全览')+'-全览图.jpg（样片演示，未写入文件）'],directory:'样片演示，未写入文件'});
+    $('frameStatusTitle').textContent='已模拟导出全览图（'+n+' 张）';
+  };
   return syncShortcut;
 }

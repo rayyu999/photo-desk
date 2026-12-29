@@ -209,6 +209,9 @@ final class Library {
         String film = gearOverrideOf(src, "filmOverride");
         if (film != null) dst.put("filmOverride", film);
         else dst.remove("filmOverride");
+        String roll = gearOverrideOf(src, "rollOverride");
+        if (roll != null) dst.put("rollOverride", roll);
+        else dst.remove("rollOverride");
     }
     static JSONObject show(JSONObject p) throws Exception {
         JSONObject row = new JSONObject();
@@ -221,22 +224,27 @@ final class Library {
         Object exifCamera = rawInfo != null && !rawInfo.isNull("camera") ? rawInfo.opt("camera") : JSONObject.NULL;
         Object exifLens = rawInfo != null && !rawInfo.isNull("lens") ? rawInfo.opt("lens") : JSONObject.NULL;
         Object exifFilm = rawInfo != null && !rawInfo.isNull("film") ? rawInfo.opt("film") : JSONObject.NULL;
+        Object exifRoll = rawInfo != null && !rawInfo.isNull("roll") ? rawInfo.opt("roll") : JSONObject.NULL;
         String camOv = gearOverrideOf(p, "cameraOverride");
         String lensOv = gearOverrideOf(p, "lensOverride");
         String filmOv = gearOverrideOf(p, "filmOverride");
-        if (rawInfo != null && (camOv != null || lensOv != null || filmOv != null)) {
+        String rollOv = gearOverrideOf(p, "rollOverride");
+        if (rawInfo != null && (camOv != null || lensOv != null || filmOv != null || rollOv != null)) {
             JSONObject info = copy(rawInfo);
             if (camOv != null) info.put("camera", camOv.isEmpty() ? JSONObject.NULL : camOv);
             if (lensOv != null) info.put("lens", lensOv.isEmpty() ? JSONObject.NULL : lensOv);
             if (filmOv != null) info.put("film", filmOv.isEmpty() ? JSONObject.NULL : filmOv);
+            if (rollOv != null) info.put("roll", rollOv.isEmpty() ? JSONObject.NULL : rollOv);
             row.put("info", info);
         }
         row.put("exifCamera", exifCamera);
         row.put("exifLens", exifLens);
         row.put("exifFilm", exifFilm);
+        row.put("exifRoll", exifRoll);
         row.put("cameraOverride", camOv == null ? JSONObject.NULL : camOv);
         row.put("lensOverride", lensOv == null ? JSONObject.NULL : lensOv);
         row.put("filmOverride", filmOv == null ? JSONObject.NULL : filmOv);
+        row.put("rollOverride", rollOv == null ? JSONObject.NULL : rollOv);
         return row;
     }
     private JSONArray roots() {
@@ -302,7 +310,7 @@ final class Library {
                     if (exifGen.get() != gen) break;
                     JSONObject updated = album.applyGear(id, row.optLong("bytes"), row.optLong("modified"), gear);
                     dirty = true;
-                    if (updated != null && (!gear.isNull("camera") || !gear.isNull("lens") || !gear.isNull("film") || !gear.isNull("location"))) {
+                    if (updated != null && (!gear.isNull("camera") || !gear.isNull("lens") || !gear.isNull("film") || !gear.isNull("roll") || !gear.isNull("location"))) {
                         JSONObject live = lookup(id);
                         if (live == null || live.optBoolean("trashed")) continue;
                         batch.put(present(live));
@@ -441,7 +449,8 @@ final class Library {
                                         boolean hasLens, String lens,
                                         boolean hasFilm, String film,
                                         boolean hasStars, int stars,
-                                        boolean hasTags, List<String> tags) throws Exception {
+                                        boolean hasTags, List<String> tags,
+                                        boolean hasRoll, String roll) throws Exception {
         String name = p.getString("file");
         boolean isJpeg = PhotoMetadata.isJpegName(name);
         JSONObject info = copy(next.getJSONObject("info"));
@@ -455,7 +464,7 @@ final class Library {
                         ? smb.readBytes(srv, share, remotePath, MAX_JPEG_WRITE_BYTES)
                         : webdav.readBytes(srv, remotePath, MAX_JPEG_WRITE_BYTES);
                 byte[] patched = PhotoMetadata.patchJpeg(original, hasCamera, cam, hasLens, lens, hasFilm, film,
-                        hasStars, stars, hasTags, tags);
+                        hasStars, stars, hasTags, tags, hasRoll, roll);
                 if ("smb".equals(kind)) smb.writeFileAtomic(srv, share, remotePath, patched);
                 else webdav.writeFileAtomic(srv, remotePath, patched);
                 RemoteEntry updated = "smb".equals(kind)
@@ -476,6 +485,11 @@ final class Library {
                     String f = PhotoMetadata.cleanMeta(film);
                     info.put("film", f == null ? JSONObject.NULL : f);
                     next.remove("filmOverride");
+                }
+                if (hasRoll) {
+                    String r = PhotoMetadata.cleanMeta(roll);
+                    info.put("roll", r == null ? JSONObject.NULL : r);
+                    next.remove("rollOverride");
                 }
                 next.put("info", info);
                 return "exif";
@@ -502,7 +516,7 @@ final class Library {
                     } catch (Exception ignored) { }
                 }
                 byte[] merged = PhotoMetadata.mergeXmpData(existing, hasCamera, cam, hasLens, lens, embCam, embLens, true,
-                        hasFilm, film, hasStars, stars, hasTags, tags);
+                        hasFilm, film, hasStars, stars, hasTags, tags, hasRoll, roll);
                 if (merged != null) {
                     if ("smb".equals(kind)) smb.writeFileAtomic(srv, share, sidecarRel, merged);
                     else webdav.writeFileAtomic(srv, sidecarRel, merged);
@@ -530,6 +544,11 @@ final class Library {
                     info.put("film", f == null ? JSONObject.NULL : f);
                     next.remove("filmOverride");
                 }
+                if (hasRoll) {
+                    String r = roll == null ? null : PhotoMetadata.cleanMeta(roll);
+                    info.put("roll", r == null ? JSONObject.NULL : r);
+                    next.remove("rollOverride");
+                }
                 next.put("info", info);
                 return "xmp";
             }
@@ -538,7 +557,7 @@ final class Library {
             if (isJpeg) {
                 byte[] original = docs.readBytes(uri, MAX_JPEG_WRITE_BYTES);
                 byte[] patched = PhotoMetadata.patchJpeg(original, hasCamera, cam, hasLens, lens, hasFilm, film,
-                        hasStars, stars, hasTags, tags);
+                        hasStars, stars, hasTags, tags, hasRoll, roll);
                 docs.writeBytesSafe(uri, patched, original);
                 FileInfo updated = docs.stat(uri);
                 String hash = updated.date > 0 && updated.size > 0 ? null : docs.hash(uri);
@@ -560,6 +579,11 @@ final class Library {
                     info.put("film", f == null ? JSONObject.NULL : f);
                     next.remove("filmOverride");
                 }
+                if (hasRoll) {
+                    String r = PhotoMetadata.cleanMeta(roll);
+                    info.put("roll", r == null ? JSONObject.NULL : r);
+                    next.remove("rollOverride");
+                }
                 next.put("info", info);
                 return "exif";
             } else {
@@ -577,7 +601,7 @@ final class Library {
                     } catch (Exception ignored) { }
                 }
                 byte[] merged = PhotoMetadata.mergeXmpData(existing, hasCamera, cam, hasLens, lens, embCam, embLens, true,
-                        hasFilm, film, hasStars, stars, hasTags, tags);
+                        hasFilm, film, hasStars, stars, hasTags, tags, hasRoll, roll);
                 if (merged != null) {
                     FileInfo xst = docs.createOrUpdateChild(parent,
                             existingInfo != null ? existingInfo.name : sidecarName,
@@ -602,6 +626,11 @@ final class Library {
                     info.put("film", f == null ? JSONObject.NULL : f);
                     next.remove("filmOverride");
                 }
+                if (hasRoll) {
+                    String r = roll == null ? null : PhotoMetadata.cleanMeta(roll);
+                    info.put("roll", r == null ? JSONObject.NULL : r);
+                    next.remove("rollOverride");
+                }
                 next.put("info", info);
                 return "xmp";
             }
@@ -621,8 +650,8 @@ final class Library {
                 JSONObject input = items.getJSONObject(i);
                 JSONObject p = ticket(input,false);
                 boolean hasStars = input.has("stars"), hasTags = input.has("tags");
-                boolean hasCamera = input.has("camera"), hasLens = input.has("lens"), hasFilm = input.has("film");
-                if (!hasStars && !hasTags && !hasCamera && !hasLens && !hasFilm) throw new IOException("没有要保存的更改");
+                boolean hasCamera = input.has("camera"), hasLens = input.has("lens"), hasFilm = input.has("film"), hasRoll = input.has("roll");
+                if (!hasStars && !hasTags && !hasCamera && !hasLens && !hasFilm && !hasRoll) throw new IOException("没有要保存的更改");
                 JSONObject next = copy(p);
                 if (hasStars) {
                     Object raw = input.opt("stars");
@@ -651,7 +680,12 @@ final class Library {
                     if (film == null) next.remove("filmOverride");
                     else next.put("filmOverride", film);
                 }
-                if (writeFile && (hasCamera || hasLens || hasFilm || hasStars || hasTags)) {
+                if (hasRoll) {
+                    String roll = cleanGearValue(input.opt("roll"));
+                    if (roll == null) next.remove("rollOverride");
+                    else next.put("rollOverride", roll);
+                }
+                if (writeFile && (hasCamera || hasLens || hasFilm || hasRoll || hasStars || hasTags)) {
                     verifyWritableForGear(p);
                     anyGearWrite = true;
                 } else {
@@ -668,8 +702,8 @@ final class Library {
                     JSONObject input = inputs.get(i);
                     JSONObject next = prepared.get(i);
                     boolean hasStars = input.has("stars"), hasTags = input.has("tags");
-                    boolean hasCamera = input.has("camera"), hasLens = input.has("lens"), hasFilm = input.has("film");
-                    if (hasCamera || hasLens || hasFilm || hasStars || hasTags) {
+                    boolean hasCamera = input.has("camera"), hasLens = input.has("lens"), hasFilm = input.has("film"), hasRoll = input.has("roll");
+                    if (hasCamera || hasLens || hasFilm || hasRoll || hasStars || hasTags) {
                         if (next.optBoolean("mediaOnly")) {
                             skippedCount++;
                             skippedReason = "系统相册原图受安卓权限限制仅保存到图库";
@@ -677,10 +711,11 @@ final class Library {
                             String cam = hasCamera ? cleanGearValue(input.opt("camera")) : null;
                             String lens = hasLens ? cleanGearValue(input.opt("lens")) : null;
                             String film = hasFilm ? cleanGearValue(input.opt("film")) : null;
+                            String roll = hasRoll ? cleanGearValue(input.opt("roll")) : null;
                             int stars = hasStars ? next.optInt("stars", 0) : 0;
                             List<String> tagList = hasTags ? tagListOf(tagsOf(next)) : Collections.emptyList();
                             String kind = writePhotoGearToDisk(next, next, hasCamera, cam, hasLens, lens, hasFilm, film,
-                                    hasStars, stars, hasTags, tagList);
+                                    hasStars, stars, hasTags, tagList, hasRoll, roll);
                             if ("exif".equals(kind)) exifCount++;
                             else xmpCount++;
                         }
@@ -962,6 +997,7 @@ final class Library {
                         if (xg.hasCamera) info.put("camera", xg.camera == null ? JSONObject.NULL : xg.camera);
                         if (xg.hasLens) info.put("lens", xg.lens == null ? JSONObject.NULL : xg.lens);
                         if (xg.hasFilm) info.put("film", xg.film == null ? JSONObject.NULL : xg.film);
+                        if (xg.hasRoll) info.put("roll", xg.roll == null ? JSONObject.NULL : xg.roll);
                         if (xg.hasRating) xmpRating = xg.rating;
                         if (xg.hasTags && !xg.tags.isEmpty()) {
                             JSONArray arr = new JSONArray();
@@ -1067,6 +1103,7 @@ final class Library {
                         if (xg.hasCamera) info.put("camera", xg.camera == null ? JSONObject.NULL : xg.camera);
                         if (xg.hasLens) info.put("lens", xg.lens == null ? JSONObject.NULL : xg.lens);
                         if (xg.hasFilm) info.put("film", xg.film == null ? JSONObject.NULL : xg.film);
+                        if (xg.hasRoll) info.put("roll", xg.roll == null ? JSONObject.NULL : xg.roll);
                         if (xg.hasRating) xmpRating = xg.rating;
                         if (xg.hasTags && !xg.tags.isEmpty()) {
                             JSONArray arr = new JSONArray();
@@ -1240,6 +1277,90 @@ final class Library {
         }
         host.post("frameResult",json("saved",saved,"directory",path,"issues",issues,"cancelled",stopFrames,
             "folderError",folderError,"warning",warning));
+    }
+
+    void exportContactSheet(Uri tree, JSONObject job) {
+        stopFrames = false;
+        JSONArray saved = new JSONArray(), issues = new JSONArray();
+        String path = "";
+        boolean folderError = true;
+        Uri result = null;
+        try {
+            Uri directory = root(tree);
+            path = outputs.inspect(tree);
+            JSONArray items = job.getJSONArray("items");
+            JSONObject options = job.getJSONObject("options");
+            boolean png = "png".equals(options.optString("format", "jpg"));
+            Set<String> names = new HashSet<>();
+            for (FileInfo f : docs.children(directory)) names.add(f.name.toLowerCase(Locale.ROOT));
+            folderError = false;
+
+            List<JSONObject> resolved = new ArrayList<>();
+            List<ContactSheet.EntryMeta> metas = new ArrayList<>();
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject key = items.getJSONObject(i);
+                try {
+                    JSONObject p = temporary.get(key.getString("id"));
+                    if (p == null) { p = ticket(key, false); verifySource(p); }
+                    if (!key.getString("version").equals(p.getString("version"))) throw new IOException("原图已变化");
+                    JSONObject shownInfo = present(p).optJSONObject("info");
+                    int w = shownInfo != null ? shownInfo.optInt("width", 0) : 0;
+                    int h = shownInfo != null ? shownInfo.optInt("height", 0) : 0;
+                    String cam = shownInfo != null && !shownInfo.isNull("camera") ? shownInfo.optString("camera", null) : null;
+                    String film = shownInfo != null && !shownInfo.isNull("film") ? shownInfo.optString("film", null) : null;
+                    resolved.add(p);
+                    metas.add(new ContactSheet.EntryMeta(w, h, cam, film));
+                } catch (Exception e) {
+                    issues.put(json("path", "第 " + (i + 1) + " 张", "reason", reason(e)));
+                }
+            }
+            if (resolved.isEmpty()) {
+                if (issues.length() == 0) issues.put(json("path", path, "reason", "没有可导出的有效照片"));
+            } else {
+                String rawTitle = ContactSheet.optText(options, "title", "");
+                String safeTitle = rawTitle.replaceAll("[/\\\\:*?\"<>|\\p{Cc}]", "_").trim();
+                if (safeTitle.isEmpty()) safeTitle = "胶片全览";
+                if (safeTitle.length() > 120) safeTitle = safeTitle.substring(0, 120);
+                String stem = safeTitle + "-全览图";
+                String file;
+                int number = 1;
+                do {
+                    file = stem + (number == 1 ? "" : " (" + number + ")") + (png ? ".png" : ".jpg");
+                    number++;
+                } while (!names.add(file.toLowerCase(Locale.ROOT)));
+                folderError = true;
+                result = DocumentsContract.createDocument(docs.resolver, directory, png ? "image/png" : "image/jpeg", file);
+                if (result == null) throw new IOException("无法创建文件，请检查目录权限");
+                try (OutputStream out = docs.resolver.openOutputStream(result, "w")) {
+                    if (out == null) throw new IOException("无法写入文件");
+                    folderError = false;
+                    ContactSheet.export(metas, options, new ContactSheet.SourceLoader() {
+                        @Override public Bitmap decodeTile(int index, int maxEdge) throws Exception {
+                            JSONObject p = resolved.get(index);
+                            return Images.decode(imageSource(p, false), p.getString("file"), maxEdge, false);
+                        }
+                        @Override public boolean cancelled() { return stopFrames; }
+                        @Override public void progress(int current, int total) {
+                            host.post("frameProgress", json("current", current, "total", total));
+                        }
+                    }, out);
+                }
+                saved.put(path + "\\" + file);
+            }
+        } catch (Exception | OutOfMemoryError e) {
+            if (result != null) try { DocumentsContract.deleteDocument(docs.resolver, result); } catch (Exception ignored) {}
+            if (!stopFrames) {
+                issues.put(json("path", path, "reason", e instanceof Exception ? reason((Exception) e) : "内存不足，请降低输出宽度"));
+            }
+        }
+        String warning = null;
+        if (saved.length() > 0) {
+            try { outputs.remember("last", tree, path); }
+            catch (SecurityException e) { warning = "本次已导出，系统未允许保留此文件夹的授权。"; }
+            host.post("frameFolders", outputs.status());
+        }
+        host.post("frameResult", json("saved", saved, "directory", path, "issues", issues, "cancelled", stopFrames,
+            "folderError", folderError, "warning", warning));
     }
 
     static final class StagedBatch {

@@ -8,6 +8,8 @@ struct XmpGear: Equatable {
     var lens: String? = nil
     var hasFilm: Bool = false
     var film: String? = nil
+    var hasRoll: Bool = false
+    var roll: String? = nil
     var hasRating: Bool = false
     var rating: Int = 0
     var hasTags: Bool = false
@@ -38,6 +40,7 @@ enum PhotoMetadata {
     static let nsXmp = "http://ns.adobe.com/xap/1.0/"
     static let nsPhotoDesk = "https://photodesk.app/ns/1.0/"
     static let filmKeywordPrefix = "Film:"
+    static let rollKeywordPrefix = "Roll:"
     static let xmpApp1Prefix = Data("http://ns.adobe.com/xap/1.0/\0".utf8)
     static let exifApp1Prefix = Data("Exif\0\0".utf8)
 
@@ -436,7 +439,8 @@ enum PhotoMetadata {
                           hasLens: Bool, lens: String?,
                           hasFilm: Bool = false, film: String? = nil,
                           hasRating: Bool = false, rating: Int = 0,
-                          hasTags: Bool = false, tags: [String] = []) throws -> Data {
+                          hasTags: Bool = false, tags: [String] = [],
+                          hasRoll: Bool = false, roll: String? = nil) throws -> Data {
         guard data.count >= 4, data[0] == 0xFF, data[1] == 0xD8 else {
             throw fail("不是有效的 JPEG 文件")
         }
@@ -471,7 +475,7 @@ enum PhotoMetadata {
         guard let tailStart = sosOffset else { throw fail("JPEG 缺少图像扫描数据") }
 
         let needExif = hasCamera || hasLens
-        let needXmp = hasFilm || hasRating || hasTags
+        let needXmp = hasFilm || hasRoll || hasRating || hasTags
         let clampedRating = max(0, min(5, rating))
         let cleanTags = hasTags ? normalizeXmpTags(tags) : []
         var patchedExif = false
@@ -494,7 +498,8 @@ enum PhotoMetadata {
                                                      hasRating: hasRating, rating: clampedRating,
                                                      hasTags: hasTags, tags: cleanTags,
                                                      embeddedCamera: nil, embeddedLens: nil,
-                                                     allowDelete: needXmp && !needExif) {
+                                                     allowDelete: needXmp && !needExif,
+                                                     hasRoll: hasRoll, roll: roll) {
                         if xmpApp1Prefix.count + merged.count <= 65533 {
                             var newPayload = xmpApp1Prefix
                             newPayload.append(merged)
@@ -521,6 +526,7 @@ enum PhotoMetadata {
         }
 
         let hasNewXmpContent = (hasFilm && Media.cleanMeta(film) != nil) ||
+            (hasRoll && Media.cleanMeta(roll) != nil) ||
             (hasRating && clampedRating > 0) ||
             (hasTags && !cleanTags.isEmpty)
         if needXmp && !patchedXmp && hasNewXmpContent {
@@ -529,7 +535,8 @@ enum PhotoMetadata {
                                               hasFilm: hasFilm, film: film,
                                               hasRating: hasRating, rating: clampedRating,
                                               hasTags: hasTags, tags: cleanTags,
-                                              embeddedCamera: nil, embeddedLens: nil, allowDelete: false),
+                                              embeddedCamera: nil, embeddedLens: nil, allowDelete: false,
+                                              hasRoll: hasRoll, roll: roll),
                xmpApp1Prefix.count + xmpData.count <= 65533 {
                 var newPayload = xmpApp1Prefix
                 newPayload.append(xmpData)
@@ -571,6 +578,9 @@ enum PhotoMetadata {
             if hasFilm && (vx.hasFilm ? vx.film : nil) != Media.cleanMeta(film) {
                 throw fail("胶片信息写入校验失败，原图未修改")
             }
+            if hasRoll && (vx.hasRoll ? vx.roll : nil) != Media.cleanMeta(roll) {
+                throw fail("胶片卷信息写入校验失败，原图未修改")
+            }
             if hasRating && (vx.hasRating ? vx.rating : 0) != clampedRating {
                 throw fail("星级信息写入校验失败，原图未修改")
             }
@@ -581,13 +591,14 @@ enum PhotoMetadata {
         return out
     }
 
-    // Injects effective camera/lens/film/rating/tags/date/GPS into freshly exported framed JPEGs.
+    // Injects effective camera/lens/film/roll/rating/tags/date/GPS into freshly exported framed JPEGs.
     static func injectFrameExif(jpeg: Data, camera: String?, lens: String?, film: String? = nil,
                                 date: String?, fromExif: Bool, location: GeoPoint?,
-                                stars: Int = 0, tags: [String] = []) -> Data {
+                                stars: Int = 0, tags: [String] = [], roll: String? = nil) -> Data {
         let cleanCam = Media.cleanMeta(camera)
         let cleanLens = Media.cleanMeta(lens)
         let cleanFilm = Media.cleanMeta(film)
+        let cleanRoll = Media.cleanMeta(roll)
         let clampedStars = max(0, min(5, stars))
         let cleanTags = normalizeXmpTags(tags)
         let exifDate: String? = {
@@ -596,10 +607,10 @@ enum PhotoMetadata {
             guard parts.count == 2 else { return nil }
             return parts[0].replacingOccurrences(of: ".", with: ":") + " " + parts[1]
         }()
-        if cleanCam == nil && cleanLens == nil && cleanFilm == nil && clampedStars == 0 &&
+        if cleanCam == nil && cleanLens == nil && cleanFilm == nil && cleanRoll == nil && clampedStars == 0 &&
             cleanTags.isEmpty && exifDate == nil && location == nil { return jpeg }
         guard let patched = try? buildFrameExifJpeg(jpeg: jpeg, camera: cleanCam, lens: cleanLens, film: cleanFilm,
-                                                    stars: clampedStars, tags: cleanTags,
+                                                    roll: cleanRoll, stars: clampedStars, tags: cleanTags,
                                                     exifDate: exifDate, location: location) else {
             return jpeg
         }
@@ -607,16 +618,17 @@ enum PhotoMetadata {
     }
 
     private static func buildFrameExifJpeg(jpeg: Data, camera: String?, lens: String?, film: String?,
-                                           stars: Int, tags: [String],
+                                           roll: String?, stars: Int, tags: [String],
                                            exifDate: String?, location: GeoPoint?) throws -> Data {
         let needExifSegment = camera != nil || lens != nil || exifDate != nil || location != nil
         var base = jpeg
-        if camera != nil || lens != nil || film != nil || stars > 0 || !tags.isEmpty {
+        if camera != nil || lens != nil || film != nil || roll != nil || stars > 0 || !tags.isEmpty {
             base = try patchJpeg(data: jpeg, hasCamera: camera != nil, camera: camera,
                                  hasLens: lens != nil, lens: lens,
                                  hasFilm: film != nil, film: film,
                                  hasRating: stars > 0, rating: stars,
-                                 hasTags: !tags.isEmpty, tags: tags)
+                                 hasTags: !tags.isEmpty, tags: tags,
+                                 hasRoll: roll != nil, roll: roll)
         }
         if exifDate == nil && location == nil { return base }
         if needExifSegment && camera == nil && lens == nil {
@@ -777,6 +789,7 @@ enum PhotoMetadata {
         var hasExifLens = false
         var hasAuxLens = false
         var subjectFilm: String? = nil
+        var subjectRoll: String? = nil
         var rawTags: [String] = []
 
         func parseRating(_ raw: String?) -> Int? {
@@ -804,6 +817,9 @@ enum PhotoMetadata {
                     } else if uri == nsPhotoDesk && local == "Film" {
                         out.hasFilm = true
                         out.film = Media.cleanMeta(a.stringValue)
+                    } else if uri == nsPhotoDesk && local == "Roll" {
+                        out.hasRoll = true
+                        out.roll = Media.cleanMeta(a.stringValue)
                     } else if uri == nsXmp && local == "Rating" {
                         if let r = parseRating(a.stringValue) {
                             out.hasRating = true
@@ -830,6 +846,9 @@ enum PhotoMetadata {
                 } else if uri == nsPhotoDesk && local == "Film" {
                     out.hasFilm = true
                     out.film = Media.cleanMeta(ce.stringValue)
+                } else if uri == nsPhotoDesk && local == "Roll" {
+                    out.hasRoll = true
+                    out.roll = Media.cleanMeta(ce.stringValue)
                 } else if uri == nsXmp && local == "Rating" {
                     if let r = parseRating(ce.stringValue) {
                         out.hasRating = true
@@ -843,6 +862,8 @@ enum PhotoMetadata {
                             guard let li = item as? XMLElement, (li.uri ?? "") == nsRdf, li.localName == "li" else { continue }
                             if let parsed = parseFilmKeyword(li.stringValue) {
                                 subjectFilm = parsed
+                            } else if let parsedRoll = parseRollKeyword(li.stringValue) {
+                                subjectRoll = parsedRoll
                             } else if let text = li.stringValue {
                                 rawTags.append(text)
                             }
@@ -868,6 +889,10 @@ enum PhotoMetadata {
             out.hasFilm = true
             out.film = subjectFilm
         }
+        if !out.hasRoll, let subjectRoll {
+            out.hasRoll = true
+            out.roll = subjectRoll
+        }
         let cleanedTags = normalizeXmpTags(rawTags)
         if !cleanedTags.isEmpty {
             out.hasTags = true
@@ -880,7 +905,7 @@ enum PhotoMetadata {
         var list: [String] = []
         var seen = Set<String>()
         for item in raw {
-            if isFilmKeyword(item) { continue }
+            if isFilmKeyword(item) || isRollKeyword(item) { continue }
             if item.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) { continue }
             let text = item.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
             if text.isEmpty || text.utf16.count > TagRules.maxLength { continue }
@@ -900,6 +925,17 @@ enum PhotoMetadata {
     private static func parseFilmKeyword(_ raw: String?) -> String? {
         guard let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
               text.lowercased().hasPrefix("film:") else { return nil }
+        return Media.cleanMeta(String(text.dropFirst(5)))
+    }
+
+    private static func isRollKeyword(_ raw: String?) -> Bool {
+        guard let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        return text.lowercased().hasPrefix("roll:")
+    }
+
+    private static func parseRollKeyword(_ raw: String?) -> String? {
+        guard let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              text.lowercased().hasPrefix("roll:") else { return nil }
         return Media.cleanMeta(String(text.dropFirst(5)))
     }
 
@@ -926,7 +962,7 @@ enum PhotoMetadata {
             if let bagEl, let items = bagEl.children {
                 for (idx, item) in items.enumerated().reversed() {
                     if let li = item as? XMLElement, (li.uri ?? "") == nsRdf, li.localName == "li",
-                       !isFilmKeyword(li.stringValue) {
+                       !isFilmKeyword(li.stringValue) && !isRollKeyword(li.stringValue) {
                         bagEl.removeChild(at: idx)
                     }
                 }
@@ -963,6 +999,14 @@ enum PhotoMetadata {
     }
 
     private static func setFilmKeyword(_ desc: XMLElement, film: String?) {
+        setPrefixedKeyword(desc, prefix: filmKeywordPrefix, value: film, matches: isFilmKeyword)
+    }
+
+    private static func setRollKeyword(_ desc: XMLElement, roll: String?) {
+        setPrefixedKeyword(desc, prefix: rollKeywordPrefix, value: roll, matches: isRollKeyword)
+    }
+
+    private static func setPrefixedKeyword(_ desc: XMLElement, prefix: String, value: String?, matches: (String?) -> Bool) {
         var subjectEl: XMLElement? = nil
         var subjectIdx: Int = -1
         for (idx, child) in (desc.children ?? []).enumerated() {
@@ -984,14 +1028,14 @@ enum PhotoMetadata {
             if let bagEl, let items = bagEl.children {
                 for (idx, item) in items.enumerated().reversed() {
                     if let li = item as? XMLElement, (li.uri ?? "") == nsRdf, li.localName == "li",
-                       isFilmKeyword(li.stringValue) {
+                       matches(li.stringValue) {
                         bagEl.removeChild(at: idx)
                     }
                 }
             }
         }
 
-        if let film {
+        if let value {
             let dcP = ensureNamespace(desc, prefix: "dc", uri: nsDc)
             let rdfP = ensureNamespace(desc, prefix: "rdf", uri: nsRdf)
             let subj: XMLElement
@@ -1009,7 +1053,7 @@ enum PhotoMetadata {
                 subj.addChild(bag)
             }
             let li = XMLElement(name: "\(rdfP):li", uri: nsRdf)
-            li.stringValue = filmKeywordPrefix + film
+            li.stringValue = prefix + value
             bag.addChild(li)
         } else if subjectEl != nil, subjectIdx >= 0 {
             let remainingElems = (bagEl?.children ?? []).filter { $0.kind == .element }
@@ -1063,7 +1107,8 @@ enum PhotoMetadata {
                              hasRating: Bool = false, rating: Int = 0,
                              hasTags: Bool = false, tags: [String] = [],
                              embeddedCamera: String?, embeddedLens: String?,
-                             allowDelete: Bool = true) throws -> Data? {
+                             allowDelete: Bool = true,
+                             hasRoll: Bool = false, roll: String? = nil) throws -> Data? {
         let doc: XMLDocument
         let desc: XMLElement
         var isPhotoDeskOwned = false
@@ -1159,6 +1204,16 @@ enum PhotoMetadata {
             }
         }
 
+        if hasRoll {
+            if let cleanRoll = Media.cleanMeta(roll) {
+                setAttributeProperty(desc, prefix: "photodesk", uri: nsPhotoDesk, localName: "Roll", value: cleanRoll)
+                setRollKeyword(desc, roll: cleanRoll)
+            } else {
+                removeProperty(desc, uri: nsPhotoDesk, localName: "Roll")
+                setRollKeyword(desc, roll: nil)
+            }
+        }
+
         if hasRating {
             let clamped = max(0, min(5, rating))
             if clamped > 0 {
@@ -1247,12 +1302,13 @@ enum PhotoMetadata {
         }
     }
 
-    // Applies gear, film, rating & tag metadata write to one photo on disk and returns updated Photo + write kind ("exif" or "xmp").
+    // Applies gear, film, roll, rating & tag metadata write to one photo on disk and returns updated Photo + write kind ("exif" or "xmp").
     static func writePhotoGear(photo: Photo, hasCamera: Bool, camera: String?,
                                hasLens: Bool, lens: String?,
                                hasFilm: Bool = false, film: String? = nil,
                                hasStars: Bool = false, stars: Int = 0,
-                               hasTags: Bool = false, tags: [String] = []) throws -> (photo: Photo, kind: String) {
+                               hasTags: Bool = false, tags: [String] = [],
+                               hasRoll: Bool = false, roll: String? = nil) throws -> (photo: Photo, kind: String) {
         guard !photo.trashed, !photo.offline else { throw fail("文件离线，请刷新图库") }
         guard let liveStamp = fileStamp(photo.path), liveStamp.matches(photo.stamp) else {
             throw fail("照片已修改或被替换，请刷新图库")
@@ -1260,6 +1316,7 @@ enum PhotoMetadata {
         let normCam = hasCamera ? try GearRules.normalize(camera) : nil
         let normLens = hasLens ? try GearRules.normalize(lens) : nil
         let normFilm = hasFilm ? try GearRules.normalize(film) : nil
+        let normRoll = hasRoll ? try GearRules.normalize(roll) : nil
         let normTags = hasTags ? try TagRules.normalize(tags) : []
         var next = photo
 
@@ -1269,7 +1326,8 @@ enum PhotoMetadata {
                                         hasLens: hasLens, lens: normLens,
                                         hasFilm: hasFilm, film: normFilm,
                                         hasRating: hasStars, rating: stars,
-                                        hasTags: hasTags, tags: normTags)
+                                        hasTags: hasTags, tags: normTags,
+                                        hasRoll: hasRoll, roll: normRoll)
             try writeFileAtomic(patched, to: photo.path, preserveModeFrom: photo.path)
             guard let updatedStamp = fileStamp(photo.path) else {
                 throw fail("写入后无法核对文件状态")
@@ -1287,6 +1345,10 @@ enum PhotoMetadata {
                 next.info.film = Media.cleanMeta(normFilm)
                 next.filmOverride = nil
             }
+            if hasRoll {
+                next.info.roll = Media.cleanMeta(normRoll)
+                next.rollOverride = nil
+            }
             if hasStars { next.stars = max(0, min(5, stars)) }
             if hasTags { next.tags = normTags }
             return (next, "exif")
@@ -1302,7 +1364,8 @@ enum PhotoMetadata {
                                           hasRating: hasStars, rating: stars,
                                           hasTags: hasTags, tags: normTags,
                                           embeddedCamera: embedded?.camera, embeddedLens: embedded?.lens,
-                                          allowDelete: true)
+                                          allowDelete: true,
+                                          hasRoll: hasRoll, roll: normRoll)
             if let merged {
                 try writeFileAtomic(merged, to: sidecarPath, preserveModeFrom: existing != nil ? sidecarPath : nil)
                 next.info.xmpStamp = sidecarStamp(sidecarPath)
@@ -1323,6 +1386,10 @@ enum PhotoMetadata {
             if hasFilm {
                 next.info.film = normFilm == nil ? nil : Media.cleanMeta(normFilm)
                 next.filmOverride = nil
+            }
+            if hasRoll {
+                next.info.roll = normRoll == nil ? nil : Media.cleanMeta(normRoll)
+                next.rollOverride = nil
             }
             if hasStars { next.stars = max(0, min(5, stars)) }
             if hasTags { next.tags = normTags }

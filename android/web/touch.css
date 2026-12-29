@@ -420,3 +420,22 @@ nav summary{min-height:44px}
 .gearOrigBanner .secondary{min-height:36px;padding:0 14px;font-size:13px}
 .gearOrigBtn{min-height:48px;padding:10px 12px}
 #gearDialog #toast{bottom:92px}
+/* 胶片卷与全览图（触屏适配） */
+#rollCurrent{width:44px;height:44px;flex:none;padding:0}
+#rollCurrent span{display:none}
+@media(min-width:590px){
+  #rollCurrent:not([hidden]){width:auto;min-width:44px;padding:0 10px}
+  #rollCurrent span{display:inline;font-size:13px}
+}
+#rollDialog{margin:auto auto 0;width:min(100vw,510px);max-width:none;max-height:calc(100vh - 24px);border-radius:20px 20px 0 0;padding:16px 20px 20px}
+#rollDialog #rollCloseBtn{width:44px;height:44px;color:var(--text);margin-right:-10px}
+#rollNameInput,.rollCustomInput,.sheetInput{height:44px;font-size:16px}
+#rollDialog .dialogActions button{min-height:44px;padding:0 16px}
+.rollChip{min-height:36px;font-size:13px}
+.rollBarActions button{min-height:42px}
+#sheetMenu{width:44px;height:44px;margin-left:-9px}
+#sheetPage .segments button,#sheetBack,#sheetReset,.sheetTrayBtns button{min-height:40px}
+#sheetStart{height:40px;width:76px;font-size:15px}
+.stMove{width:28px;height:30px;font-size:17px}
+#sheetPage input[type=range]{-webkit-appearance:none;height:40px;margin-block:0;background-size:100% 4px;background-position:center;background-repeat:no-repeat}
+#sheetPage input[type=range]::-webkit-slider-thumb{width:22px;height:22px}

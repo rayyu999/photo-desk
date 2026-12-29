@@ -30,8 +30,22 @@ jobs:
           node -e '
             const fs = require("fs"), vm = require("vm");
             const ctx = { window: {} }; ctx.globalThis = ctx;
-            for (const f of ["design/gear-art.js", "design/film-art.js", "design/film.js", "design/gear.js"]) {
+            for (const f of ["design/gear-art.js", "design/film-art.js", "design/film.js", "design/gear.js", "design/rolls.js"]) {
               vm.runInNewContext(fs.readFileSync(f, "utf8"), ctx);
+            }
+            const rolls = ctx.window.PhotoRolls;
+            const demoRollPhotos = [
+              { id: "1", file: "a.jpg", info: { roll: "京都秋游", film: "Kodak Portra 400", camera: "Konica Hexar AF", width: 6000, height: 4000, date: "2026.10.16 10:00" } },
+              { id: "2", file: "b.jpg", info: { roll: "京都秋游", film: "Kodak Portra 400", camera: "Konica Hexar AF", width: 4000, height: 6000, date: "2026.10.16 10:05" } }
+            ];
+            const rsum = rolls.summarizeRolls(demoRollPhotos);
+            if (rsum.length !== 1 || rsum[0].count !== 2 || rsum[0].primaryFilm !== "Kodak Portra 400") {
+              throw new Error("PhotoRolls.summarizeRolls check failed");
+            }
+            const rstock = rolls.resolveContactStock(demoRollPhotos, { filmStock: "auto", filmFallback: "kodak-portra-400" });
+            const rlay = rolls.measureContactSheet(36, rstock, 1.0, { width: 3840, columns: 6, showHeader: true });
+            if (!rstock || rstock.id !== "kodak-portra-400" || rlay.cols !== 6 || rlay.numRows !== 6 || rlay.outW !== 3840) {
+              throw new Error("PhotoRolls contact sheet geometry check failed");
             }
             const art = ctx.window.PhotoGearArt;
             for (const [k, uri] of Object.entries(art)) {

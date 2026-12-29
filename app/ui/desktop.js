@@ -29,12 +29,16 @@ const states = {ok:'回收站',missing:'文件缺失',offline:'离线',changed:'
 let folders=[], rows=[], album='all', filter='-1', sort='new', selected, big=false, auto=false;
 let cameraFilter=null, lensFilter=null, filmFilter=null, tagFilter=null, mapGroup=null, locationAccess;
 let gearTotals={cameras:new Map(),lenses:new Map(),films:new Map()};
+let rollSummary=[], rollByKey=new Map();
 let scanning=false, recycling=false, refreshing=false, importing=false, pinned=false, pending=0, showHint=true, timer, issues=[];
 let sequence=0, detailsKey='', focusedKey='', infoVisible=false, binContext=null, restoreName='';
 const systemAlbum = () => touch && album==='system';
 let albumAccess, initialLibrary=true;
 const inBin = () => album==='bin';
 const inGear = () => album==='gear';
+const inRoll = () => typeof album==='string' && album.startsWith('roll:');
+const activeRollKey = () => inRoll()?album.slice(5):'';
+const activeRoll = () => inRoll()?(rollByKey.get(activeRollKey())||null):null;
 const current = () => photos.get(selected);
 // Session accepts edits and their undo during a scan, but no other writes.
 const locked = () => recycling||refreshing;
@@ -69,7 +73,7 @@ $('small').onerror=()=>$('small').removeAttribute('src');
 function message(text, undoable=false, duration=undoable?3200:2600) {
   clearTimeout(timer);
   const toast=$('toast'), home=$('homePage');
-  const host=$('tagDialog')?.open?$('tagDialog'):$('gearDialog')?.open?$('gearDialog'):home&&!home.hidden?home:big?document.querySelector('.lightbox'):$('work');
+  const host=$('tagDialog')?.open?$('tagDialog'):$('gearDialog')?.open?$('gearDialog'):$('rollDialog')?.open?$('rollDialog'):home&&!home.hidden?home:big?document.querySelector('.lightbox'):$('work');
   host.append(toast);
   toast.innerHTML='<span>'+esc(text)+'</span>'+(undoable?'<button id="undo">撤销</button>':'');
   toast.hidden=false;
@@ -101,7 +105,7 @@ function lock(text) {
 function unlock() { recycling=false;refreshing=false;$('layout').inert=false; }
 function setFolders(data) {
   folders=data.map(f=>({...f,prefix:f.path.toUpperCase().replace(mac?/\/?$/:/\\?$/,'')+(mac?'/':'\\')}));
-  if(!albums[album]&&!folder()&&!systemAlbum()) {album='all';filter='-1';selection.clear()}
+  if(!albums[album]&&!folder()&&!systemAlbum()&&!inRoll()) {album='all';filter='-1';selection.clear()}
 }
 function navigation() {
   const active=galleryPhotos();
@@ -115,6 +119,33 @@ function navigation() {
       (idx!=null?'<span title="目录选项" class="manage">···</span>':'')+'</button>';
   };
   $('collection').innerHTML=Object.keys(albums).map(a=>nav(a,albums[a],counts[a],icons[a])).join('');
+  rollSummary=PhotoRolls.summarizeRolls(active);
+  rollByKey=new Map(rollSummary.map(r=>[r.key,r]));
+  if($('rolls')&&$('rollList')){
+    $('rolls').hidden=!rollSummary.length;
+    $('rollList').innerHTML=rollSummary.map(r=>{
+      const view='roll:'+r.key;
+      const on=album===view;
+      const art=r.filmSpec&&!r.filmSpec.unknown?PhotoGear.renderFilmSvg(r.filmSpec):icon('filmRoll');
+      const tip=[r.name,r.primaryFilm,r.count+' 张'].filter(Boolean).join(' · ');
+      return '<button data-view="'+esc(view)+'" title="'+esc(tip)+'" '+(on?'aria-current="page" ':'')+'class="'+(on?'active':'')+'">'+
+        '<span class="rollMiniArt">'+art+'</span><b>'+esc(r.name)+'</b><span class="qty">'+r.count+'</span></button>';
+    }).join('');
+  }
+  if($('rollBar')){
+    const r=activeRoll();
+    $('rollBar').hidden=!r;
+    if(r){
+      $('rollBarArt').innerHTML=r.filmSpec&&!r.filmSpec.unknown?PhotoGear.renderFilmSvg(r.filmSpec):icon('filmRoll');
+      $('rollBarTitle').textContent=r.name;
+      const camShort=r.primaryCamera?PhotoGear.cameraSpec(r.primaryCamera).shortName:'';
+      const lensShort=r.primaryLens&&r.primaryLens.toUpperCase()!==(r.primaryCamera||'').toUpperCase()?PhotoGear.lensSpec(r.primaryLens,r.primaryCamera).shortName:'';
+      $('rollBarSub').textContent=[r.count+' 张',r.primaryFilm,camShort,lensShort,r.dateRange].filter(Boolean).join(' · ');
+      const anyOnline=r.photos.some(p=>!p.offline);
+      $('rollEditBtn').disabled=locked()||!anyOnline;
+      $('rollSheetBtn').disabled=locked()||!anyOnline;
+    }
+  }
   $('folderList').innerHTML=folders.map((f,i)=>nav(f.path,folderName(f.path),active.reduce((n,p)=>n+Number(belongs(p,f)),0),'folder',i)).join('');
   $('folders').hidden=!touch&&!folders.length;
   photoMap.sync(active,locationAccess);
@@ -153,7 +184,7 @@ function header() {
   const sizes=[0,0,0,0,0,0];
   for(const p of rows)sizes[p.stars]++;
   const bin=inBin();
-  $('title').textContent=systemAlbum()?'系统相册':albums[album]||folderName(album);
+  $('title').textContent=systemAlbum()?'系统相册':inRoll()?(activeRoll()?.name||'胶片卷'):albums[album]||folderName(album);
   $('amount').textContent=rows.length+' 张';
   $('left').hidden=bin||album==='none'||!sizes[0];
   $('left').textContent='未评 '+sizes[0];
@@ -201,6 +232,7 @@ function scopeMatch(p) {
   if(inBin())return p.trashed;
   if(p.trashed||systemAlbum()&&!p.system)return false;
   if(album==='none'&&p.stars||album==='good'&&p.stars<4||dir&&!belongs(p,dir))return false;
+  if(inRoll()&&PhotoRolls.rollKey(p)!==activeRollKey())return false;
   if(album==='map'&&(!mapGroup?.has(p.id)||!PhotoMap.valid(p)))return false;
   if(inGear()&&cameraFilter&&PhotoGear.cameraKey(p)!==cameraFilter)return false;
   if(inGear()&&lensFilter&&PhotoGear.lensKey(p)!==lensFilter)return false;
@@ -426,6 +458,14 @@ function info(p){
       PhotoGear.renderFilmSvg(fSpec)+'<span><b>'+esc(fSpec.shortName)+'</b><small>'+esc(fSub)+'</small></span></button>'
     :'<button class="gearCard" data-gear="film" data-key="'+esc(fSpec.key)+'" aria-pressed="'+String(inGear()&&filmFilter===fSpec.key)+'"'+(inBin()?' disabled':'')+' title="'+esc('只看 '+fSpec.shortName)+'">'+
       PhotoGear.renderFilmSvg(fSpec)+'<span><b>'+esc(fSpec.shortName)+'</b><small>'+esc(fSub)+'</small></span></button>';
+  const rName=PhotoRolls.rollName(p), rKey=PhotoRolls.rollKey(p), rObj=rKey?rollByKey.get(rKey):null;
+  const rollArt=rObj?.filmSpec&&!rObj.filmSpec.unknown?PhotoGear.renderFilmSvg(rObj.filmSpec):'<span class="gearImg" style="display:grid;place-items:center;color:var(--faint)">'+icon('filmRoll')+'</span>';
+  const rSub=rName?('胶片卷'+(rObj?' · 本卷 '+rObj.count+' 张':'')+(p.rollOverride!=null?' · 手动':'')):'点击标记为同一卷胶片';
+  const rollCard=rName
+    ?'<button class="gearCard" data-roll="open" data-key="'+esc(rKey)+'" aria-pressed="'+String(inRoll()&&activeRollKey()===rKey)+'"'+(inBin()?' disabled':'')+' title="'+esc('查看胶片卷「'+rName+'」')+'">'+
+      rollArt+'<span><b>'+esc(rName)+'</b><small>'+esc(rSub)+'</small></span></button>'
+    :'<button class="gearCard" data-roll="assign"'+(inBin()||p.offline||locked()?' disabled':'')+' title="归入胶片卷">'+
+      rollArt+'<span><b>未归入胶片卷</b><small>'+esc(rSub)+'</small></span></button>';
   const origMatch=(!inBin()&&!p.offline)?PhotoGear.findOriginalMatch(p,galleryPhotos(),q=>q.id):null;
   const origHtml=origMatch
     ?'<button class="gearOrigBtn" id="gearSyncOriginal"'+(locked()?' disabled':'')+' title="'+esc('从 '+origMatch.source.file+' 同步 '+origMatch.labels.join('、'))+'">'+
@@ -436,7 +476,7 @@ function info(p){
       PhotoGear.renderCameraSvg(cSpec)+'<span><b>'+esc(cSpec.fullName)+'</b><small>'+esc(cSub)+'</small></span></button>'+
     '<button class="gearCard" data-gear="lens" data-key="'+esc(lSpec.key)+'" aria-pressed="'+String(inGear()&&lensFilter===lSpec.key)+'"'+(lSpec.unknown||inBin()?' disabled':'')+' title="'+esc(lSpec.unknown?'未记录镜头':'只看 '+lSpec.shortName)+'">'+
       PhotoGear.renderLensSvg(lSpec)+'<span><b>'+esc(lSpec.shortName)+'</b><small>'+esc(lSub)+'</small></span></button>'+
-    filmCard+'</div>'+origHtml;
+    filmCard+rollCard+'</div>'+origHtml;
   return '<h3>照片信息<button id="closeInfo" class="iconbtn" aria-label="关闭信息">'+icon('close')+'</button></h3>'+image(p,'class="preview"')+
     '<div class="infoFile"><b>'+esc(p.file)+'</b><span>'+esc(badge)+'</span></div><p class="path">'+esc(p.path)+'</p>'+bin+
     group('文件',[[meta.fromExif?'拍摄时间':'修改时间',meta.date],[meta.preview?'内嵌预览':'分辨率',meta.width+' × '+meta.height],['文件大小',mb(p.bytes)]])+
@@ -498,6 +538,15 @@ function update(follow=true) {
     $('gearCurrent').title=allOffline?'所选照片全部离线，无法修改设备信息':items.length>1?'设备与镜头 · 已选 '+items.length+' 张'+(touch?'':' · G'):'设备与镜头'+(touch?'':' · G');
     $('gearCurrent').setAttribute('aria-label',$('gearCurrent').title);
   }
+  if($('rollCurrent')){
+    $('rollCurrent').hidden=inBin()||!items.length;
+    if(!$('rollCurrent').hidden){
+      const allOffline=items.every(q=>q.offline);
+      $('rollCurrent').setAttribute('aria-disabled',String(allOffline||locked()));
+      $('rollCurrent').title=allOffline?'所选照片全部离线，无法归入胶片卷':items.length>1?'归入胶片卷 · 已选 '+items.length+' 张'+(touch?'':' · R'):'归入胶片卷'+(touch?'':' · R');
+      $('rollCurrent').setAttribute('aria-label',$('rollCurrent').title);
+    }
+  }
   if(touch)touchControls.sync({big,bin:inBin(),count:items.length,filtered:$('ratingFilter').value!=='-1'||!!tagFilter});
   if(!big||!p){sequence++;focusedKey='';preloaded.clear();$('large').removeAttribute('src')}
   if(!p){$('strip').replaceChildren();$('tiles').replaceChildren();return}
@@ -529,7 +578,7 @@ function update(follow=true) {
   $('purge').hidden=!bin;$('purge').disabled=busy()||!usable(p);
   $('forget').hidden=!(bin&&p.binStatus==='missing');$('forget').disabled=busy();
   const origMatchForKey=(infoVisible&&!inBin()&&!p.offline)?PhotoGear.findOriginalMatch(p,galleryPhotos(),q=>q.id):null;
-  const infoKey=stamp(p)+'|'+locationAccess+'|'+JSON.stringify(p.info.location)+'|'+(p.info.camera||'')+'|'+(p.info.lens||'')+'|'+(p.info.film||'')+'|'+(p.cameraOverride==null?'~':p.cameraOverride)+'|'+(p.lensOverride==null?'~':p.lensOverride)+'|'+(p.filmOverride==null?'~':p.filmOverride)+'|'+album+'|'+(cameraFilter||'')+'|'+(lensFilter||'')+'|'+(filmFilter||'')+'|'+(gearTotals.cameras.get(PhotoGear.cameraKey(p))?.count||0)+'|'+(gearTotals.films.get(PhotoGear.filmKey(p))?.count||0)+'|'+JSON.stringify(p.tags||[])+'|'+(tagFilter||'')+'|'+p.stars+'|'+(origMatchForKey?origMatchForKey.source.id+':'+origMatchForKey.labels.join(','):'');
+  const infoKey=stamp(p)+'|'+locationAccess+'|'+JSON.stringify(p.info.location)+'|'+(p.info.camera||'')+'|'+(p.info.lens||'')+'|'+(p.info.film||'')+'|'+(p.info.roll||'')+'|'+(p.cameraOverride==null?'~':p.cameraOverride)+'|'+(p.lensOverride==null?'~':p.lensOverride)+'|'+(p.filmOverride==null?'~':p.filmOverride)+'|'+(p.rollOverride==null?'~':p.rollOverride)+'|'+album+'|'+(cameraFilter||'')+'|'+(lensFilter||'')+'|'+(filmFilter||'')+'|'+(gearTotals.cameras.get(PhotoGear.cameraKey(p))?.count||0)+'|'+(gearTotals.films.get(PhotoGear.filmKey(p))?.count||0)+'|'+(rollByKey.get(PhotoRolls.rollKey(p))?.count||0)+'|'+JSON.stringify(p.tags||[])+'|'+(tagFilter||'')+'|'+p.stars+'|'+(origMatchForKey?origMatchForKey.source.id+':'+origMatchForKey.labels.join(','):'');
   if(infoVisible && detailsKey!==infoKey){
     $('infoPanel').innerHTML=info(p);detailsKey=infoKey;$('infoPanel').scrollTop=0;
     wireImages($('infoPanel'));
@@ -570,6 +619,10 @@ function captureGearBefore(p,nextGear,writeFile=false) {
     saved.film=p.filmOverride??null;
     if(writeFile)saved.fileFilm=p.exifFilm??'';
   }
+  if('roll' in nextGear){
+    saved.roll=p.rollOverride??null;
+    if(writeFile)saved.fileRoll=p.exifRoll??'';
+  }
   return saved;
 }
 function gearUndoPayload(p,savedGear,writeFile) {
@@ -578,6 +631,7 @@ function gearUndoPayload(p,savedGear,writeFile) {
   if('camera' in savedGear)out.camera=synced?savedGear.fileCamera:savedGear.camera;
   if('lens' in savedGear)out.lens=synced?savedGear.fileLens:savedGear.lens;
   if('film' in savedGear)out.film=synced?savedGear.fileFilm:savedGear.film;
+  if('roll' in savedGear)out.roll=synced?savedGear.fileRoll:savedGear.roll;
   return out;
 }
 function applyGearSnapshot(p,gear,writeFile=false) {
@@ -614,11 +668,21 @@ function applyGearSnapshot(p,gear,writeFile=false) {
       info.film=gear.film==null?(p.exifFilm??null):(gear.film||null);
     }
   }
+  if('roll' in gear){
+    if(synced&&gear.roll!==null){
+      p.exifRoll=gear.roll||null;
+      p.rollOverride=null;
+      info.roll=gear.roll||null;
+    }else{
+      p.rollOverride=gear.roll;
+      info.roll=gear.roll==null?(p.exifRoll??null):(gear.roll||null);
+    }
+  }
   p.info=info;
 }
 function captureMetaBefore(p,nextMeta,writeFile=false) {
   const saved={};
-  if('camera' in nextMeta||'lens' in nextMeta||'film' in nextMeta){
+  if('camera' in nextMeta||'lens' in nextMeta||'film' in nextMeta||'roll' in nextMeta){
     saved.gear=captureGearBefore(p,nextMeta,writeFile);
   }
   if('stars' in nextMeta)saved.stars=p.stars;
@@ -633,7 +697,7 @@ function metaUndoPayload(p,savedMeta,writeFile) {
 }
 function applyMetaSnapshot(p,meta,writeFile=false) {
   if(!p||!meta)return;
-  if('camera' in meta||'lens' in meta||'film' in meta)applyGearSnapshot(p,meta,writeFile);
+  if('camera' in meta||'lens' in meta||'film' in meta||'roll' in meta)applyGearSnapshot(p,meta,writeFile);
   if('stars' in meta)p.stars=meta.stars;
   if('tags' in meta)p.tags=(meta.tags||[]).slice();
 }
@@ -727,6 +791,7 @@ function editResult({editId,error,photo,photos:corrections,fileWrite,partial}) {
       draw(false,false);
       if(tagDialog.isOpen())tagDialog.refresh();
       if(gearDialog.isOpen())gearDialog.refresh();
+      if(rollDialog.isOpen())rollDialog.refresh();
     }
     if(fileWrite) {
       const note=formatFileWriteNote(fileWrite,command.field);
@@ -740,6 +805,7 @@ function editResult({editId,error,photo,photos:corrections,fileWrite,partial}) {
   const {entry,undo}=command;
   if(tagDialog.isOpen())tagDialog.close();
   if(gearDialog.isOpen())gearDialog.close();
+  if(rollDialog.isOpen())rollDialog.close();
   const restored=corrections||(photo?[photo]:[]);
   for(const id of entry.before.keys())photos.delete(id);
   restored.forEach(mergePhoto);
@@ -792,7 +858,7 @@ function restoreSelection(h,items) {
   const root=folder();
   if(systemAlbum()){
     if(items.some(p=>!p.system))album='all';
-  }else if(!albums[album]&&(!root||items.some(p=>!belongs(p,root))))album='all';
+  }else if(!albums[album]&&!inRoll()&&(!root||items.some(p=>!belongs(p,root))))album='all';
 }
 function undo() {
   if(locked())return message('正在核对回收站，请稍后');
@@ -813,6 +879,7 @@ function undo() {
   draw();
   if(tagDialog.isOpen())tagDialog.refresh();
   if(gearDialog.isOpen())gearDialog.refresh();
+  if(rollDialog.isOpen())rollDialog.refresh();
   message(h.writeFile?'正在撤销并恢复文件…':'已撤销 · '+(items.length>1?items.length+' 张照片':items[0].file));
 }
 function sidebar(open) {
@@ -1074,6 +1141,16 @@ $('infoPanel').onclick=e=>{
   }
   const editCard=e.target.closest('.gearCard[data-gear-edit]');
   if(editCard&&!editCard.disabled){const p=current();if(p)openGearDialog([p.id],editCard.dataset.gearEdit);return}
+  const rollCard=e.target.closest('.gearCard[data-roll]');
+  if(rollCard&&!rollCard.disabled){
+    if(rollCard.dataset.roll==='open'&&rollCard.dataset.key){
+      if(narrow()||touch)infoVisible=false;
+      go('roll:'+rollCard.dataset.key);
+    }else{
+      const p=current();if(p)openRollDialog([p.id]);
+    }
+    return;
+  }
   const card=e.target.closest('.gearCard[data-gear]');
   if(card&&!card.disabled)toggleGear(card.dataset.gear,card.dataset.key,true);
 };
@@ -1150,12 +1227,17 @@ function applyGearChanges(changes,text,opts={}){
         (c.film===null && p.filmOverride!=null) ||
         (c.film!==null && ((p.exifFilm??'')!==c.film || p.filmOverride!=null))
       );
-      return camDiff||lenDiff||flmDiff;
+      const rollDiff='roll' in c && (
+        (c.roll===null && p.rollOverride!=null) ||
+        (c.roll!==null && ((p.exifRoll??'')!==c.roll || p.rollOverride!=null))
+      );
+      return camDiff||lenDiff||flmDiff||rollDiff;
     }
     const camDiff='camera' in c && (p.cameraOverride??null)!==c.camera;
     const lenDiff='lens' in c && (p.lensOverride??null)!==c.lens;
     const flmDiff='film' in c && (p.filmOverride??null)!==c.film;
-    return camDiff||lenDiff||flmDiff;
+    const rollDiff='roll' in c && (p.rollOverride??null)!==c.roll;
+    return camDiff||lenDiff||flmDiff||rollDiff;
   });
   if(!changed.length)return true;
   const items=changed.map(({p})=>p);
@@ -1164,15 +1246,26 @@ function applyGearChanges(changes,text,opts={}){
     if('camera' in c)g.camera=c.camera;
     if('lens' in c)g.lens=c.lens;
     if('film' in c)g.film=c.film;
+    if('roll' in c)g.roll=c.roll;
     return [p.id,g];
   }));
   lockOrder();
   $('toast').hidden=true;
   submitEdit(items,'gear',values,null,{writeFile,toastText:text});
+  if(opts.renamedFrom&&opts.renamedTo&&album==='roll:'+opts.renamedFrom)album='roll:'+opts.renamedTo;
+  if(opts.dissolvedKey&&album==='roll:'+opts.dissolvedKey){album='all';selection.clear()}
   if(big)showHint=false;
   draw();
   message(writeFile?text+' · 正在写入文件…':text,!writeFile);
   return true;
+}
+function openRollDialog(ids,opts={}){
+  if(inBin())return;
+  const list=(ids||selection.items(rows,current()).map(p=>p.id)).map(id=>photos.get(id)).filter(p=>p&&!p.trashed);
+  if(!list.length)return;
+  if(locked())return message('正在核对回收站，请稍后');
+  if(!list.some(p=>!p.offline))return message('所选 '+list.length+' 张照片全部离线，请重新连接目录后刷新。');
+  rollDialog.open(list.map(p=>p.id),opts);
 }
 function applySyncFromOriginal(matches,opts={}){
   if(!matches||!matches.length)return false;
@@ -1243,6 +1336,17 @@ $('empty').onclick=e=>{
 };
 $('tagCurrent').onclick=()=>openTagDialog();
 $('gearCurrent').onclick=()=>openGearDialog();
+if($('rollCurrent'))$('rollCurrent').onclick=()=>openRollDialog();
+if($('rollEditBtn'))$('rollEditBtn').onclick=()=>{
+  const r=activeRoll();
+  if(r)openRollDialog(r.photos.map(p=>p.id),{mode:'edit',rollKey:r.key});
+};
+if($('rollSheetBtn'))$('rollSheetBtn').onclick=()=>{
+  const r=activeRoll();
+  if(!r)return;
+  if(locked())return message('正在核对回收站，请稍后');
+  if(!contactSheet.open(r.photos,r))message('本卷暂无可用在线照片，请检查目录后刷新');
+};
 const tagDialog=PhotoTags.mountDialog($('tagDialog'),{
   resolve:ids=>ids.map(id=>photos.get(id)).filter(Boolean),
   library:()=>galleryPhotos(),
@@ -1262,6 +1366,15 @@ const gearDialog=PhotoGear.mountEditDialog($('gearDialog'),{
     if(toast.parentNode===$('gearDialog'))(home&&!home.hidden?home:big?document.querySelector('.lightbox'):$('work')).append(toast);
   }
 });
+const rollDialog=PhotoRolls.mountRollDialog($('rollDialog'),{
+  resolve:ids=>ids.map(id=>photos.get(id)).filter(Boolean),
+  library:()=>galleryPhotos(),
+  apply:applyGearChanges,
+  onClose:()=>{
+    const toast=$('toast'),home=$('homePage');
+    if(toast.parentNode===$('rollDialog'))(home&&!home.hidden?home:big?document.querySelector('.lightbox'):$('work')).append(toast);
+  }
+});
 $('toast').onclick=e=>{if(e.target.id==='undo')undo()};
 $('stop').onclick=()=>send('stop');
 $('resort').onclick=reorder;
@@ -1272,10 +1385,11 @@ document.addEventListener('click',e=>{
   if(btn&&e.detail&&!btn.closest('dialog'))btn.blur();
 },true);
 const syncFrameShortcut=setupFrames({library:()=>galleryPhotos().sort(byDate),source:src,send,getCurrent:current});
+const contactSheet=PhotoRolls.mountContactSheet($('sheetPage'),{source:src,frames:syncFrameShortcut,isNative:true});
 const syncEditorShortcut=setupEditors({getItems:()=>selection.items(rows,current()),inBin,locked,source:src,send,message,icon,touch});
 window.addEventListener('keydown',e=>{
-  if(!$('framePage').hidden)return;
-  if($('tagDialog').open||$('gearDialog').open)return;
+  if(!$('framePage').hidden||($('sheetPage')&&!$('sheetPage').hidden))return;
+  if($('tagDialog').open||$('gearDialog').open||$('rollDialog')?.open)return;
   if($('modal').open){
     if(e.key==='Escape'){e.preventDefault();$('modal').close()}
     else if(modKey(e)&&e.key.toLowerCase()==='a'&&!e.shiftKey&&!e.target.closest('input,textarea,[contenteditable]'))e.preventDefault();
@@ -1320,6 +1434,7 @@ window.addEventListener('keydown',e=>{
   else if(!inBin()&&e.key.toLowerCase()==='e')$('editorCurrent')?.click();
   else if(!inBin()&&e.key.toLowerCase()==='t'){e.preventDefault();openTagDialog()}
   else if(!inBin()&&e.key.toLowerCase()==='g'){e.preventDefault();openGearDialog()}
+  else if(!inBin()&&e.key.toLowerCase()==='r'){e.preventDefault();openRollDialog()}
   else if(!inBin()&&(e.key==='Delete'||(mac&&e.key==='Backspace'))&&!e.shiftKey){e.preventDefault();recycle()}
   else if(!inBin()&&/^[0-5]$/.test(e.key))rate(+e.key);
 });

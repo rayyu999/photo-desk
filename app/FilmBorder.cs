@@ -8,10 +8,10 @@ namespace PhotoDesk;
 
 internal static class FilmBorder
 {
-    static Color Rgb(uint hex, byte alpha = 255) =>
+    internal static Color Rgb(uint hex, byte alpha = 255) =>
         Color.FromArgb(alpha, (byte)((hex >> 16) & 0xFF), (byte)((hex >> 8) & 0xFF), (byte)(hex & 0xFF));
 
-    static Typeface BrandTypeface(string family)
+    internal static Typeface BrandTypeface(string family)
     {
         return family switch
         {
@@ -27,9 +27,9 @@ internal static class FilmBorder
         };
     }
 
-    enum Align { Left, Center, Right }
+    internal enum Align { Left, Center, Right }
 
-    static void DrawText(DrawingContext dc, string text, double x, double baselineY,
+    internal static void DrawText(DrawingContext dc, string text, double x, double baselineY,
                          Typeface typeface, double fontSize, Brush brush, Brush? glowBrush, double glowRadius, Align align)
     {
         if (string.IsNullOrEmpty(text)) return;
@@ -56,7 +56,7 @@ internal static class FilmBorder
         dc.DrawText(ft, new Point(drawX, drawY));
     }
 
-    static void DrawTriangle(DrawingContext dc, double x, double cy, double size, Brush brush)
+    internal static void DrawTriangle(DrawingContext dc, double x, double cy, double size, Brush brush)
     {
         var geo = new StreamGeometry();
         using (var gc = geo.Open())
@@ -69,7 +69,7 @@ internal static class FilmBorder
         dc.DrawGeometry(brush, null, geo);
     }
 
-    static void DrawDxBarcode(DrawingContext dc, string type, double startX, double yTop,
+    internal static void DrawDxBarcode(DrawingContext dc, string type, double startX, double yTop,
                               double unit, Color inkColor)
     {
         if (type == "keykode")

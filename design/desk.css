@@ -797,3 +797,139 @@ dialog small{display:block;color:var(--faint);font-size:12px;overflow-wrap:anywh
 .gearOrigBtn .ico{flex:none;width:15px;height:15px;color:var(--sub)}
 #gearDialog #toast{position:fixed;bottom:24px;z-index:10}
 @media(max-width:500px){.gearSummary{grid-template-columns:1fr}}
+
+/* 胶片卷：侧栏入口、顶部条、分配弹窗与全览图工作台 */
+#rolls{margin-top:14px}
+#rolls[hidden]{display:none}
+#rollList button{gap:9px}
+#rollList .rollMiniArt{width:22px;height:18px;flex:none;display:grid;place-items:center}
+#rollList .rollMiniArt .gearImg{width:22px;height:18px}
+#rollList .rollMiniArt .ico{width:17px;height:17px;color:var(--nav-dim)}
+#rollCurrent{width:36px;height:36px}
+#rollCurrent svg{width:21px;height:21px}
+#rollCurrent[aria-disabled=true]{opacity:.38;cursor:default}
+
+#rollBar{display:flex;align-items:center;gap:12px;padding:10px var(--pad);border-bottom:1px solid var(--hair);background:var(--surface);flex:none}
+#rollBar[hidden]{display:none}
+.rollBarArt{width:46px;height:36px;border-radius:8px;background:#f4f4f4;display:grid;place-items:center;flex:none}
+.rollBarArt .gearImg{width:40px;height:30px}
+.rollBarArt .ico{width:22px;height:22px;color:var(--faint)}
+.rollBarMeta{min-width:0;flex:1}
+.rollBarMeta b{display:block;font-size:14.5px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rollBarMeta small{display:block;font-size:12px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px}
+.rollBarActions{display:flex;align-items:center;gap:8px;flex:none}
+.rollBarActions button{height:36px;padding:0 13px;font-size:13px;gap:6px}
+.rollBarActions svg{width:16px;height:16px}
+@media(max-width:610px){
+  #rollBar{flex-wrap:wrap;gap:8px 10px;padding:9px var(--pad)}
+  .rollBarActions{width:100%;justify-content:flex-end}
+  .rollBarActions button{flex:1}
+}
+
+/* 归入/编辑胶片卷弹窗 */
+#rollDialog{width:min(520px,calc(100vw - 32px));overflow:auto}
+#rollDialog h3{gap:10px;margin-bottom:10px}
+#rollDialog #rollCloseBtn{width:32px;height:32px;color:var(--faint);flex:none;margin-right:-6px}
+#rollDialogScope{margin:0 0 12px}
+.rollField{display:block;margin-top:10px}
+.rollField>span{display:block;font-size:12px;font-weight:600;color:var(--sub);margin-bottom:5px}
+#rollNameInput,.rollCustomInput,.sheetInput{
+  display:block;width:100%;height:38px;padding:0 12px;border:1px solid var(--line);border-radius:10px;
+  background:var(--bg);color:var(--text);font-size:13.5px;cursor:text;user-select:text;-webkit-user-select:text;
+}
+#rollNameInput:focus-visible,.rollCustomInput:focus-visible,.sheetInput:focus-visible{outline:1px solid var(--faint);outline-offset:-1px;border-color:var(--muted-icon)}
+#rollNameInput[aria-invalid=true],.rollCustomInput[aria-invalid=true]{border-color:var(--text);box-shadow:0 0 0 1px var(--text)}
+.rollCustomInput{margin-top:6px;height:35px;font-size:13px}
+.rollQuickList{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;max-height:112px;overflow:auto}
+.rollQuickList[hidden]{display:none}
+.rollChip{display:inline-flex;align-items:baseline;gap:5px;max-width:100%;height:30px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:12px;color:var(--text)}
+.rollChip:hover{background:var(--hover);border-color:var(--border)}
+.rollChip b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}
+.rollChip small{font-size:11px;color:var(--faint);flex:none}
+.rollChip.suggest{border-style:dashed;color:var(--sub)}
+.rollMetaGrid{display:grid;gap:4px;margin-top:6px}
+.rollMetaGrid .frameSelect{margin-top:0}
+#rollHint{min-height:16px;margin:7px 2px 0!important;font-size:12px!important;line-height:1.4;color:var(--faint)}
+#rollHint.error{color:var(--text);font-weight:600}
+#rollRemoveBtn{margin-right:auto}
+#rollDialog #toast{position:fixed;bottom:24px;z-index:10}
+
+/* 胶片全览图工作台（独立预览 + 排序排除托盘 + 右侧设置栏） */
+.sheeting #import kbd{display:none}
+#sheetPage{flex:1;min-width:0;display:flex;flex-direction:column;overflow:auto}
+#sheetMenu{display:none}
+#sheetBack,#sheetReset{color:var(--faint);font-size:13px;height:32px;padding:0 7px;gap:4px}
+#sheetBack svg,#sheetReset svg{width:15px;height:15px}
+#sheetReset{font-size:12px;margin-right:-5px}
+.sheetLeft{gap:10px}
+#sheetStage{
+  flex:1;min-height:0;background:#191a1d;border-radius:14px;overflow:hidden;
+  display:flex;flex-direction:column;position:relative;border:1px solid #00000018;
+}
+#sheetStage.paperWhite{background:#e7e7e4}
+.sheetScroll{flex:1;min-height:0;overflow:auto;padding:20px;display:flex;flex-direction:column;align-items:center}
+#sheetCanvas{display:block;max-width:100%;height:auto;border-radius:4px;box-shadow:0 8px 34px #00000042}
+#sheetStage.paperWhite #sheetCanvas{box-shadow:0 4px 24px #0000001f}
+#sheetEmpty{margin:auto;text-align:center;display:grid;justify-items:center;gap:6px;padding:36px 20px;color:#9aa0aa;font-size:13px}
+#sheetStage.paperWhite #sheetEmpty{color:var(--faint)}
+#sheetEmpty strong{color:#f0f2f5;font-size:15px;font-weight:600}
+#sheetStage.paperWhite #sheetEmpty strong{color:var(--text)}
+#sheetEmpty .ico{width:38px;height:38px;stroke-width:1.1;opacity:.7;margin-bottom:4px}
+
+#sheetTrayWrap{flex:none;display:flex;flex-direction:column}
+.sheetTrayBar{padding:4px 2px 6px;gap:8px;flex-wrap:wrap}
+#sheetTrayCount{font-weight:600;color:var(--text);font-size:13px}
+.sheetTrayHint{font-size:12px;color:var(--faint);margin-right:auto}
+.sheetTrayBtns{display:flex;align-items:center;gap:4px}
+.sheetTrayBtns button{height:28px;padding:0 9px;border-radius:7px;font-size:12px;color:var(--sub);border:1px solid var(--line);background:var(--surface)}
+.sheetTrayBtns button:hover{background:var(--hover);color:var(--text)}
+#sheetTray{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 6px;scrollbar-width:thin}
+.sheetThumb{
+  flex:none;width:104px;border:1px solid var(--line);border-radius:9px;background:var(--surface);
+  overflow:hidden;display:flex;flex-direction:column;transition:opacity .15s,border-color .15s,transform .12s;
+}
+.sheetThumb.excluded{opacity:.42;border-style:dashed}
+.sheetThumb.dragging{opacity:.35;transform:scale(.96)}
+.sheetThumb.dragover{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.stToggle{position:relative;display:block;width:100%;aspect-ratio:3/2;padding:0;border-radius:0;background:#1d1e22;overflow:hidden}
+.stToggle img{width:100%;height:100%;object-fit:cover;display:block}
+.stNum{
+  position:absolute;top:4px;left:4px;padding:1px 5px;border-radius:4px;
+  background:#000000b8;color:#fff;font-size:10.5px;font-weight:600;line-height:1.35;font-variant-numeric:tabular-nums;
+}
+.sheetThumb.excluded .stNum{background:#52565eb8}
+.stStar{
+  position:absolute;top:4px;right:4px;padding:1px 5px;border-radius:4px;
+  background:#000000a8;color:#f5d063;font-size:10px;font-weight:600;line-height:1.35;
+}
+.stControls{display:flex;align-items:center;gap:2px;padding:3px 3px 4px;background:var(--surface);border-top:1px solid var(--hair)}
+.stMove{width:22px;height:22px;border-radius:5px;font-size:15px;line-height:1;color:var(--sub);flex:none}
+.stMove:hover:not(:disabled){background:var(--hover);color:var(--text)}
+.stFile{flex:1;min-width:0;font-size:10.5px;color:var(--faint);text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.sheetInput{margin-top:8px;height:36px;font-size:13px}
+.sheetSubHint{font-size:11.5px;line-height:1.45;color:var(--faint);margin:5px 0 0;overflow-wrap:anywhere}
+#sheetPaper i{width:13px;height:13px;border-radius:50%;border:1px solid #aaa;background:white;flex:none}
+#sheetPaper [data-value=black] i{background:#111214;border-color:#111214}
+#sheetFilmMatchHint{font-size:12px;line-height:1.5;color:var(--faint);margin:6px 0 0}
+#sheetFilmMatchHint.matched{color:var(--text);font-weight:500}
+#sheetFilmFallbackWrap{margin-top:12px}
+#sheetStart{width:68px;height:31px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font-size:13px;text-align:center;font-variant-numeric:tabular-nums;cursor:text}
+#sheetWidth{margin-top:10px}
+#sheetSizeHint{font-size:12px;line-height:1.5;color:var(--faint);margin:7px 0 0}
+#sheetJpeg{margin-top:16px}
+#sheetDestination{display:grid;grid-template-columns:1fr auto 16px;gap:5px 6px;text-align:left;align-items:center;width:100%;padding:9px 10px;margin-top:14px;border:1px solid var(--line);border-radius:var(--r);font-weight:500}
+#sheetDestination:hover{background:var(--hover)}
+#sheetDestination .ico{height:15px;width:15px;color:var(--faint)}
+#sheetFolderMode,#sheetFolderName{font-size:12px;color:var(--faint);font-weight:400}
+#sheetFolderName{grid-column:1/-1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#sheetExport{flex:1}
+
+@media(max-width:820px){#sheetMenu{display:flex;margin-left:-6px}}
+@media(min-width:821px){.collapsed #sheetMenu{display:flex}}
+@media(max-width:525px){
+  #sheetStage{flex:none;height:min(86vw,48vh);min-height:220px}
+  .sheetScroll{padding:12px}
+  .sheetThumb{width:92px}
+  #sheetBack{margin-left:auto}
+}

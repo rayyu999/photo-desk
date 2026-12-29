@@ -618,6 +618,7 @@ window.PhotoGear=(()=>{
     const tCam=clean(target.info?.camera), sCam=clean(source.info?.camera);
     const tLen=clean(target.info?.lens), sLen=clean(source.info?.lens);
     const tFlm=clean(target.info?.film), sFlm=clean(source.info?.film);
+    const tRoll=clean(target.info?.roll), sRoll=clean(source.info?.roll);
     const tStars=Number(target.stars)||0, sStars=Number(source.stars)||0;
     const tTags=target.tags||[], sTags=source.tags||[];
     const fields={}, labels=[];
@@ -625,6 +626,7 @@ window.PhotoGear=(()=>{
     if(sCam&&(fillOnly?!tCam:sCam!==tCam)){fields.camera=sCam;labels.push('机身')}
     if(sLen&&(fillOnly?!tLen:sLen!==tLen)){fields.lens=sLen;labels.push('镜头')}
     if(sFlm&&(fillOnly?!tFlm:sFlm!==tFlm)){fields.film=sFlm;labels.push('胶片')}
+    if(sRoll&&(fillOnly?!tRoll:sRoll!==tRoll)){fields.roll=sRoll;labels.push('胶片卷')}
     if(sStars>0&&(fillOnly?!tStars:sStars!==tStars)){fields.stars=sStars;labels.push('星级')}
     if(sTags.length&&(!fillOnly||!tTags.length)){
       const merged=mergeTagsUnion(tTags,sTags);
@@ -664,15 +666,16 @@ window.PhotoGear=(()=>{
         tried.add(cid);
         const candIsRaw=isRawPhoto(cand);
         if(targetIsRaw&&!candIsRaw&&!exact)continue;
-        const hasAnyMeta=!!(clean(cand.info?.camera)||clean(cand.info?.lens)||clean(cand.info?.film)||(Number(cand.stars)||0)>0||(cand.tags&&cand.tags.length));
+        const hasAnyMeta=!!(clean(cand.info?.camera)||clean(cand.info?.lens)||clean(cand.info?.film)||clean(cand.info?.roll)||(Number(cand.stars)||0)>0||(cand.tags&&cand.tags.length));
         if(!hasAnyMeta)continue;
         let score=(exact?40:20);
         if(!targetIsRaw&&candIsRaw)score+=35;
         else if(targetIsRaw&&!candIsRaw)score-=25;
         if(targetDir&&dirKeyOf(cand)===targetDir)score+=15;
-        if(cand.cameraOverride!=null||cand.lensOverride!=null||cand.filmOverride!=null)score+=12;
+        if(cand.cameraOverride!=null||cand.lensOverride!=null||cand.filmOverride!=null||cand.rollOverride!=null)score+=12;
         if(clean(cand.info?.film))score+=8;
-        const metaCount=(clean(cand.info?.camera)?1:0)+(clean(cand.info?.lens)?1:0)+(clean(cand.info?.film)?1:0)+((Number(cand.stars)||0)>0?1:0)+((cand.tags&&cand.tags.length)?1:0);
+        if(clean(cand.info?.roll))score+=6;
+        const metaCount=(clean(cand.info?.camera)?1:0)+(clean(cand.info?.lens)?1:0)+(clean(cand.info?.film)?1:0)+(clean(cand.info?.roll)?1:0)+((Number(cand.stars)||0)>0?1:0)+((cand.tags&&cand.tags.length)?1:0);
         score+=metaCount*2;
         const bytes=Number(cand.bytes)||0;
         if(!bestCand||score>bestCand.score||(score===bestCand.score&&bytes>bestCand.bytes)){
@@ -824,7 +827,7 @@ window.PhotoGear=(()=>{
             origTitle.textContent='可从同名原片同步';
             origSub.textContent='来自 '+(m.source.file||'')+' · '+m.labels.join('、');
           }else{
-            const labelOrder=['机身','镜头','胶片','星级','标签'];
+            const labelOrder=['机身','镜头','胶片','胶片卷','星级','标签'];
             const seenLabels=new Set();
             for(const m of origMatches)for(const l of m.labels)seenLabels.add(l);
             const unionLabels=labelOrder.filter(l=>seenLabels.has(l));

@@ -110,7 +110,7 @@ final class Engine {
         if action == "cancelEditor" { return }
         do {
             switch action {
-            case "pickFrames", "exportFrames", "removeFrames", "setFrameFolder", "frameInfo":
+            case "pickFrames", "exportFrames", "exportContactSheet", "removeFrames", "setFrameFolder", "frameInfo":
                 handleFrame(action, message)
                 return
             case "listEditors", "addEditor", "removeEditor", "openEditor":
@@ -195,6 +195,7 @@ final class Engine {
             "camera": d.camera ?? NSNull(),
             "lens": d.lens ?? NSNull(),
             "film": d.film ?? NSNull(),
+            "roll": d.roll ?? NSNull(),
             "fromExif": d.fromExif,
             "location": d.location.map { ["lat": $0.lat, "lon": $0.lon] } ?? NSNull(),
             "locationChecked": d.locationChecked,
@@ -219,6 +220,7 @@ final class Engine {
         if let cam = p.cameraOverride { info["camera"] = cam.isEmpty ? NSNull() : cam }
         if let lens = p.lensOverride { info["lens"] = lens.isEmpty ? NSNull() : lens }
         if let film = p.filmOverride { info["film"] = film.isEmpty ? NSNull() : film }
+        if let roll = p.rollOverride { info["roll"] = roll.isEmpty ? NSNull() : roll }
         return [
             "id": p.id,
             "path": p.path,
@@ -228,9 +230,11 @@ final class Engine {
             "exifCamera": p.info.camera ?? NSNull(),
             "exifLens": p.info.lens ?? NSNull(),
             "exifFilm": p.info.film ?? NSNull(),
+            "exifRoll": p.info.roll ?? NSNull(),
             "cameraOverride": p.cameraOverride ?? NSNull(),
             "lensOverride": p.lensOverride ?? NSNull(),
             "filmOverride": p.filmOverride ?? NSNull(),
+            "rollOverride": p.rollOverride ?? NSNull(),
             "trashed": p.trashed,
             "trashRoot": p.trashRoot ?? NSNull(),
             "trashPath": p.trashPath ?? NSNull(),
@@ -407,7 +411,7 @@ final class Engine {
         return 0
     }
 
-    private func parseEditFields(_ dict: [String: Any]) throws -> (stars: Int?, tags: [String]?, hasCamera: Bool, camera: String?, hasLens: Bool, lens: String?, hasFilm: Bool, film: String?) {
+    private func parseEditFields(_ dict: [String: Any]) throws -> (stars: Int?, tags: [String]?, hasCamera: Bool, camera: String?, hasLens: Bool, lens: String?, hasFilm: Bool, film: String?, hasRoll: Bool, roll: String?) {
         var stars: Int?
         if dict["stars"] != nil && !(dict["stars"] is NSNull) {
             guard let n = intValue(dict["stars"]) else { throw fail("无效的评分") }
@@ -445,7 +449,16 @@ final class Engine {
                 film = text
             }
         }
-        return (stars, tags, hasCamera, camera, hasLens, lens, hasFilm, film)
+        var hasRoll = false
+        var roll: String? = nil
+        if let rawRoll = dict["roll"] {
+            hasRoll = true
+            if !(rawRoll is NSNull) {
+                guard let text = rawRoll as? String else { throw fail("无效的胶片卷名称") }
+                roll = text
+            }
+        }
+        return (stars, tags, hasCamera, camera, hasLens, lens, hasFilm, film, hasRoll, roll)
     }
 
     private func handleEdit(_ message: [String: Any]) {
@@ -471,7 +484,8 @@ final class Engine {
                     edits.append(PhotoEdit(id: id, version: version, stars: fields.stars, tags: fields.tags,
                                            hasCamera: fields.hasCamera, camera: fields.camera,
                                            hasLens: fields.hasLens, lens: fields.lens,
-                                           hasFilm: fields.hasFilm, film: fields.film))
+                                           hasFilm: fields.hasFilm, film: fields.film,
+                                           hasRoll: fields.hasRoll, roll: fields.roll))
                 }
                 var prepared: [(edit: PhotoEdit, photo: Photo)] = []
                 for e in edits {
@@ -482,25 +496,27 @@ final class Engine {
                                                         hasStars: hasStars, hasTags: hasTags,
                                                         hasCamera: e.hasCamera, camera: e.camera,
                                                         hasLens: e.hasLens, lens: e.lens,
-                                                        hasFilm: e.hasFilm, film: e.film)
-                    if writeFile && (e.hasCamera || e.hasLens || e.hasFilm || hasStars || hasTags) {
+                                                        hasFilm: e.hasFilm, film: e.film,
+                                                        hasRoll: e.hasRoll, roll: e.roll)
+                    if writeFile && (e.hasCamera || e.hasLens || e.hasFilm || e.hasRoll || hasStars || hasTags) {
                         try PhotoMetadata.verifyWritable(photoPath: photo.path)
                     }
                     prepared.append((e, photo))
                 }
-                if writeFile && prepared.contains(where: { $0.edit.hasCamera || $0.edit.hasLens || $0.edit.hasFilm || $0.edit.stars != nil || $0.edit.tags != nil }) {
+                if writeFile && prepared.contains(where: { $0.edit.hasCamera || $0.edit.hasLens || $0.edit.hasFilm || $0.edit.hasRoll || $0.edit.stars != nil || $0.edit.tags != nil }) {
                     var summary = FileWriteSummary()
                     var written: [Photo] = []
                     for (e, photo) in prepared {
                         let hasStars = e.stars != nil
                         let hasTags = e.tags != nil
-                        if e.hasCamera || e.hasLens || e.hasFilm || hasStars || hasTags {
+                        if e.hasCamera || e.hasLens || e.hasFilm || e.hasRoll || hasStars || hasTags {
                             let res = try PhotoMetadata.writePhotoGear(photo: photo,
                                                                        hasCamera: e.hasCamera, camera: e.camera,
                                                                        hasLens: e.hasLens, lens: e.lens,
                                                                        hasFilm: e.hasFilm, film: e.film,
                                                                        hasStars: hasStars, stars: photo.stars,
-                                                                       hasTags: hasTags, tags: photo.tags)
+                                                                       hasTags: hasTags, tags: photo.tags,
+                                                                       hasRoll: e.hasRoll, roll: e.roll)
                             written.append(res.photo)
                             if res.kind == "exif" { summary.exif += 1 } else { summary.xmp += 1 }
                             try catalog.commitEdits([res.photo])
@@ -543,15 +559,17 @@ final class Engine {
                                                       hasStars: hasStars, hasTags: hasTags,
                                                       hasCamera: fields.hasCamera, camera: fields.camera,
                                                       hasLens: fields.hasLens, lens: fields.lens,
-                                                      hasFilm: fields.hasFilm, film: fields.film)
-                if writeFile && (fields.hasCamera || fields.hasLens || fields.hasFilm || hasStars || hasTags) {
+                                                      hasFilm: fields.hasFilm, film: fields.film,
+                                                      hasRoll: fields.hasRoll, roll: fields.roll)
+                if writeFile && (fields.hasCamera || fields.hasLens || fields.hasFilm || fields.hasRoll || hasStars || hasTags) {
                     try PhotoMetadata.verifyWritable(photoPath: changed.path)
                     let res = try PhotoMetadata.writePhotoGear(photo: changed,
                                                                hasCamera: fields.hasCamera, camera: fields.camera,
                                                                hasLens: fields.hasLens, lens: fields.lens,
                                                                hasFilm: fields.hasFilm, film: fields.film,
                                                                hasStars: hasStars, stars: changed.stars,
-                                                               hasTags: hasTags, tags: changed.tags)
+                                                               hasTags: hasTags, tags: changed.tags,
+                                                               hasRoll: fields.hasRoll, roll: fields.roll)
                     try catalog.commitEdits([res.photo])
                     syncPreviewHub()
                     var summary = FileWriteSummary()
@@ -1131,6 +1149,117 @@ final class Engine {
             } catch {
                 issues.append(Issue(path: "", reason: errorText(of: error)))
                 finishFrameJob(job, issues: issues)
+            }
+            return
+        }
+
+        if action == "exportContactSheet" {
+            var issues: [Issue] = []
+            do {
+                guard let dict = message["options"] as? [String: Any] else {
+                    throw fail("无效的全览图设置，请重新选择")
+                }
+                let options = ContactSheetOptions(
+                    title: (dict["title"] as? String) ?? "",
+                    subtitle: (dict["subtitle"] as? String) ?? "",
+                    filmStock: (dict["filmStock"] as? String) ?? "auto",
+                    filmFallback: (dict["filmFallback"] as? String) ?? "kodak-portra-400",
+                    paper: (dict["paper"] as? String) ?? "black",
+                    columns: intValue(dict["columns"]) ?? 6,
+                    width: intValue(dict["width"]) ?? 3840,
+                    showHeader: (dict["showHeader"] as? Bool) ?? true,
+                    showNumbers: (dict["showNumbers"] as? Bool) ?? true,
+                    startNumber: intValue(dict["startNumber"]) ?? 1,
+                    notch: (dict["notch"] as? Bool) ?? false,
+                    format: (dict["format"] as? String) ?? "jpg",
+                    quality: intValue(dict["quality"]),
+                    camera: dict["camera"] as? String,
+                    lens: dict["lens"] as? String,
+                    film: dict["film"] as? String,
+                    roll: dict["roll"] as? String
+                )
+                try options.validate()
+                let rawItems = message["items"] as? [Any] ?? []
+                let parsed = rawItems.compactMap(parseTicket)
+                guard !rawItems.isEmpty, parsed.count == rawItems.count,
+                      Set(parsed.map { $0.id }).count == parsed.count else {
+                    throw fail("请重新选择要导出全览图的照片")
+                }
+                let choose = (message["chooseFolder"] as? Bool) ?? false
+                let remembered = catalog.frameFolders.current
+                if remembered == nil || choose {
+                    guard let pickFolder else { throw fail("无法打开目录选择器") }
+                    pickFolder(remembered) { [weak self] path in
+                        guard let self, !self.closed else { return }
+                        if job.cancelled { self.finishFrameJob(job, cancelled: true); return }
+                        guard let path else { self.finishFrameJob(job, dismissed: true); return }
+                        do {
+                            let dest = try FrameExport.destination(path, home: self.home)
+                            self.startContactSheetExport(job, options: options, tickets: parsed, directory: dest)
+                        } catch {
+                            self.finishFrameJob(job, issues: [Issue(path: "", reason: errorText(of: error))],
+                                                folderError: true)
+                        }
+                    }
+                    return
+                }
+                let dest = try FrameExport.destination(remembered!, home: home)
+                startContactSheetExport(job, options: options, tickets: parsed, directory: dest)
+            } catch {
+                issues.append(Issue(path: "", reason: errorText(of: error)))
+                finishFrameJob(job, issues: issues)
+            }
+        }
+    }
+
+    private func startContactSheetExport(_ job: ScanJob, options: ContactSheetOptions, tickets: [Ticket], directory: String) {
+        var resolved: [Photo] = []
+        var issues: [Issue] = []
+        for (i, ticket) in tickets.enumerated() {
+            let source = frameSources[ticket.id] ?? catalog.photos[ticket.id]
+            let valid = source != nil && source!.version == ticket.version &&
+                (frameSources[ticket.id] != nil || catalog.active(source!))
+            if valid, let source {
+                resolved.append(source)
+            } else {
+                let path = source?.path ?? "第 \(i + 1) 张"
+                issues.append(Issue(path: path, reason: "原图已变化或移出图库，已跳过"))
+            }
+        }
+        if resolved.isEmpty {
+            finishFrameJob(job, directory: directory, issues: issues.isEmpty ? [Issue(path: "", reason: "没有可导出的有效照片")] : issues)
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            var saved: [String] = []
+            var exportIssues = issues
+            var folderError = false
+            do {
+                let output = try ContactSheet.write(
+                    photos: resolved,
+                    directory: directory,
+                    options: options,
+                    progress: { current, total in
+                        DispatchQueue.main.async {
+                            guard !self.closed else { return }
+                            self.post("frameProgress", ["current": current, "total": total])
+                        }
+                    },
+                    cancel: { job.cancelled }
+                )
+                saved.append(output)
+            } catch {
+                if !job.cancelled {
+                    exportIssues.append(Issue(path: directory, reason: errorText(of: error)))
+                    if error is FrameDirectoryError { folderError = true }
+                }
+            }
+            let wasCancelled = job.cancelled
+            DispatchQueue.main.async {
+                guard !self.closed else { return }
+                self.finishFrameJob(job, saved: saved, directory: directory, issues: exportIssues,
+                                    dismissed: false, folderError: folderError, cancelled: wasCancelled)
             }
         }
     }

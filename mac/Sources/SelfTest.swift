@@ -1096,6 +1096,115 @@ private func testPhotoMetadata() {
         let resolvedCustom120 = FilmBorder.resolveStock(photo: custom120Photo, options: film135Opts)
         check(resolvedCustom120.format == "120", "custom film with explicit (120) uses 120 format", resolvedCustom120.format)
 
+        // Film Roll XMP dual-write (photodesk:Roll + dc:subject Roll:), coexistence with Film:/tags, & ContactSheet export
+        let rollJpgPath = libDir + "/roll-shot1.jpg"
+        let rollPortPath = libDir + "/roll-shot2-port.jpg"
+        let rollSqPath = libDir + "/roll-shot3-sq.png"
+        check(writeImage(path: rollJpgPath, image: makeImage(width: 180, height: 120, r: 0.25, g: 0.55, b: 0.75)), "roll landscape jpg")
+        check(writeImage(path: rollPortPath, image: makeImage(width: 120, height: 180, r: 0.78, g: 0.35, b: 0.22)), "roll portrait jpg")
+        check(writeImage(path: rollSqPath, image: makeImage(width: 160, height: 160, r: 0.32, g: 0.65, b: 0.42), format: "png"), "roll square png")
+        let rollJpgOrig = try Data(contentsOf: URL(fileURLWithPath: rollJpgPath))
+        let rollPatched = try PhotoMetadata.patchJpeg(data: rollJpgOrig,
+                                                      hasCamera: true, camera: "Konica Hexar AF",
+                                                      hasLens: true, lens: "Konica 35mm F2",
+                                                      hasFilm: true, film: "Kodak Portra 400",
+                                                      hasRating: true, rating: 4,
+                                                      hasTags: true, tags: ["京都", "扫街"],
+                                                      hasRoll: true, roll: "2026.10 · 京都秋游")
+        let rollRead = PhotoMetadata.readJpegXmp(data: rollPatched)
+        check(rollRead.hasRoll && rollRead.roll == "2026.10 · 京都秋游" &&
+              rollRead.film == "Kodak Portra 400" && rollRead.rating == 4 &&
+              rollRead.tags == ["京都", "扫街"],
+              "JPEG XMP roundtrip keeps Roll:, Film:, Rating and normal tags separate",
+              "roll=\(String(describing: rollRead.roll)) tags=\(rollRead.tags)")
+        // Editing normal tags must preserve photodesk:Roll & Roll:
+        let rollAfterTags = try PhotoMetadata.patchJpeg(data: rollPatched, hasCamera: false, camera: nil,
+                                                        hasLens: false, lens: nil,
+                                                        hasTags: true, tags: ["人文"])
+        let rollRead2 = PhotoMetadata.readJpegXmp(data: rollAfterTags)
+        check(rollRead2.roll == "2026.10 · 京都秋游" && rollRead2.film == "Kodak Portra 400" && rollRead2.tags == ["人文"],
+              "updating tags preserves roll and film in JPEG XMP")
+        // Clearing roll removes only Roll: and keeps tags/film
+        let rollCleared = try PhotoMetadata.patchJpeg(data: rollAfterTags, hasCamera: false, camera: nil,
+                                                      hasLens: false, lens: nil,
+                                                      hasRoll: true, roll: "")
+        let rollRead3 = PhotoMetadata.readJpegXmp(data: rollCleared)
+        check(rollRead3.roll == nil && rollRead3.film == "Kodak Portra 400" && rollRead3.tags == ["人文"],
+              "clearing roll preserves film and normal tags")
+        try rollPatched.write(to: URL(fileURLWithPath: rollJpgPath))
+
+        // Readback from Lightroom-exported XMP that only kept dc:subject Roll: keyword
+        let lrOnlyRoll = """
+        <?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+        <x:xmpmeta xmlns:x="adobe:ns:meta/">
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+            <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+              <dc:subject><rdf:Bag><rdf:li>街拍</rdf:li><rdf:li>Roll:秋日漫步 01</rdf:li></rdf:Bag></dc:subject>
+            </rdf:Description>
+          </rdf:RDF>
+        </x:xmpmeta>
+        <?xpacket end="w"?>
+        """.data(using: .utf8)!
+        let parsedLrRoll = PhotoMetadata.readXmpData(lrOnlyRoll)
+        check(parsedLrRoll.hasRoll && parsedLrRoll.roll == "秋日漫步 01" && parsedLrRoll.tags == ["街拍"],
+              "Lightroom dc:subject Roll: keyword fallback works without photodesk namespace")
+
+        // PNG sidecar roll write + fresh catalog scan seed
+        let rollSqObj = Photo(id: "roll-sq", path: canonicalPath(rollSqPath), stamp: fileStamp(rollSqPath)!,
+                              info: try Media.readInfo(path: rollSqPath, stamp: fileStamp(rollSqPath)!), version: "1")
+        let rollSqWritten = try PhotoMetadata.writePhotoGear(photo: rollSqObj,
+                                                             hasCamera: true, camera: "Rolleiflex 3.5E2",
+                                                             hasLens: true, lens: "Planar 75mm F3.5",
+                                                             hasFilm: true, film: "Kodak Portra 400 (120)",
+                                                             hasRoll: true, roll: "2026.10 · 120测试卷")
+        check(rollSqWritten.kind == "xmp" && rollSqWritten.photo.info.roll == "2026.10 · 120测试卷",
+              "PNG sidecar writes roll + gear metadata")
+        let rollJpgObj = Photo(id: "roll-1", path: canonicalPath(rollJpgPath), stamp: fileStamp(rollJpgPath)!,
+                               info: try Media.readInfo(path: rollJpgPath, stamp: fileStamp(rollJpgPath)!), version: "1")
+        let rollPortObj = Photo(id: "roll-2", path: canonicalPath(rollPortPath), stamp: fileStamp(rollPortPath)!,
+                                info: try Media.readInfo(path: rollPortPath, stamp: fileStamp(rollPortPath)!), version: "1")
+        check(rollJpgObj.info.roll == "2026.10 · 京都秋游", "Media.readInfo reads roll from JPEG XMP")
+
+        // ContactSheet export: 135 black paper, 135 white paper (with portrait rotation), 120 6x6 with A12 notch
+        var progressCalls = 0
+        let cs135BlackOpts = ContactSheetOptions(title: "2026.10 · 京都秋游", subtitle: "Kodak Portra 400 · Hexar AF",
+                                                 filmStock: "auto", filmFallback: "kodak-portra-400",
+                                                 paper: "black", columns: 4, width: 2400,
+                                                 showHeader: true, showNumbers: true, startNumber: 1,
+                                                 notch: false, format: "jpg", quality: 92,
+                                                 camera: "Konica Hexar AF", lens: "Konica 35mm F2",
+                                                 film: "Kodak Portra 400", roll: "2026.10 · 京都秋游")
+        let cs135Black = try ContactSheet.write(photos: [rollJpgObj, rollPortObj], directory: exportDir,
+                                                options: cs135BlackOpts,
+                                                progress: { _, _ in progressCalls += 1 }, cancel: { false })
+        check(progressCalls == 2 && cs135Black.hasSuffix("-全览图.jpg") && fm.fileExists(atPath: cs135Black),
+              "ContactSheet 135 black paper exports & reports progress", cs135Black)
+        if let bytes = fm.contents(atPath: cs135Black), let sz = imageSize(of: bytes) {
+            check(sz.0 == 2400 && sz.1 > 400, "ContactSheet 135 black paper dimensions valid", "\(sz)")
+            let csXmp = PhotoMetadata.readJpegXmp(data: bytes)
+            check(csXmp.roll == "2026.10 · 京都秋游" && csXmp.film == "Kodak Portra 400",
+                  "ContactSheet JPEG carries roll & film XMP metadata")
+        }
+        var cs135WhiteOpts = cs135BlackOpts
+        cs135WhiteOpts.paper = "white"
+        cs135WhiteOpts.format = "png"
+        cs135WhiteOpts.quality = nil
+        let cs135White = try ContactSheet.write(photos: [rollJpgObj, rollPortObj], directory: exportDir,
+                                                options: cs135WhiteOpts, progress: { _, _ in }, cancel: { false })
+        check(cs135White.hasSuffix("-全览图.png") && fm.fileExists(atPath: cs135White),
+              "ContactSheet 135 white paper PNG exports")
+
+        let cs120Opts = ContactSheetOptions(title: "2026.10 · 120测试卷", subtitle: "Rolleiflex 3.5E2 · Portra 400",
+                                            filmStock: "auto", filmFallback: "kodak-portra-400",
+                                            paper: "black", columns: 3, width: 2400,
+                                            showHeader: true, showNumbers: true, startNumber: 1,
+                                            notch: true, format: "jpg", quality: 92,
+                                            camera: "Rolleiflex 3.5E2", lens: "Planar 75mm F3.5",
+                                            film: "Kodak Portra 400 (120)", roll: "2026.10 · 120测试卷")
+        let cs120 = try ContactSheet.write(photos: [rollSqWritten.photo], directory: exportDir,
+                                           options: cs120Opts, progress: { _, _ in }, cancel: { false })
+        check(fm.fileExists(atPath: cs120), "ContactSheet 120 with A12 notch exports")
+
         engine.shutdown()
     } catch {
         check(false, "photo metadata test threw", errorText(of: error))

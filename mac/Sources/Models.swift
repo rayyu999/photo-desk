@@ -88,6 +88,7 @@ struct Details: Codable, Equatable {
     var camera: String?
     var lens: String?
     var film: String? = nil
+    var roll: String? = nil
     var fromExif: Bool
     var location: GeoPoint?
     var locationChecked: Bool
@@ -112,6 +113,7 @@ struct Photo: Codable, Equatable {
     var cameraOverride: String? = nil
     var lensOverride: String? = nil
     var filmOverride: String? = nil
+    var rollOverride: String? = nil
 
     var readPath: String { trashed ? (trashPath ?? "") : path }
 }
@@ -171,6 +173,8 @@ struct PhotoEdit {
     var lens: String? = nil
     var hasFilm: Bool = false
     var film: String? = nil
+    var hasRoll: Bool = false
+    var roll: String? = nil
 }
 
 enum GearRules {
@@ -257,6 +261,39 @@ struct FrameOptions {
                   FilmBorder.stock(id: filmFallback) != nil else {
                 throw fail("无效的胶片边框型号，请重新选择")
             }
+        }
+    }
+}
+
+struct ContactSheetOptions {
+    var title: String = ""
+    var subtitle: String = ""
+    var filmStock: String = "auto"
+    var filmFallback: String = "kodak-portra-400"
+    var paper: String = "black"
+    var columns: Int = 6
+    var width: Int = 3840
+    var showHeader: Bool = true
+    var showNumbers: Bool = true
+    var startNumber: Int = 1
+    var notch: Bool = false
+    var format: String = "jpg"
+    var quality: Int? = 95
+    var camera: String? = nil
+    var lens: String? = nil
+    var film: String? = nil
+    var roll: String? = nil
+
+    func validate() throws {
+        guard [2400, 3840, 5400].contains(width),
+              ["black", "white"].contains(paper),
+              (3...6).contains(columns),
+              ["jpg", "png"].contains(format),
+              quality == nil || (60...100).contains(quality!),
+              (0...99).contains(startNumber),
+              (filmStock == "auto" || FilmBorder.stock(id: filmStock) != nil),
+              FilmBorder.stock(id: filmFallback) != nil else {
+            throw fail("无效的全览图设置，请重新选择")
         }
     }
 }

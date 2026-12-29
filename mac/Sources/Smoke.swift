@@ -377,10 +377,48 @@ private final class SmokeRunner {
             self.waitJS("settings shortcuts mac", "document.getElementById('settingsDialog').open === true && " +
                         "document.getElementById('shortcutList').textContent.includes('⌘ + I') && " +
                         "document.getElementById('shortcutList').textContent.includes('⌘ + R') && " +
+                        "document.getElementById('shortcutList').textContent.includes('归入胶片卷') && " +
                         "document.getElementById('shortcutNote').textContent.includes('⌘ + Z')") {
                 self.js("document.getElementById('closeSettings').click(); 'closed'") { _ in
                     self.waitJS("settings closed", "document.getElementById('settingsDialog').open === false") {
-                        self.stepRecycleUndo()
+                        self.stepFilmRoll()
+                    }
+                }
+            }
+        }
+    }
+
+    private func stepFilmRoll() {
+        js("document.getElementById('rollCurrent').click(); 'open'") { _ in
+            self.waitJS("roll dialog opens", "document.getElementById('rollDialog').open === true") {
+                self.js("""
+                (() => {
+                  const inp = document.getElementById('rollNameInput');
+                  inp.value = 'Smoke测试卷';
+                  const sync = document.getElementById('rollSyncFile');
+                  if (sync.checked) { sync.checked = false; sync.dispatchEvent(new Event('change')); }
+                  document.getElementById('rollSaveBtn').click();
+                  return 'saved';
+                })()
+                """) { _ in
+                    self.waitJS("roll appears in sidebar", "!document.getElementById('rolls').hidden && document.querySelectorAll('#rollList button').length === 1") {
+                        self.js("document.querySelector('#rollList button').click(); 'enter-roll'") { _ in
+                            self.waitJS("roll bar visible", "!document.getElementById('rollBar').hidden && document.getElementById('rollBarTitle').textContent === 'Smoke测试卷'") {
+                                self.js("document.getElementById('rollSheetBtn').click(); 'open-sheet'") { _ in
+                                    self.waitJS("contact sheet studio renders canvas", "!document.getElementById('sheetPage').hidden && !document.getElementById('sheetCanvas').hidden && document.getElementById('sheetCanvas').width > 0") {
+                                        self.js("document.getElementById('sheetBack').click(); 'close-sheet'") { _ in
+                                            self.waitJS("sheet closed", "document.getElementById('sheetPage').hidden === true") {
+                                                self.js("document.querySelector('[data-view=\"all\"]').click(); 'back-all'") { _ in
+                                                    self.waitJS("back to all photos", "document.querySelectorAll('#tiles [data-id]').length === 3") {
+                                                        self.stepRecycleUndo()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

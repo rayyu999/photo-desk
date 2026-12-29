@@ -114,6 +114,7 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
   }
   $('homeEntry').onclick=()=>{
     if(!$('framePage').hidden)$('frameBack').click();
+    if($('sheetPage')&&!$('sheetPage').hidden)$('sheetBack').click();
     if(home.hidden)showHome();
   };
   $('homeSettings').onclick=()=>$('settings').click();
@@ -198,6 +199,11 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
   const gearBtn=$('gearCurrent');
   document.querySelector('.action').insertBefore(gearBtn,$('mark'));
   gearBtn.insertAdjacentHTML('beforeend','<span>设备</span>');
+  const rollBtn=$('rollCurrent');
+  if(rollBtn){
+    document.querySelector('.action').insertBefore(rollBtn,$('mark'));
+    rollBtn.insertAdjacentHTML('beforeend','<span>胶片卷</span>');
+  }
   header.insertAdjacentHTML('beforeend',
     '<button id="touchFilter" aria-label="筛选与排序"><svg class="ico"><use href="#filter"/></svg>筛选</button>'+
     '<button id="touchMulti" hidden>多选</button><button id="touchAll" hidden>全选</button>');
@@ -602,6 +608,7 @@ function setupTouch({send,icon,choose,view,step,cancelSelection,selectAll,locked
     else if(!home.hidden)return false;
     else if(layout.classList.contains('open'))$('veil').click();
     else if(!$('framePage').hidden)$('frameBack').click();
+    else if($('sheetPage')&&!$('sheetPage').hidden)$('sheetBack').click();
     else if(!$('infoPanel').hidden)$('infoButton').click();
     else if(picking||count>1)end();
     else if(big)view(false);

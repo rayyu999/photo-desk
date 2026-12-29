@@ -36,20 +36,21 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
 
     object Show(Photo p)
     {
-        var info = p.CameraOverride != null || p.LensOverride != null || p.FilmOverride != null
+        var info = p.CameraOverride != null || p.LensOverride != null || p.FilmOverride != null || p.RollOverride != null
             ? p.Info with
             {
                 Camera = p.CameraOverride != null ? (p.CameraOverride.Length == 0 ? null : p.CameraOverride) : p.Info.Camera,
                 Lens = p.LensOverride != null ? (p.LensOverride.Length == 0 ? null : p.LensOverride) : p.Info.Lens,
-                Film = p.FilmOverride != null ? (p.FilmOverride.Length == 0 ? null : p.FilmOverride) : p.Info.Film
+                Film = p.FilmOverride != null ? (p.FilmOverride.Length == 0 ? null : p.FilmOverride) : p.Info.Film,
+                Roll = p.RollOverride != null ? (p.RollOverride.Length == 0 ? null : p.RollOverride) : p.Info.Roll
             }
             : p.Info;
         return new
         {
             p.Id, p.Path, p.Version, p.Stars, tags = PhotoTags.Split(p.Tags), p.Trashed, p.TrashRoot, p.TrashPath, p.TrashBatch, p.TrashAt,
             binStatus = db.BinStatus(p), offline = db.Offline(p), info,
-            exifCamera = p.Info.Camera, exifLens = p.Info.Lens, exifFilm = p.Info.Film,
-            cameraOverride = p.CameraOverride, lensOverride = p.LensOverride, filmOverride = p.FilmOverride,
+            exifCamera = p.Info.Camera, exifLens = p.Info.Lens, exifFilm = p.Info.Film, exifRoll = p.Info.Roll,
+            cameraOverride = p.CameraOverride, lensOverride = p.LensOverride, filmOverride = p.FilmOverride, rollOverride = p.RollOverride,
             p.Stamp.Bytes, file = Path.GetFileName(p.Path), directory = Path.GetDirectoryName(p.Path)
         };
     }
@@ -72,7 +73,9 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         string? lens = hasLens ? (len.ValueKind == JsonValueKind.Null ? null : len.GetString()) : null;
         bool hasFilm = item.TryGetProperty("film", out var flm);
         string? film = hasFilm ? (flm.ValueKind == JsonValueKind.Null ? null : flm.GetString()) : null;
-        return new PhotoEdit(key.Id, key.Version, stars, tags, hasCamera, camera, hasLens, lens, hasFilm, film);
+        bool hasRoll = item.TryGetProperty("roll", out var rl);
+        string? roll = hasRoll ? (rl.ValueKind == JsonValueKind.Null ? null : rl.GetString()) : null;
+        return new PhotoEdit(key.Id, key.Version, stars, tags, hasCamera, camera, hasLens, lens, hasFilm, film, hasRoll, roll);
     }
 
     async Task Edit(JsonElement message)
@@ -82,7 +85,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         if (message.TryGetProperty("items", out var items))
         {
             var edits = items.EnumerateArray().Select(ParseEdit).ToArray();
-            if (writeFile && edits.Any(e => e.HasCamera || e.HasLens || e.HasFilm || e.Stars != null || e.Tags != null))
+            if (writeFile && edits.Any(e => e.HasCamera || e.HasLens || e.HasFilm || e.HasRoll || e.Stars != null || e.Tags != null))
             {
                 try
                 {
@@ -109,7 +112,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             return;
         }
         var edit = ParseEdit(message);
-        if (writeFile && (edit.HasCamera || edit.HasLens || edit.HasFilm || edit.Stars != null || edit.Tags != null))
+        if (writeFile && (edit.HasCamera || edit.HasLens || edit.HasFilm || edit.HasRoll || edit.Stars != null || edit.Tags != null))
         {
             try
             {
@@ -127,7 +130,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
         try
         {
             await db.EditAsync(new Ticket(edit.Id, edit.Version), edit.Stars, edit.Tags,
-                edit.HasCamera, edit.Camera, edit.HasLens, edit.Lens, edit.HasFilm, edit.Film, lifetime);
+                edit.HasCamera, edit.Camera, edit.HasLens, edit.Lens, edit.HasFilm, edit.Film, edit.HasRoll, edit.Roll, lifetime);
         }
         catch (Exception ex)
         {
@@ -256,7 +259,7 @@ internal sealed partial class Session(Catalog db, Dispatcher dispatcher, Func<st
             }
             if (action == "stop") { scanning?.Cancel(); return; }
             if (action == "stopFrames") { frameJob?.Cancel(); return; }
-            bool frame = action is "pickFrames" or "exportFrames" or "removeFrames" or "setFrameFolder";
+            bool frame = action is "pickFrames" or "exportFrames" or "exportContactSheet" or "removeFrames" or "setFrameFolder";
             bool editor = action is "listEditors" or "addEditor" or "removeEditor" or "openEditor";
             var write = frame || action is "edit" or "addEditor" or "removeEditor" or "openEditor" or "recycle" or "restore" or "undoBatch" or "purge" or "emptyBin" or "forgetMissing";
             if (write) lastWrite = finished.Task;

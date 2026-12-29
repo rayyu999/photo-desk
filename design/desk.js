@@ -10,6 +10,7 @@ const icons = ['library','unrated','star','gearTab','mapIcon','bin'];
 let list, current, mode, album, filter, sorted, auto, history, extra, rows, timer, hinted;
 let cameraFilter=null, lensFilter=null, filmFilter=null, tagFilter=null, mapGroup=null, locationAccess;
 let gearTotals={cameras:new Map(),lenses:new Map(),films:new Map()};
+let rollSummary=[], rollByKey=new Map();
 const demoGear=[
   ['FUJIFILM X100VI','Fujinon 23mm F2',null],
   ['Konica Hexar AF','Konica 35mm F2','Kodak Portra 400'],
@@ -25,6 +26,9 @@ const selection = new PhotoSelection(p=>p.i);
 const nodes = new Map(); // 照片 ID → 已建好的网格卡片和胶片缩略图
 const inBin = () => album==='bin';
 const inGear = () => album==='gear';
+const inRoll = () => typeof album==='string' && album.startsWith('roll:');
+const activeRollKey = () => inRoll()?album.slice(5):'';
+const activeRoll = () => inRoll()?(rollByKey.get(activeRollKey())||null):null;
 const failed = () => current===undefined;
 const slim = () => window.matchMedia('(max-width:820px)').matches;
 function initial(){
@@ -51,12 +55,21 @@ const demoTags=[
 function sample(i,stars,trashed){
   const group=i>=26?3:i===24?0:i===25?1:i<16?0:i<20?1:2;
   const id=i>=26?i-30:i;
-  const [camera,lens,film]=demoGear[i%demoGear.length];
+  let [camera,lens,film]=demoGear[i%demoGear.length];
+  let roll=null;
+  if(!trashed&&[1,5,9,13,17,21].includes(i)){
+    camera='Konica Hexar AF';lens='Konica 35mm F2';film='Kodak Portra 400';roll='2026.10 · 山野 Portra 400';
+  }else if(!trashed&&[2,6,10,14].includes(i)){
+    camera='Rolleiflex 3.5E2';lens='Planar 75mm F3.5';film='Kodak Portra 400 (120)';roll='2026.09 · 海岸 120';
+  }
   const [lat,lon]=demoPlaces[i%demoPlaces.length];
   const tags=trashed?(i===24?['旧照']:['旧照','旅行']):demoTags[i%24];
+  const isPort=[5,15,17,20].includes(i);
+  const isSq=!trashed&&[2,6,10,14].includes(i);
+  const date=['2026.10.16','2026.09.21','2026.08.03','2026.11.08'][group]+'  '+pad(18-Math.floor(((i>=26?i-26:i)%16)/3))+':'+pad(54-(i>=26?i-26:i)%3*17);
   return {i,id,stars,trashed,group,tags,src:'photos/p'+pad(i)+'.jpg',file:'DSC_'+(8426-id*3)+'.JPG',
-    info:{camera,lens,film,location:i%5===4?null:{lat:lat+i*.0004,lon:lon-i*.0007}},
-    date:['2026.10.16','2026.09.21','2026.08.03','2026.11.08'][group]+'  '+pad(18-Math.floor(((i>=26?i-26:i)%16)/3))+':'+pad(54-(i>=26?i-26:i)%3*17),
+    info:{camera,lens,film,roll,date,width:isSq?4000:isPort?4000:6000,height:isSq?4000:isPort?6000:4000,location:i%5===4?null:{lat:lat+i*.0004,lon:lon-i*.0007}},
+    date,
     mb:6+((i*23+8)%60)/10};
 }
 const directoryOf=p=>'D:/Photos/'+folders[p.group]+'/'+(p.i>=28?'沿途/':'');
@@ -64,6 +77,7 @@ const pathOf=p=>directoryOf(p)+p.file;
 function match(p,a){
   if(a==='bin')return p.trashed;
   if(a==='map')return PhotoMap.valid(p);
+  if(typeof a==='string'&&a.startsWith('roll:'))return !p.trashed&&PhotoRolls.rollKey(p)===a.slice(5);
   return !p.trashed && (a==='all'||a==='gear'||a==='good'&&p.stars>=4||a==='none'&&!p.stars||a==='d'+p.group);
 }
 function scopeMatch(p){
@@ -119,6 +133,14 @@ function info(p){
   const filmCard=fSpec.unknown
     ?'<button class="gearCard" data-gear-edit="film"'+(inBin()?' disabled':'')+' title="记录胶片型号">'+PhotoGear.renderFilmSvg(fSpec)+'<span><b>'+PhotoGear.esc(fSpec.shortName)+'</b><small>'+PhotoGear.esc(fSub)+'</small></span></button>'
     :'<button class="gearCard" data-gear="film" data-key="'+PhotoGear.esc(fSpec.key)+'" aria-pressed="'+String(inGear()&&filmFilter===fSpec.key)+'"'+(inBin()?' disabled':'')+'>'+PhotoGear.renderFilmSvg(fSpec)+'<span><b>'+PhotoGear.esc(fSpec.shortName)+'</b><small>'+PhotoGear.esc(fSub)+'</small></span></button>';
+  const rName=PhotoRolls.rollName(p), rKey=PhotoRolls.rollKey(p), rObj=rKey?rollByKey.get(rKey):null;
+  const rollArt=rObj?.filmSpec&&!rObj.filmSpec.unknown?PhotoGear.renderFilmSvg(rObj.filmSpec):'<span class="gearImg" style="display:grid;place-items:center;color:var(--faint)">'+icon('filmRoll')+'</span>';
+  const rSub=rName?('胶片卷'+(rObj?' · 本卷 '+rObj.count+' 张':'')+(p.rollOverride!=null?' · 手动':'')):'点击标记为同一卷胶片';
+  const rollCard=rName
+    ?'<button class="gearCard" data-roll="open" data-key="'+PhotoGear.esc(rKey)+'" aria-pressed="'+String(inRoll()&&activeRollKey()===rKey)+'"'+(inBin()?' disabled':'')+' title="'+PhotoGear.esc('查看胶片卷「'+rName+'」')+'">'+
+      rollArt+'<span><b>'+PhotoGear.esc(rName)+'</b><small>'+PhotoGear.esc(rSub)+'</small></span></button>'
+    :'<button class="gearCard" data-roll="assign"'+(inBin()?' disabled':'')+' title="归入胶片卷">'+
+      rollArt+'<span><b>未归入胶片卷</b><small>'+PhotoGear.esc(rSub)+'</small></span></button>';
   const origMatch=!inBin()?PhotoGear.findOriginalMatch(p,list.filter(q=>!q.trashed),q=>q.i):null;
   const origHtml=origMatch
     ?'<button class="gearOrigBtn" id="gearSyncOriginal" title="'+PhotoGear.esc('从 '+origMatch.source.file+' 同步 '+origMatch.labels.join('、'))+'">'+
@@ -129,7 +151,7 @@ function info(p){
       PhotoGear.renderCameraSvg(cSpec)+'<span><b>'+PhotoGear.esc(cSpec.fullName)+'</b><small>'+PhotoGear.esc(cSub)+'</small></span></button>'+
     '<button class="gearCard" data-gear="lens" data-key="'+PhotoGear.esc(lSpec.key)+'" aria-pressed="'+String(inGear()&&lensFilter===lSpec.key)+'"'+(lSpec.unknown||inBin()?' disabled':'')+'>'+
       PhotoGear.renderLensSvg(lSpec)+'<span><b>'+PhotoGear.esc(lSpec.shortName)+'</b><small>'+PhotoGear.esc(lSub)+'</small></span></button>'+
-    filmCard+'</div>'+origHtml;
+    filmCard+rollCard+'</div>'+origHtml;
   return '<h3>照片信息<button id="closeInfo" aria-label="关闭信息" class="iconbtn">'+icon('close')+'</button></h3>'+
     '<img class="preview" src="'+p.src+'" alt="">'+
     '<div class="infoFile"><b>'+p.file+'</b><span>样片</span></div><p class="path">'+pathOf(p)+'</p>'+
@@ -152,8 +174,31 @@ function notice(){
 }
 function outline(){
   $('collection').innerHTML=Object.keys(names).map((k,i)=>navItem(k,names[k],icon(icons[i]))).join('');
-  $('folderList').innerHTML=folders.slice(0,extra?4:3).map((f,i)=>navItem('d'+i,f)).join('');
   const active=list.filter(p=>!p.trashed);
+  rollSummary=PhotoRolls.summarizeRolls(active);
+  rollByKey=new Map(rollSummary.map(r=>[r.key,r]));
+  if($('rolls')&&$('rollList')){
+    $('rolls').hidden=!rollSummary.length;
+    $('rollList').innerHTML=rollSummary.map(r=>{
+      const view='roll:'+r.key;
+      const on=album===view;
+      const art=r.filmSpec&&!r.filmSpec.unknown?PhotoGear.renderFilmSvg(r.filmSpec):icon('filmRoll');
+      return '<button data-view="'+PhotoRolls.esc(view)+'" class="'+(on?'active':'')+'" '+(on?'aria-current="page"':'')+' title="'+PhotoRolls.esc(r.name)+'">'+
+        '<span class="rollMiniArt">'+art+'</span><b>'+PhotoRolls.esc(r.name)+'</b><span>'+r.count+'</span></button>';
+    }).join('');
+  }
+  if($('rollBar')){
+    const r=activeRoll();
+    $('rollBar').hidden=!r;
+    if(r){
+      $('rollBarArt').innerHTML=r.filmSpec&&!r.filmSpec.unknown?PhotoGear.renderFilmSvg(r.filmSpec):icon('filmRoll');
+      $('rollBarTitle').textContent=r.name;
+      const camShort=r.primaryCamera?PhotoGear.cameraSpec(r.primaryCamera).shortName:'';
+      const lensShort=r.primaryLens&&r.primaryLens.toUpperCase()!==(r.primaryCamera||'').toUpperCase()?PhotoGear.lensSpec(r.primaryLens,r.primaryCamera).shortName:'';
+      $('rollBarSub').textContent=[r.count+' 张',r.primaryFilm,camShort,lensShort,r.dateRange].filter(Boolean).join(' · ');
+    }
+  }
+  $('folderList').innerHTML=folders.slice(0,extra?4:3).map((f,i)=>navItem('d'+i,f)).join('');
   photoMap.sync(active,locationAccess);
   $('mapBar').hidden=album!=='map';
   if(album==='map')$('mapBar').querySelector('span').textContent='所选地点 · '+active.filter(p=>mapGroup?.has(p.id)&&PhotoMap.valid(p)).length+' 张';
@@ -172,7 +217,7 @@ function outline(){
     activeLens:inGear()?lensFilter:null,
     activeFilm:inGear()?filmFilter:null
   });
-  $('title').textContent=names[album]||folders[+album.slice(1)];
+  $('title').textContent=inRoll()?(activeRoll()?.name||'胶片卷'):names[album]||folders[+album.slice(1)];
   $('amount').textContent=rows.length+' 张';
   const left=rows.filter(p=>!p.stars).length;
   $('left').hidden=inBin()||album==='none'||!left;
@@ -298,6 +343,13 @@ function update(){
     $('gearCurrent').title=tagItems.length>1?'设备与镜头 · 已选 '+tagItems.length+' 张 · G':'设备与镜头 · G';
     $('gearCurrent').setAttribute('aria-label',$('gearCurrent').title);
   }
+  if($('rollCurrent')){
+    $('rollCurrent').hidden=inBin()||!tagItems.length;
+    if(!$('rollCurrent').hidden){
+      $('rollCurrent').title=tagItems.length>1?'归入胶片卷 · 已选 '+tagItems.length+' 张 · R':'归入胶片卷 · R';
+      $('rollCurrent').setAttribute('aria-label',$('rollCurrent').title);
+    }
+  }
   if(failed())return;
   const p=current, at=rows.indexOf(p);
   if(shown.small!==p.i){$('small').src=p.src;shown.small=p.i}
@@ -331,7 +383,7 @@ function update(){
     if(sel)strip.scrollLeft=sel.offsetLeft+sel.offsetWidth/2-strip.clientWidth/2;
   }
   const origForKey=(!$('infoPanel').hidden&&!inBin())?PhotoGear.findOriginalMatch(p,list.filter(q=>!q.trashed),q=>q.i):null;
-  const infoKey=p.i+'|'+album+'|'+(cameraFilter||'')+'|'+(lensFilter||'')+'|'+(filmFilter||'')+'|'+(p.info?.camera||'')+'|'+(p.info?.lens||'')+'|'+(p.info?.film||'')+'|'+(p.cameraOverride==null?'~':p.cameraOverride)+'|'+(p.lensOverride==null?'~':p.lensOverride)+'|'+(p.filmOverride==null?'~':p.filmOverride)+'|'+(p.tags||[]).join('\n')+'|'+(tagFilter||'')+'|'+p.stars+'|'+(origForKey?origForKey.source.i+':'+origForKey.labels.join(','):'');
+  const infoKey=p.i+'|'+album+'|'+(cameraFilter||'')+'|'+(lensFilter||'')+'|'+(filmFilter||'')+'|'+(p.info?.camera||'')+'|'+(p.info?.lens||'')+'|'+(p.info?.film||'')+'|'+(p.info?.roll||'')+'|'+(p.cameraOverride==null?'~':p.cameraOverride)+'|'+(p.lensOverride==null?'~':p.lensOverride)+'|'+(p.filmOverride==null?'~':p.filmOverride)+'|'+(p.rollOverride==null?'~':p.rollOverride)+'|'+(rollByKey.get(PhotoRolls.rollKey(p))?.count||0)+'|'+(p.tags||[]).join('\n')+'|'+(tagFilter||'')+'|'+p.stars+'|'+(origForKey?origForKey.source.i+':'+origForKey.labels.join(','):'');
   if(!$('infoPanel').hidden&&shown.info!==infoKey){
     shown.info=infoKey;
     $('infoPanel').innerHTML=info(p);
@@ -391,10 +443,12 @@ function applyDemoGear(p,gear,writeFile=false){
   if(p.exifCamera===undefined)p.exifCamera=p.info?.camera??null;
   if(p.exifLens===undefined)p.exifLens=p.info?.lens??null;
   if(p.exifFilm===undefined)p.exifFilm=p.info?.film??null;
+  if(p.exifRoll===undefined)p.exifRoll=p.info?.roll??null;
   p.info={...(p.info||{})};
   if('exifCamera' in gear)p.exifCamera=gear.exifCamera;
   if('exifLens' in gear)p.exifLens=gear.exifLens;
   if('exifFilm' in gear)p.exifFilm=gear.exifFilm;
+  if('exifRoll' in gear)p.exifRoll=gear.exifRoll;
   if('camera' in gear){
     if(writeFile&&gear.camera!==null){
       p.exifCamera=gear.camera||null;
@@ -425,6 +479,16 @@ function applyDemoGear(p,gear,writeFile=false){
       p.info.film=gear.film==null?p.exifFilm:(gear.film||null);
     }
   }
+  if('roll' in gear){
+    if(writeFile&&gear.roll!==null){
+      p.exifRoll=gear.roll||null;
+      p.rollOverride=null;
+      p.info.roll=gear.roll||null;
+    }else{
+      p.rollOverride=gear.roll;
+      p.info.roll=gear.roll==null?p.exifRoll:(gear.roll||null);
+    }
+  }
 }
 function undo(){
   const h=history.pop();
@@ -443,11 +507,12 @@ function undo(){
   draw();
   if(tagDialog.isOpen())tagDialog.refresh();
   if(gearDialog.isOpen())gearDialog.refresh();
+  if(rollDialog.isOpen())rollDialog.refresh();
   message('已撤销 · '+(h.saved.length>1?h.saved.length+' 张照片':current.file));
 }
 function message(value,revert=false){
   clearTimeout(timer);
-  const host=$('tagDialog').open?$('tagDialog'):$('gearDialog').open?$('gearDialog'):mode==='big'?document.querySelector('.lightbox'):$('work');
+  const host=$('tagDialog').open?$('tagDialog'):$('gearDialog').open?$('gearDialog'):$('rollDialog')?.open?$('rollDialog'):mode==='big'?document.querySelector('.lightbox'):$('work');
   if($('toast').parentNode!==host)host.append($('toast'));
   $('toast').innerHTML='<span>'+value+'</span>'+(revert?'<button id="undo">撤销</button>':'');
   $('toast').hidden=false;
@@ -619,6 +684,16 @@ $('infoPanel').onclick=e=>{
   }
   const editCard=e.target.closest('.gearCard[data-gear-edit]');
   if(editCard&&!editCard.disabled&&current){openGearDialog([current.i],editCard.dataset.gearEdit);return}
+  const rollCard=e.target.closest('.gearCard[data-roll]');
+  if(rollCard&&!rollCard.disabled){
+    if(rollCard.dataset.roll==='open'&&rollCard.dataset.key){
+      if(slim())$('infoPanel').hidden=true;
+      go('roll:'+rollCard.dataset.key);
+    }else if(current){
+      openRollDialog([current.i]);
+    }
+    return;
+  }
   const card=e.target.closest('.gearCard[data-gear]');
   if(card&&!card.disabled)toggleGear(card.dataset.gear,card.dataset.key,true);
 };
@@ -680,12 +755,14 @@ function applyGearChanges(changes,text,opts={}){
       const exifCam=p.exifCamera===undefined?(p.info?.camera??null):p.exifCamera;
       const exifLen=p.exifLens===undefined?(p.info?.lens??null):p.exifLens;
       const exifFlm=p.exifFilm===undefined?(p.info?.film??null):p.exifFilm;
+      const exifRoll=p.exifRoll===undefined?(p.info?.roll??null):p.exifRoll;
       const camDiff='camera' in c && ((c.camera===null&&p.cameraOverride!=null)||(c.camera!==null&&((exifCam??'')!==c.camera||p.cameraOverride!=null)));
       const lenDiff='lens' in c && ((c.lens===null&&p.lensOverride!=null)||(c.lens!==null&&((exifLen??'')!==c.lens||p.lensOverride!=null)));
       const flmDiff='film' in c && ((c.film===null&&p.filmOverride!=null)||(c.film!==null&&((exifFlm??'')!==c.film||p.filmOverride!=null)));
-      return camDiff||lenDiff||flmDiff;
+      const rollDiff='roll' in c && ((c.roll===null&&p.rollOverride!=null)||(c.roll!==null&&((exifRoll??'')!==c.roll||p.rollOverride!=null)));
+      return camDiff||lenDiff||flmDiff||rollDiff;
     }
-    return ('camera' in c && (p.cameraOverride??null)!==c.camera)||('lens' in c && (p.lensOverride??null)!==c.lens)||('film' in c && (p.filmOverride??null)!==c.film);
+    return ('camera' in c && (p.cameraOverride??null)!==c.camera)||('lens' in c && (p.lensOverride??null)!==c.lens)||('film' in c && (p.filmOverride??null)!==c.film)||('roll' in c && (p.rollOverride??null)!==c.roll);
   });
   if(!changed.length)return true;
   const before=current;
@@ -703,9 +780,15 @@ function applyGearChanges(changes,text,opts={}){
       prev.film=p.filmOverride??null;
       prev.exifFilm=p.exifFilm===undefined?(p.info?.film??null):p.exifFilm;
     }
+    if('roll' in c){
+      prev.roll=p.rollOverride??null;
+      prev.exifRoll=p.exifRoll===undefined?(p.info?.roll??null):p.exifRoll;
+    }
     return {p,value:prev};
   }),album,filter,tag:tagFilter,mapGroup:album==='map'?mapGroup:null,camera:cameraFilter,lens:lensFilter,film:filmFilter,mode});
   for(const p of changed)applyDemoGear(p,byId.get(p.i),writeFile);
+  if(opts.renamedFrom&&opts.renamedTo&&album==='roll:'+opts.renamedFrom)album='roll:'+opts.renamedTo;
+  if(opts.dissolvedKey&&album==='roll:'+opts.dissolvedKey){album='all';selection.clear()}
   if(mode==='big')hinted=true;
   const suffix=writeFile?(changed.every(p=>/\.jpe?g$/i.test(p.file||''))?' · 已模拟写入 EXIF':' · 已模拟写入文件'):'';
   draw();message(text+suffix,true);
@@ -717,18 +800,19 @@ function applySyncFromOriginal(matches,opts={}){
   const before=current;
   history.push({before,kind:'meta',saved:matches.map(({target:p,fields})=>{
     const prev={};
-    if('camera' in fields||'lens' in fields||'film' in fields){
+    if('camera' in fields||'lens' in fields||'film' in fields||'roll' in fields){
       prev.gear={};
       if('camera' in fields){prev.gear.camera=p.cameraOverride??null;prev.gear.exifCamera=p.exifCamera===undefined?(p.info?.camera??null):p.exifCamera}
       if('lens' in fields){prev.gear.lens=p.lensOverride??null;prev.gear.exifLens=p.exifLens===undefined?(p.info?.lens??null):p.exifLens}
       if('film' in fields){prev.gear.film=p.filmOverride??null;prev.gear.exifFilm=p.exifFilm===undefined?(p.info?.film??null):p.exifFilm}
+      if('roll' in fields){prev.gear.roll=p.rollOverride??null;prev.gear.exifRoll=p.exifRoll===undefined?(p.info?.roll??null):p.exifRoll}
     }
     if('stars' in fields)prev.stars=p.stars;
     if('tags' in fields)prev.tags=(p.tags||[]).slice();
     return {p,value:prev};
   }),album,filter,tag:tagFilter,mapGroup:album==='map'?mapGroup:null,camera:cameraFilter,lens:lensFilter,film:filmFilter,mode});
   for(const {target:p,fields} of matches){
-    if('camera' in fields||'lens' in fields||'film' in fields)applyDemoGear(p,fields,writeFile);
+    if('camera' in fields||'lens' in fields||'film' in fields||'roll' in fields)applyDemoGear(p,fields,writeFile);
     if('stars' in fields)p.stars=fields.stars;
     if('tags' in fields)p.tags=fields.tags.slice();
   }
@@ -758,6 +842,32 @@ const gearDialog=PhotoGear.mountEditDialog($('gearDialog'),{
   }
 });
 $('gearCurrent').onclick=()=>openGearDialog();
+function openRollDialog(ids,opts={}){
+  if(inBin())return;
+  const targets=(ids||selection.items(rows,current).map(p=>p.i)).map(i=>list.find(p=>p.i===i)).filter(p=>p&&!p.trashed);
+  if(!targets.length)return;
+  rollDialog.open(targets.map(p=>p.i),opts);
+}
+const rollDialog=PhotoRolls.mountRollDialog($('rollDialog'),{
+  idOf:p=>p.i,
+  isDemo:true,
+  resolve:ids=>ids.map(i=>list.find(p=>p.i===i)).filter(Boolean),
+  library:()=>list.filter(p=>!p.trashed),
+  apply:applyGearChanges,
+  onClose:()=>{
+    const toast=$('toast');
+    if(toast.parentNode===$('rollDialog'))(mode==='big'?document.querySelector('.lightbox'):$('work')).append(toast);
+  }
+});
+if($('rollCurrent'))$('rollCurrent').onclick=()=>openRollDialog();
+if($('rollEditBtn'))$('rollEditBtn').onclick=()=>{
+  const r=activeRoll();
+  if(r)openRollDialog(r.photos.map(p=>p.i),{mode:'edit',rollKey:r.key});
+};
+if($('rollSheetBtn'))$('rollSheetBtn').onclick=()=>{
+  const r=activeRoll();
+  if(r)contactSheet.open(r.photos,r);
+};
 $('empty').onclick=e=>{
   if(e.target.id==='back')go('all');
   else if(e.target.id==='clearFilter')filterByRating('-1');
@@ -793,13 +903,19 @@ const syncFrameShortcut=setupFrames({
   library:()=>list.filter(p=>!p.trashed).map(p=>({...p,path:pathOf(p)})),
   source:p=>p.src
 });
+const contactSheet=PhotoRolls.mountContactSheet($('sheetPage'),{
+  idOf:p=>p.i,
+  source:p=>p.src,
+  frames:syncFrameShortcut,
+  isNative:false
+});
 const syncEditorShortcut=setupEditors({
   getItems:()=>failed()?[]:selection.items(rows,current).map(p=>({...p,path:pathOf(p)})),
   inBin,locked:()=>false,source:p=>p.src,message,icon,touch:false
 });
 window.addEventListener('keydown',e=>{
-  if(!$('framePage').hidden)return;
-  if($('modal').open||$('editorDialog')?.open||$('tagDialog').open||$('gearDialog').open||e.target.closest(':is(option,select:open)')){
+  if(!$('framePage').hidden||($('sheetPage')&&!$('sheetPage').hidden))return;
+  if($('modal').open||$('editorDialog')?.open||$('tagDialog').open||$('gearDialog').open||$('rollDialog')?.open||e.target.closest(':is(option,select:open)')){
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'&&!e.shiftKey&&!e.target.closest('input,textarea,[contenteditable]'))e.preventDefault();
     return;
   }
@@ -835,6 +951,7 @@ window.addEventListener('keydown',e=>{
   else if(!inBin()&&e.key.toLowerCase()==='e')$('editorCurrent')?.click();
   else if(!inBin()&&e.key.toLowerCase()==='t'){e.preventDefault();openTagDialog()}
   else if(!inBin()&&e.key.toLowerCase()==='g'){e.preventDefault();openGearDialog()}
+  else if(!inBin()&&e.key.toLowerCase()==='r'){e.preventDefault();openRollDialog()}
   else if(!inBin()&&e.key==='Delete'&&!e.shiftKey){e.preventDefault();recycle()}
   else if(!inBin()&&/^[0-5]$/.test(e.key))change('stars',Number(e.key));
 });

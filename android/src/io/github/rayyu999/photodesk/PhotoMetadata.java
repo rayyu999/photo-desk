@@ -46,6 +46,7 @@ final class PhotoMetadata {
     static final String NS_XMP = "http://ns.adobe.com/xap/1.0/";
     static final String NS_PHOTODESK = "https://photodesk.app/ns/1.0/";
     static final String FILM_KEYWORD_PREFIX = "Film:";
+    static final String ROLL_KEYWORD_PREFIX = "Roll:";
     private static final int MAX_TAG_COUNT = 30;
     private static final int MAX_TAG_LENGTH = 32;
     private static final byte[] EXIF_PREFIX = "Exif\0\0".getBytes(StandardCharsets.US_ASCII);
@@ -58,6 +59,8 @@ final class PhotoMetadata {
         String lens;
         boolean hasFilm;
         String film;
+        boolean hasRoll;
+        String roll;
         boolean hasRating;
         int rating;
         boolean hasTags;
@@ -519,6 +522,15 @@ final class PhotoMetadata {
                             boolean hasFilm, String film,
                             boolean hasRating, int rating,
                             boolean hasTags, List<String> tags) throws IOException {
+        return patchJpeg(data, hasCamera, camera, hasLens, lens, hasFilm, film, hasRating, rating, hasTags, tags, false, null);
+    }
+
+    static byte[] patchJpeg(byte[] data, boolean hasCamera, String camera,
+                            boolean hasLens, String lens,
+                            boolean hasFilm, String film,
+                            boolean hasRating, int rating,
+                            boolean hasTags, List<String> tags,
+                            boolean hasRoll, String roll) throws IOException {
         if (data == null || data.length < 4 || (data[0] & 0xFF) != 0xFF || (data[1] & 0xFF) != 0xD8) {
             throw new IOException("不是有效的 JPEG 文件");
         }
@@ -546,7 +558,7 @@ final class PhotoMetadata {
         if (sosOffset < 0) throw new IOException("JPEG 缺少图像扫描数据");
 
         boolean needExif = hasCamera || hasLens;
-        boolean needXmp = hasFilm || hasRating || hasTags;
+        boolean needXmp = hasFilm || hasRoll || hasRating || hasTags;
         int clampedRating = Math.max(0, Math.min(5, rating));
         List<String> cleanTags = hasTags ? normalizeXmpTags(tags) : Collections.emptyList();
         boolean patchedExif = false;
@@ -566,7 +578,7 @@ final class PhotoMetadata {
                 try {
                     byte[] oldXml = Arrays.copyOfRange(seg.payload, XMP_PREFIX.length, seg.payload.length);
                     byte[] merged = mergeXmpData(oldXml, hasCamera, camera, hasLens, lens, null, null,
-                            needXmp && !needExif, hasFilm, film, hasRating, clampedRating, hasTags, cleanTags);
+                            needXmp && !needExif, hasFilm, film, hasRating, clampedRating, hasTags, cleanTags, hasRoll, roll);
                     if (merged != null) {
                         if (XMP_PREFIX.length + merged.length <= 65533) {
                             byte[] next = new byte[XMP_PREFIX.length + merged.length];
@@ -594,12 +606,14 @@ final class PhotoMetadata {
         }
 
         String cleanFilm = hasFilm ? cleanMeta(film) : null;
+        String cleanRoll = hasRoll ? cleanMeta(roll) : null;
         boolean hasNewXmpContent = (hasFilm && cleanFilm != null)
+                || (hasRoll && cleanRoll != null)
                 || (hasRating && clampedRating > 0)
                 || (hasTags && !cleanTags.isEmpty());
         if (needXmp && !patchedXmp && hasNewXmpContent) {
             byte[] xmpData = mergeXmpData(null, false, null, false, null, null, null, false,
-                    hasFilm, cleanFilm, hasRating, clampedRating, hasTags, cleanTags);
+                    hasFilm, cleanFilm, hasRating, clampedRating, hasTags, cleanTags, hasRoll, cleanRoll);
             if (xmpData != null && XMP_PREFIX.length + xmpData.length <= 65533) {
                 byte[] next = new byte[XMP_PREFIX.length + xmpData.length];
                 System.arraycopy(XMP_PREFIX, 0, next, 0, XMP_PREFIX.length);
@@ -646,6 +660,9 @@ final class PhotoMetadata {
             if (hasFilm && !eq(vx.hasFilm ? vx.film : null, cleanFilm)) {
                 throw new IOException("胶片信息写入校验失败，原图未修改");
             }
+            if (hasRoll && !eq(vx.hasRoll ? vx.roll : null, cleanRoll)) {
+                throw new IOException("胶片卷信息写入校验失败，原图未修改");
+            }
             if (hasRating && (vx.hasRating ? vx.rating : 0) != clampedRating) {
                 throw new IOException("星级信息写入校验失败，原图未修改");
             }
@@ -680,9 +697,15 @@ final class PhotoMetadata {
 
     static byte[] injectFrameExif(byte[] jpeg, String camera, String lens, String film, String date, boolean fromExif,
                                   Double lat, Double lon, int stars, List<String> tags) {
+        return injectFrameExif(jpeg, camera, lens, film, date, fromExif, lat, lon, stars, tags, null);
+    }
+
+    static byte[] injectFrameExif(byte[] jpeg, String camera, String lens, String film, String date, boolean fromExif,
+                                  Double lat, Double lon, int stars, List<String> tags, String roll) {
         String cleanCam = cleanMeta(camera);
         String cleanLens = cleanMeta(lens);
         String cleanFilm = cleanMeta(film);
+        String cleanRoll = cleanMeta(roll);
         int clampedStars = Math.max(0, Math.min(5, stars));
         List<String> cleanTags = normalizeXmpTags(tags);
         String exifDate = null;
@@ -691,13 +714,13 @@ final class PhotoMetadata {
             if (parts.length == 2) exifDate = parts[0].replace('.', ':') + " " + parts[1];
         }
         boolean hasGps = lat != null && lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat == 0 && lon == 0);
-        if (cleanCam == null && cleanLens == null && cleanFilm == null && clampedStars == 0 && cleanTags.isEmpty() && exifDate == null && !hasGps)
+        if (cleanCam == null && cleanLens == null && cleanFilm == null && cleanRoll == null && clampedStars == 0 && cleanTags.isEmpty() && exifDate == null && !hasGps)
             return jpeg;
         try {
             byte[] result = jpeg;
-            if (cleanCam != null || cleanLens != null || cleanFilm != null || clampedStars > 0 || !cleanTags.isEmpty()) {
+            if (cleanCam != null || cleanLens != null || cleanFilm != null || cleanRoll != null || clampedStars > 0 || !cleanTags.isEmpty()) {
                 result = patchJpeg(jpeg, cleanCam != null, cleanCam, cleanLens != null, cleanLens, cleanFilm != null, cleanFilm,
-                        clampedStars > 0, clampedStars, !cleanTags.isEmpty(), cleanTags);
+                        clampedStars > 0, clampedStars, !cleanTags.isEmpty(), cleanTags, cleanRoll != null, cleanRoll);
             }
             if (exifDate == null && !hasGps) return result;
             if (cleanCam == null && cleanLens == null) {
@@ -820,7 +843,7 @@ final class PhotoMetadata {
             Document doc = newSecureBuilder().parse(new ByteArrayInputStream(data));
             NodeList descs = doc.getElementsByTagNameNS(NS_RDF, "Description");
             boolean hasExifLens = false, hasAuxLens = false;
-            String exifLens = null, auxLens = null, lensMake = null, subjectFilm = null;
+            String exifLens = null, auxLens = null, lensMake = null, subjectFilm = null, subjectRoll = null;
             List<String> rawTags = new ArrayList<>();
             for (int i = 0; i < descs.getLength(); i++) {
                 Element desc = (Element) descs.item(i);
@@ -839,6 +862,8 @@ final class PhotoMetadata {
                         hasAuxLens = true; auxLens = cleanMeta(a.getValue());
                     } else if (NS_PHOTODESK.equals(ns) && "Film".equals(local)) {
                         out.hasFilm = true; out.film = cleanMeta(a.getValue());
+                    } else if (NS_PHOTODESK.equals(ns) && "Roll".equals(local)) {
+                        out.hasRoll = true; out.roll = cleanMeta(a.getValue());
                     } else if (NS_XMP.equals(ns) && "Rating".equals(local)) {
                         Integer r = parseRating(a.getValue());
                         if (r != null) { out.hasRating = true; out.rating = r; }
@@ -860,6 +885,8 @@ final class PhotoMetadata {
                         hasAuxLens = true; auxLens = cleanMeta(child.getTextContent());
                     } else if (NS_PHOTODESK.equals(ns) && "Film".equals(local)) {
                         out.hasFilm = true; out.film = cleanMeta(child.getTextContent());
+                    } else if (NS_PHOTODESK.equals(ns) && "Roll".equals(local)) {
+                        out.hasRoll = true; out.roll = cleanMeta(child.getTextContent());
                     } else if (NS_XMP.equals(ns) && "Rating".equals(local)) {
                         Integer r = parseRating(child.getTextContent());
                         if (r != null) { out.hasRating = true; out.rating = r; }
@@ -868,7 +895,9 @@ final class PhotoMetadata {
                         for (int k = 0; k < lis.getLength(); k++) {
                             String txt = lis.item(k).getTextContent();
                             String parsed = parseFilmKeyword(txt);
+                            String parsedRoll = parsed == null ? parseRollKeyword(txt) : null;
                             if (parsed != null) subjectFilm = parsed;
+                            else if (parsedRoll != null) subjectRoll = parsedRoll;
                             else if (txt != null) rawTags.add(txt);
                         }
                     }
@@ -881,6 +910,10 @@ final class PhotoMetadata {
             if (!out.hasFilm && subjectFilm != null) {
                 out.hasFilm = true;
                 out.film = subjectFilm;
+            }
+            if (!out.hasRoll && subjectRoll != null) {
+                out.hasRoll = true;
+                out.roll = subjectRoll;
             }
             List<String> cleanedTags = normalizeXmpTags(rawTags);
             if (!cleanedTags.isEmpty()) {
@@ -908,7 +941,7 @@ final class PhotoMetadata {
         List<String> list = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (String item : raw) {
-            if (item == null || isFilmKeyword(item)) continue;
+            if (item == null || isFilmKeyword(item) || isRollKeyword(item)) continue;
             boolean bad = false;
             StringBuilder sb = new StringBuilder(item.length());
             for (int i = 0; i < item.length(); i++) {
@@ -940,6 +973,18 @@ final class PhotoMetadata {
         return cleanMeta(raw.trim().substring(FILM_KEYWORD_PREFIX.length()));
     }
 
+    private static boolean isRollKeyword(String raw) {
+        if (raw == null) return false;
+        String text = raw.trim();
+        return text.length() >= ROLL_KEYWORD_PREFIX.length()
+                && text.regionMatches(true, 0, ROLL_KEYWORD_PREFIX, 0, ROLL_KEYWORD_PREFIX.length());
+    }
+
+    private static String parseRollKeyword(String raw) {
+        if (!isRollKeyword(raw)) return null;
+        return cleanMeta(raw.trim().substring(ROLL_KEYWORD_PREFIX.length()));
+    }
+
     private static void setSubjectTags(Document doc, Element desc, List<String> tags) {
         List<String> cleanTags = normalizeXmpTags(tags);
         Element subj = null;
@@ -968,7 +1013,7 @@ final class PhotoMetadata {
                 for (int i = 0; i < items.getLength(); i++) {
                     Node item = items.item(i);
                     if (item.getNodeType() == Node.ELEMENT_NODE && NS_RDF.equals(item.getNamespaceURI())
-                            && "li".equals(item.getLocalName()) && !isFilmKeyword(item.getTextContent())) {
+                            && "li".equals(item.getLocalName()) && !isFilmKeyword(item.getTextContent()) && !isRollKeyword(item.getTextContent())) {
                         toRemove.add(item);
                     }
                 }
@@ -1004,6 +1049,14 @@ final class PhotoMetadata {
     }
 
     private static void setFilmKeyword(Document doc, Element desc, String film) {
+        setPrefixedKeyword(doc, desc, FILM_KEYWORD_PREFIX, film, true);
+    }
+
+    private static void setRollKeyword(Document doc, Element desc, String roll) {
+        setPrefixedKeyword(doc, desc, ROLL_KEYWORD_PREFIX, roll, false);
+    }
+
+    private static void setPrefixedKeyword(Document doc, Element desc, String prefix, String value, boolean isFilm) {
         Element subj = null;
         NodeList children = desc.getChildNodes();
         for (int i = 0; i < children.getLength(); i++) {
@@ -1030,14 +1083,15 @@ final class PhotoMetadata {
                 for (int i = 0; i < items.getLength(); i++) {
                     Node item = items.item(i);
                     if (item.getNodeType() == Node.ELEMENT_NODE && NS_RDF.equals(item.getNamespaceURI())
-                            && "li".equals(item.getLocalName()) && isFilmKeyword(item.getTextContent())) {
+                            && "li".equals(item.getLocalName())
+                            && (isFilm ? isFilmKeyword(item.getTextContent()) : isRollKeyword(item.getTextContent()))) {
                         toRemove.add(item);
                     }
                 }
                 for (Node n : toRemove) bag.removeChild(n);
             }
         }
-        if (film != null) {
+        if (value != null) {
             String dcP = ensurePrefix(desc, "dc", NS_DC);
             String rdfP = ensurePrefix(desc, "rdf", NS_RDF);
             if (subj == null) {
@@ -1049,7 +1103,7 @@ final class PhotoMetadata {
                 subj.appendChild(bag);
             }
             Element li = doc.createElementNS(NS_RDF, rdfP + ":li");
-            li.setTextContent(FILM_KEYWORD_PREFIX + film);
+            li.setTextContent(prefix + value);
             bag.appendChild(li);
         } else if (subj != null) {
             boolean hasItem = false;
@@ -1135,6 +1189,18 @@ final class PhotoMetadata {
                                boolean hasFilm, String film,
                                boolean hasRating, int rating,
                                boolean hasTags, List<String> tags) throws IOException {
+        return mergeXmpData(existing, hasCamera, camera, hasLens, lens, embeddedCamera, embeddedLens, allowDelete,
+                hasFilm, film, hasRating, rating, hasTags, tags, false, null);
+    }
+
+    static byte[] mergeXmpData(byte[] existing, boolean hasCamera, String camera,
+                               boolean hasLens, String lens,
+                               String embeddedCamera, String embeddedLens,
+                               boolean allowDelete,
+                               boolean hasFilm, String film,
+                               boolean hasRating, int rating,
+                               boolean hasTags, List<String> tags,
+                               boolean hasRoll, String roll) throws IOException {
         try {
             Document doc;
             Element desc;
@@ -1221,6 +1287,17 @@ final class PhotoMetadata {
                 } else {
                     removeProp(desc, NS_PHOTODESK, "Film");
                     setFilmKeyword(doc, desc, null);
+                }
+            }
+
+            if (hasRoll) {
+                String cleanRoll = cleanMeta(roll);
+                if (cleanRoll != null) {
+                    setProp(desc, "photodesk", NS_PHOTODESK, "Roll", cleanRoll);
+                    setRollKeyword(doc, desc, cleanRoll);
+                } else {
+                    removeProp(desc, NS_PHOTODESK, "Roll");
+                    setRollKeyword(doc, desc, null);
                 }
             }
 

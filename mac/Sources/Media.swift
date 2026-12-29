@@ -197,12 +197,14 @@ enum Media {
         var lens = combineLens(make: cleanMeta(text(exif?[kCGImagePropertyExifLensMake as String])),
                                model: cleanMeta(text(exif?[kCGImagePropertyExifLensModel as String])))
         var film: String? = nil
+        var roll: String? = nil
         var xmpStamp: String? = nil
         var xmpRating: Int? = nil
         var xmpTags: [String]? = nil
         if PhotoMetadata.isJpegPath(path) {
             let xmp = PhotoMetadata.readJpegXmp(path: path)
             if xmp.hasFilm { film = xmp.film }
+            if xmp.hasRoll { roll = xmp.roll }
             if xmp.hasRating { xmpRating = xmp.rating }
             if xmp.hasTags { xmpTags = xmp.tags }
         } else {
@@ -213,6 +215,7 @@ enum Media {
                     if xmp.hasCamera { camera = xmp.camera }
                     if xmp.hasLens { lens = xmp.lens }
                     if xmp.hasFilm { film = xmp.film }
+                    if xmp.hasRoll { roll = xmp.roll }
                     if xmp.hasRating { xmpRating = xmp.rating }
                     if xmp.hasTags { xmpTags = xmp.tags }
                 }
@@ -245,7 +248,7 @@ enum Media {
         }
         if orientation >= 5 { swap(&width, &height) }
         let details = Details(width: width, height: height, orientation: orientation, date: formatDate(date),
-                              camera: camera, lens: lens, film: film, fromExif: fromExif, location: location,
+                              camera: camera, lens: lens, film: film, roll: roll, fromExif: fromExif, location: location,
                               locationChecked: true, metaVersion: metaVersion, xmpStamp: xmpStamp)
         return (details, xmpRating, xmpTags)
     }
@@ -405,10 +408,11 @@ enum FrameExport {
             let effCam = photo.cameraOverride != nil ? (photo.cameraOverride!.isEmpty ? nil : photo.cameraOverride) : photo.info.camera
             let effLens = photo.lensOverride != nil ? (photo.lensOverride!.isEmpty ? nil : photo.lensOverride) : photo.info.lens
             let effFilm = photo.filmOverride != nil ? (photo.filmOverride!.isEmpty ? nil : photo.filmOverride) : photo.info.film
+            let effRoll = photo.rollOverride != nil ? (photo.rollOverride!.isEmpty ? nil : photo.rollOverride) : photo.info.roll
             data = PhotoMetadata.injectFrameExif(jpeg: data, camera: effCam, lens: effLens, film: effFilm,
                                                  date: photo.info.date, fromExif: photo.info.fromExif,
                                                  location: photo.info.location,
-                                                 stars: photo.stars, tags: photo.tags)
+                                                 stars: photo.stars, tags: photo.tags, roll: effRoll)
         }
         if cancel() { throw fail("已停止") }
         guard isDirectoryPath(directory) else { throw FrameDirectoryError(message: "导出文件夹不存在或不可用") }

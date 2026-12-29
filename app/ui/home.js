@@ -155,11 +155,13 @@ function setupHome({locked,busy,go,src,inBin,addFolder,afterEnter}){
   $('homeEntry').onclick=()=>{
     if(locked())return;
     const wasFraming=!$('framePage').hidden;
+    const wasSheeting=$('sheetPage')&&!$('sheetPage').hidden;
     if(wasFraming){
       frameOrigin(false);
       $('frameBack').click();
     }
-    if(home.hidden)showHome(wasFraming);
+    if(wasSheeting)$('sheetBack')?.click();
+    if(home.hidden)showHome(wasFraming||wasSheeting);
   };
   $('homeSettings').onclick=()=>$('settings').click();
   $('homeImport').onclick=addFolder;

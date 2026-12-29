@@ -375,7 +375,7 @@ enum FilmBorder {
 
     // MARK: - CoreGraphics + CoreText Rendering
 
-    private static func makeFont(family: String, size: CGFloat) -> CTFont {
+    static func makeFont(family: String, size: CGFloat) -> CTFont {
         let names: [String]
         switch family {
         case "kodak", "cine":
@@ -393,12 +393,12 @@ enum FilmBorder {
         return NSFont.boldSystemFont(ofSize: size) as CTFont
     }
 
-    private static func roundedRectPath(_ rect: CGRect, radius: CGFloat) -> CGPath {
+    static func roundedRectPath(_ rect: CGRect, radius: CGFloat) -> CGPath {
         let r = min(radius, min(rect.width, rect.height) / 2.0)
         return CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
     }
 
-    private static func drawTriangle(_ ctx: CGContext, x: CGFloat, cy: CGFloat, size: CGFloat, color: CGColor) {
+    static func drawTriangle(_ ctx: CGContext, x: CGFloat, cy: CGFloat, size: CGFloat, color: CGColor) {
         ctx.setFillColor(color)
         ctx.beginPath()
         ctx.move(to: CGPoint(x: x, y: cy - size * 0.52))
@@ -408,10 +408,10 @@ enum FilmBorder {
         ctx.fillPath()
     }
 
-    private enum Align { case left, center, right }
+    enum Align { case left, center, right }
 
-    private static func drawText(_ ctx: CGContext, _ text: String, x: CGFloat, baselineY: CGFloat,
-                                 font: CTFont, color: CGColor, align: Align) {
+    static func drawText(_ ctx: CGContext, _ text: String, x: CGFloat, baselineY: CGFloat,
+                         font: CTFont, color: CGColor, align: Align) {
         guard !text.isEmpty else { return }
         let attrs: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
@@ -435,8 +435,8 @@ enum FilmBorder {
         ctx.restoreGState()
     }
 
-    private static func drawDxBarcode(_ ctx: CGContext, type: String, startX: CGFloat, yTop: CGFloat,
-                                      unit: CGFloat, color: CGColor) {
+    static func drawDxBarcode(_ ctx: CGContext, type: String, startX: CGFloat, yTop: CGFloat,
+                              unit: CGFloat, color: CGColor) {
         ctx.setFillColor(color)
         if type == "keykode" {
             let widths: [CGFloat] = [0.22, 0.48, 0.20, 0.22, 0.62, 0.24, 0.20, 0.44, 0.22, 0.56, 0.20, 0.34, 0.22, 0.50, 0.20, 0.28]
