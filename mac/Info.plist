@@ -8,6 +8,8 @@
 	<string>选片台</string>
 	<key>CFBundleExecutable</key>
 	<string>PhotoDesk</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.rayyu999.photodesk</string>
 	<key>CFBundleInfoDictionaryVersion</key>

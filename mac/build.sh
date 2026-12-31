@@ -38,6 +38,7 @@ for f in home.html home.css home.js desktop.css desktop.js; do
   cp "$ROOT/app/ui/$f" "$RES/$f"
 done
 cp "$ROOT/mac/Info.plist" "$APP/Contents/Info.plist"
+cp "$ROOT/mac/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
 swiftc -O -swift-version 5 -sdk "$SDK" -target "${ARCH}-apple-macos12.0" \
   -framework Cocoa -framework WebKit -framework ImageIO -framework UniformTypeIdentifiers -framework CoreGraphics \
