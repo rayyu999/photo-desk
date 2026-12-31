@@ -348,7 +348,8 @@ function create({source,browse,send}){
   $('mapCancel').onclick=()=>{$('mapConsent').hidden=true};
   $('mapLicense').onclick=()=>send('mapLicense');
   dialog.oncancel=e=>{e.preventDefault();back()};
-  dialog.onclose=()=>{setOnline(false);pointers.clear();pins.replaceChildren();strip.replaceChildren();points=[];group=[];active=null;$('mapSelection').hidden=true};
+  // close 事件异步派发；从大图返回地图时 dialog 已重新打开，不能清空新状态
+  dialog.onclose=()=>{if(dialog.open)return;setOnline(false);pointers.clear();pins.replaceChildren();strip.replaceChildren();points=[];group=[];active=null;$('mapSelection').hidden=true};
   function move(dx,dy){
     manual=true;
     center.x=(center.x-dx/world()+1)%1;
