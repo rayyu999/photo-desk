@@ -8,7 +8,7 @@ Photo Desk 是一款支持 Windows、macOS 和 Android 的本地选片工具。�
 
 **[下载 macOS arm64 版 DMG](https://github.com/rayyu999/photo-desk/releases/download/v0.18.1/PhotoDesk-macOS-arm64.dmg)**（v0.18.1，未公证）　·　[macOS 构建与验证](#macos)
 
-**预发布尝鲜（v0.19.0-rc2 · 胶片卷、整卷全览图与预发布检查更新）**：[查看预发布页与三端安装包](https://github.com/rayyu999/photo-desk/releases/tag/v0.19.0-rc2)
+**预发布尝鲜（v0.19.0-rc3 · 选片台新图标、照片地图修复与预发布检查更新）**：[查看预发布页与三端安装包](https://github.com/rayyu999/photo-desk/releases/tag/v0.19.0-rc3)
 
 ![Photo Desk 网格视图，左侧按文件夹和评分分类，右侧四列缩略图显示文件名和星级](docs/screenshots/grid.webp)
 

@@ -2,7 +2,7 @@
 
 **[下载 v0.18.1 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.18.1/PhotoDesk-Android.apk)**　·　[发布说明与校验值](https://github.com/rayyu999/photo-desk/releases/tag/v0.18.1)
 
-**预发布尝鲜（v0.19.0-rc2 · 胶片卷、整卷全览图与预发布检查更新）**：[下载 v0.19.0-rc2 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.19.0-rc2/PhotoDesk-Android.apk)　·　[预发布说明](https://github.com/rayyu999/photo-desk/releases/tag/v0.19.0-rc2)
+**预发布尝鲜（v0.19.0-rc3 · 选片台新图标、照片地图修复与预发布检查更新）**：[下载 v0.19.0-rc3 APK](https://github.com/rayyu999/photo-desk/releases/download/v0.19.0-rc3/PhotoDesk-Android.apk)　·　[预发布说明](https://github.com/rayyu999/photo-desk/releases/tag/v0.19.0-rc3)
 
 支持 Android 8.0（API 26）及以上，需启用较新的 Android System WebView（建议 83 或更新）。APK 使用系统组件和 Java 字节码，不区分 ARM 与 x86。图库、星级和回收记录只保存在当前设备，和 Windows 版各自独立。
 
